@@ -1,5 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { Logger, ClientsMap, TypedClient } from '@open-tomato/service';
+import type { Logger, ClientsMap, IdentityConfig, ServiceIdentity, TypedClient } from '@open-tomato/service';
 import type { LoggerOptions } from '@open-tomato/service-logger';
 
 export type { ClientsMap };
@@ -15,13 +15,15 @@ export type MCPTransport = 'http' | 'stdio';
 /**
  * Runtime context injected into the `setup` callback by `createMCP`.
  *
- * Provides access to the scoped logger and the map of started HTTP clients
- * so that tool implementations can log and call external services without
- * importing infrastructure directly.
+ * Provides access to the scoped logger, the service's identity and the map
+ * of started HTTP clients so that tool implementations can log and call
+ * external services without importing infrastructure directly.
  */
 export interface MCPContext {
-  /** Structured logger scoped to the MCP service's `serviceId`. */
+  /** Structured logger scoped to the MCP service's `serviceId`, binding the identity's `instanceId` on every line. */
   logger: Logger
+  /** The identity `createMCP` resolved once at start-up, frozen; the same object `MCPAddress.identity` holds. */
+  identity: ServiceIdentity
   /**
    * Map of started `TypedClient` instances keyed by their identifier.
    * Populated from the `clients` array passed to `MCPConfig`.
@@ -45,6 +47,8 @@ export interface MCPAddress {
   readonly healthPort?: number
   /** The health endpoint's URL, such as `http://localhost:3001/health`. */
   readonly healthUrl?: string
+  /** The identity `createMCP` resolved once at start-up, frozen; set in both transports. */
+  readonly identity: ServiceIdentity
 }
 
 /**
@@ -154,12 +158,19 @@ export interface MCPConfig {
   strictPort?: boolean
 
   /**
-   * Version of the MCP server, passed to `McpServer` and shown in the
-   * startup banner.
+   * Version of the MCP server, the fallback `resolveIdentity` takes when no
+   * identity source answers one. The resolved `identity.version` is what
+   * `McpServer` reports and the startup banner shows.
    *
    * @default 'unknown'
    */
   version?: string
+
+  /**
+   * Identity fields set by hand and the detectors to run, passed to the
+   * core's `resolveIdentity` at start-up. See {@link IdentityConfig}.
+   */
+  identity?: IdentityConfig
 
   /**
    * Feature flags or settings shown in the startup banner.
@@ -202,6 +213,8 @@ export interface ResolvedMCPConfig {
   strictPort?: boolean
   /** @see MCPConfig.version */
   version: string
+  /** @see MCPConfig.identity */
+  identity?: IdentityConfig
   /** @see MCPConfig.features */
   features: Record<string, string | number | boolean>
   /** Health endpoint configuration with the path default applied. */

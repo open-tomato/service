@@ -13,6 +13,12 @@ Write "a private registry" or "the prior implementation" instead. Generic
 paths such as `~/.config/<tool>` are fine. Material that needs any of these
 belongs in the gitignored `.rafa/` or `.reference/`.
 
+A test fixture or a doc example that needs an IP address takes one from the
+documentation ranges, `192.0.2.0/24`, `198.51.100.0/24` or `203.0.113.0/24`
+(RFC 5737), even where the real value would be private, such as a Kubernetes
+service host. One that needs a host name takes one under `example.com`. The
+hook refuses a private address in a fixture as it does anywhere else.
+
 ## The checks
 
 - **Pre-commit hook.** `.githooks/pre-commit` scans what a commit stages.

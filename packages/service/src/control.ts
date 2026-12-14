@@ -1,6 +1,7 @@
 import type { CircuitState } from './circuit-breaker.js';
 import type { ErrorBody } from './errors.js';
 import type { HealthStatus } from './health.js';
+import type { ServiceIdentity } from './identity.js';
 import type { DependencyRecord, Runtime } from './runtime.js';
 import type { Dependency, DependencyStatus } from './types.js';
 
@@ -44,8 +45,10 @@ export interface ControlStatusBody {
   readonly status: HealthStatus;
   /** Whole seconds since `startedAt`. */
   readonly uptime: number;
-  /** The version given to {@link controlStatus}. */
+  /** The version given to {@link controlStatus}, or `identity.version` when `identity` is given. */
   readonly version: string;
+  /** The identity given to {@link controlStatus}; absent when none was given. */
+  readonly identity?: ServiceIdentity;
   /** Each dependency, by name. */
   readonly dependencies: Readonly<Record<string, DependencyControlStatus>>;
   /** Each client, by name. */
@@ -54,8 +57,13 @@ export interface ControlStatusBody {
 
 /** Inputs to {@link controlStatus} that the runtime does not hold. */
 export interface ControlStatusOptions {
-  /** The service's version, from its config. */
+  /** The service's version, from its config; `identity.version` wins over it when `identity` is set. */
   readonly version: string;
+  /**
+   * Who the service is, as `resolveIdentity` answered it. The body carries it whole, and
+   * takes its `version` from it.
+   */
+  readonly identity?: ServiceIdentity;
   /** When the service started, in milliseconds since the epoch. */
   readonly startedAt: number;
   /** The current time in the same unit; defaults to `Date.now()`. */
@@ -149,9 +157,11 @@ async function cycle(record: DependencyRecord, name: string, kind: 'dependency' 
 /**
  * The service's status: its overall health, uptime and version, and each
  * dependency and client. Always answers 200; the body carries the health.
+ * With `identity` set, the body carries it and takes `version` from it; the
+ * other fields are the same with or without it.
  *
  * @param target - The runtime to report on.
- * @param options - The version, the start time, and optionally the current time.
+ * @param options - The version, the start time, and optionally the identity and the current time.
  */
 export function controlStatus(target: ControlTarget, options: ControlStatusOptions): ControlResult<ControlStatusBody> {
   const now = options.now ?? Date.now();
@@ -164,7 +174,10 @@ export function controlStatus(target: ControlTarget, options: ControlStatusOptio
       serviceId: target.serviceId,
       status: target.health().status,
       uptime: Math.floor((now - options.startedAt) / 1000),
-      version: options.version,
+      version: options.identity?.version ?? options.version,
+      ...(options.identity === undefined
+        ? {}
+        : { identity: options.identity }),
       dependencies,
       clients,
     },

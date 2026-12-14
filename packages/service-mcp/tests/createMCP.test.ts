@@ -12,7 +12,8 @@ import { startHealthServer } from '../src/health.js';
 import { resolveTransport, wireHttpTransport } from '../src/transport.js';
 
 const mocks = vi.hoisted(() => {
-  const mockLogger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const mockChildLogger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const mockLogger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn(() => mockChildLogger) };
   const mockTransportClose = vi.fn().mockResolvedValue(undefined);
   const mockTransportInstance = { close: mockTransportClose, port: 8080, requested: 8080, fellBack: false };
   const mockHealthStop = vi.fn();
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => {
 
   return {
     mockLogger,
+    mockChildLogger,
     mockTransportClose,
     mockTransportInstance,
     mockHealthStop,
@@ -80,12 +82,15 @@ function pickPorts(http: Partial<HttpHandle>, health: Partial<HealthHandle>): vo
   );
 }
 
-/** The `started` records the server's logger received. */
+/** The `started` records the server's logger, the child binding `instanceId`, received. */
 function startedRecords(): unknown[] {
-  return mocks.mockLogger.info.mock.calls
+  return mocks.mockChildLogger.info.mock.calls
     .filter(call => call[1] === 'started')
     .map(call => call[0] as unknown);
 }
+
+/** The identity variables `resolveIdentity` reads, cleared before each case so the host's do not leak in. */
+const IDENTITY_VARIABLES = ['SERVICE_VERSION', 'SERVICE_REVISION', 'DEPLOY_ID', 'INSTANCE_ID', 'SERVICE_ENV'];
 
 describe('createMCP', () => {
   let mockSetup: Mock<MCPConfig['setup']>;
@@ -97,6 +102,8 @@ describe('createMCP', () => {
   beforeEach(() => {
     process.removeAllListeners('SIGTERM');
     vi.clearAllMocks();
+    // Each identity source but NODE_ENV, which vitest sets to `test`, so identity.environment is `test`.
+    for (const name of IDENTITY_VARIABLES) vi.stubEnv(name, '');
     mocks.serverInstances.length = 0;
     mocks.serverInfos.length = 0;
     mocks.mockTransportClose.mockResolvedValue(undefined);
@@ -206,7 +213,7 @@ describe('createMCP', () => {
     expect(mockSetup).toHaveBeenCalledWith(
       first,
       expect.objectContaining({
-        logger: mocks.mockLogger,
+        logger: mocks.mockChildLogger,
         clients: {},
       }),
     );
@@ -337,7 +344,7 @@ describe('createMCP', () => {
     await tick();
 
     expect(exitSpy).not.toHaveBeenCalled();
-    expect(mocks.mockLogger.error).toHaveBeenCalledWith({ err: error }, 'Failed to start MCP server');
+    expect(mocks.mockChildLogger.error).toHaveBeenCalledWith({ err: error }, 'Failed to start MCP server');
     expect(startedRecords()).toEqual([]);
     exitSpy.mockRestore();
   });
@@ -372,6 +379,7 @@ describe('createMCP', () => {
   // ready(), healthUrl() and the banner
 
   it('resolves ready() with the bound ports and URLs in HTTP mode', async () => {
+    vi.stubEnv('INSTANCE_ID', 'orders-1');
     pickPorts({ port: 8123 }, { port: 3123 });
 
     const handle = createMCP(makeConfig({ health: { path: '/healthz' } }));
@@ -382,6 +390,7 @@ describe('createMCP', () => {
       url: 'http://localhost:8123',
       healthPort: 3123,
       healthUrl: 'http://localhost:3123/healthz',
+      identity: { version: 'unknown', instanceId: 'orders-1', environment: 'test' },
     });
   });
 
@@ -396,10 +405,14 @@ describe('createMCP', () => {
 
   it('resolves ready() with the transport alone in stdio mode', async () => {
     vi.mocked(resolveTransport).mockReturnValueOnce('stdio');
+    vi.stubEnv('INSTANCE_ID', 'orders-1');
 
     const handle = createMCP(makeConfig());
 
-    await expect(handle.ready()).resolves.toEqual({ transport: 'stdio' });
+    await expect(handle.ready()).resolves.toEqual({
+      transport: 'stdio',
+      identity: { version: 'unknown', instanceId: 'orders-1', environment: 'test' },
+    });
     expect(handle.healthUrl()).toBe('');
   });
 
@@ -411,6 +424,7 @@ describe('createMCP', () => {
 
     expect(startedRecords()).toEqual([{
       version: '1.4.0',
+      environment: 'test',
       transport: 'stdio',
       features: { search: true },
     }]);
@@ -469,6 +483,7 @@ describe('createMCP', () => {
 
     expect(startedRecords()).toEqual([{
       version: '2.1.0',
+      environment: 'test',
       transport: 'http',
       url: 'http://localhost:8080',
       features: { cache: 'redis', auth: true },
@@ -511,5 +526,106 @@ describe('createMCP', () => {
       { name: 'test-mcp', version: '3.0.0' },
       { name: 'test-mcp', version: 'unknown' },
     ]);
+  });
+
+  // Identity
+
+  it('binds the identity\'s instanceId on a child of the root logger, which writes the later lines', async () => {
+    const handle = createMCP(makeConfig());
+    const { identity } = await handle.ready();
+
+    expect(mocks.mockLogger.child).toHaveBeenCalledExactlyOnceWith({ instanceId: identity.instanceId });
+    expect(startedRecords()).toHaveLength(1);
+    expect(mocks.mockLogger.info).not.toHaveBeenCalled();
+    expect(wireHttpTransport).toHaveBeenCalledWith(expect.objectContaining({ logger: mocks.mockChildLogger }));
+    expect(startHealthServer).toHaveBeenCalledWith(expect.objectContaining({ logger: mocks.mockChildLogger }));
+  });
+
+  it('resolves identity before the transport is wired', async () => {
+    const order: string[] = [];
+    const detector = (): undefined => {
+      order.push('identity');
+      return undefined;
+    };
+    vi.mocked(wireHttpTransport).mockImplementationOnce(async () => {
+      order.push('transport');
+      return mocks.mockTransportInstance as unknown as HttpHandle;
+    });
+
+    await createMCP(makeConfig({ identity: { detectors: [detector] } })).ready();
+
+    expect(order).toEqual(['identity', 'transport']);
+  });
+
+  it('takes a fresh instanceId on each start when INSTANCE_ID is unset', async () => {
+    const first = await createMCP(makeConfig()).ready();
+    const second = await createMCP(makeConfig()).ready();
+
+    expect(first.identity.instanceId).not.toBe('');
+    expect(first.identity.instanceId).not.toBe(second.identity.instanceId);
+  });
+
+  it('passes identity.version to McpServer, over the configured version', async () => {
+    vi.stubEnv('SERVICE_VERSION', '5.0.0');
+    createMCP(makeConfig({ version: '3.0.0' }));
+    createMCP(makeConfig({ version: '3.0.0', identity: { version: '6.0.0' } }));
+    await tick();
+    await sessionFactory(0)();
+    await sessionFactory(1)();
+
+    expect(mocks.serverInfos).toEqual([
+      { name: 'test-mcp', version: '5.0.0' },
+      { name: 'test-mcp', version: '6.0.0' },
+    ]);
+  });
+
+  it('passes identity.version to the stdio McpServer', async () => {
+    vi.mocked(resolveTransport).mockReturnValueOnce('stdio');
+
+    await createMCP(makeConfig({ identity: { version: '6.1.0' } })).ready();
+
+    expect(mocks.serverInfos).toEqual([{ name: 'test-mcp', version: '6.1.0' }]);
+  });
+
+  it('puts the identity\'s version, revision, deployId and environment on the started record, never instanceId', async () => {
+    vi.stubEnv('INSTANCE_ID', 'orders-1');
+    const identity = { revision: 'abc1234', deployId: 'deploy-42', environment: 'staging' };
+
+    await createMCP(makeConfig({ version: '2.0.0', identity })).ready();
+
+    const [record] = startedRecords();
+    expect(record).toMatchObject({ version: '2.0.0', ...identity, transport: 'http' });
+    expect(record).not.toHaveProperty('instanceId');
+  });
+
+  it('puts the identity on the stdio started record too', async () => {
+    vi.mocked(resolveTransport).mockReturnValueOnce('stdio');
+
+    await createMCP(makeConfig({ identity: { revision: 'abc1234', version: '6.1.0' } })).ready();
+
+    expect(startedRecords()).toEqual([expect.objectContaining({ version: '6.1.0', revision: 'abc1234', transport: 'stdio' })]);
+  });
+
+  it('hands the health server the identity ready() resolves', async () => {
+    const { identity } = await createMCP(makeConfig({ identity: { revision: 'abc1234' } })).ready();
+
+    expect(identity.revision).toBe('abc1234');
+    expect(startHealthServer).toHaveBeenCalledWith(expect.objectContaining({ identity }));
+  });
+
+  it('gives setup the identity ready() resolves, the same frozen object, in HTTP mode', async () => {
+    const { identity } = await createMCP(makeConfig()).ready();
+    await sessionFactory()();
+
+    expect(Object.isFrozen(identity)).toBe(true);
+    expect(mockSetup.mock.calls[0]?.[1].identity).toBe(identity);
+  });
+
+  it('gives setup the identity ready() resolves in stdio mode', async () => {
+    vi.mocked(resolveTransport).mockReturnValueOnce('stdio');
+
+    const { identity } = await createMCP(makeConfig()).ready();
+
+    expect(mockSetup.mock.calls[0]?.[1]).toMatchObject({ identity, logger: mocks.mockChildLogger });
   });
 });

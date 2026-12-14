@@ -123,7 +123,13 @@ Once it listens, the service logs one `info` record with the message
 `started`, the startup banner:
 
 - `service`, the `serviceId`;
-- `version`, from the service's `package.json`, or `unknown`;
+- `instanceId`, the identity's, which the service logger binds on every
+  line it writes, request lines included;
+- `version`, the identity's: `identity.version`, `SERVICE_VERSION`, a
+  detector's answer, the config's `version`, then the service's
+  `package.json`, or `unknown`;
+- `revision`, `deployId` and `environment`, the identity's, each only when a
+  source answered it;
 - `transport`, which is `http`;
 - `url`, `http://localhost:<port>`;
 - `features`, the object from the config, `{}` by default;
@@ -241,7 +247,7 @@ constant time.
 
 | Route | What it does |
 |---|---|
-| `GET /_control/status` | the service, its dependencies and clients |
+| `GET /_control/status` | the service, its identity, its dependencies and clients |
 | `GET /_control/dependencies` | each dependency's status and health detail |
 | `POST /_control/dependencies/:name/pause` | pauses a dependency that supports it |
 | `POST /_control/dependencies/:name/resume` | resumes it |
@@ -254,9 +260,10 @@ constant time.
 | Field | Default | Meaning |
 |---|---|---|
 | `serviceId` | required | names the service in logs and health |
-| `register(app, ctx)` | required | mounts your routes; `ctx` has `logger`, `requireAuth`, `optionalAuth`, `deps`, `clients` and `config` |
+| `register(app, ctx)` | required | mounts your routes; `ctx` has `logger`, `identity`, `requireAuth`, `optionalAuth`, `deps`, `clients` and `config` |
 | `port` | `PORT`, else `3000` | the port to listen on; a taken one falls back, see [Ports and the banner](#ports-and-the-banner) |
 | `strictPort` | `PORT_STRICT`, else `false` | a taken port rejects with `PortInUseError` instead of falling back |
+| `identity` | none | identity fields set by hand and the detectors to run, such as `git` from this package in `identity.detectors`; see [Ports and the banner](#ports-and-the-banner) |
 | `features` | `{}` | feature flags or settings, strings, numbers or booleans, shown in the `started` banner |
 | `dependencies` | `[]` | started in order before `register`, stopped in reverse |
 | `clients` | `[]` | HTTP clients, read with `ctx.clients.get(client)` |
@@ -269,7 +276,7 @@ constant time.
 | `control` | off | `{ enabled, secret }` |
 | `formatError` | the core's `toErrorResponse` | `(error) => { status, body }`, for an error body of your own |
 
-`createService` resolves to `{ app, port, url, stop() }`, see
+`createService` resolves to `{ app, port, url, identity, stop() }`, see
 [Ports and the banner](#ports-and-the-banner); the logger is described under
 [Logging](#logging).
 

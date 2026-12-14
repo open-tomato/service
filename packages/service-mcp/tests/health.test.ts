@@ -1,5 +1,5 @@
 import type { HealthServerConfig, HealthServerHandle } from '../src/health.js';
-import type { TypedClient } from '@open-tomato/service';
+import type { ServiceIdentity, TypedClient } from '@open-tomato/service';
 import type { AddressInfo } from 'node:net';
 
 import { EventEmitter } from 'node:events';
@@ -49,6 +49,26 @@ describe('buildHealthResponse', () => {
     expect(result.status).toBe('ok');
     expect(result.clients).toEqual({});
   });
+
+  it('carries no identity key when none is given', () => {
+    const result = buildHealthResponse('my-service', []);
+    expect('identity' in result).toBe(false);
+  });
+
+  it('carries the given identity and leaves the other fields unchanged', () => {
+    const identity: ServiceIdentity = {
+      version: '1.2.3',
+      revision: 'abc1234',
+      deployId: 'deploy-7',
+      instanceId: 'orders-1',
+      environment: 'test',
+    };
+    const clients = [makeClient('a', 'starting')];
+    const withIdentity = buildHealthResponse('my-service', clients, identity);
+    const without = buildHealthResponse('my-service', clients);
+    expect(withIdentity.identity).toEqual(identity);
+    expect({ ...withIdentity, identity: undefined }).toEqual(without);
+  });
 });
 
 /** Calls of a spied logger method, read as plain arrays. */
@@ -95,6 +115,18 @@ describe('startHealthServer', () => {
     const body = await res.json() as { status: string; serviceId: string };
     expect(body.status).toBe('ok');
     expect(body.serviceId).toBe('svc');
+  });
+
+  it('serves the identity it is given on the body, and no identity key without one', async () => {
+    const identity = { version: '1.2.0', instanceId: 'orders-1', revision: 'abc1234' };
+    server = await start({ identity });
+    const withIdentity = await (await fetch(`http://localhost:${server.port}/health`)).json() as Record<string, unknown>;
+    expect(withIdentity['identity']).toEqual(identity);
+    server.stop();
+
+    server = await start();
+    const without = await (await fetch(`http://localhost:${server.port}/health`)).json() as Record<string, unknown>;
+    expect(without).not.toHaveProperty('identity');
   });
 
   it('responds with 503 when any client is in error state', async () => {

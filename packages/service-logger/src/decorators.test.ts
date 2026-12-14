@@ -190,6 +190,29 @@ describe('terminal', () => {
     ].join('\n'));
   });
 
+  it('draws a start-up record\'s identity rows right under its version row', () => {
+    const input = line({
+      service: 'orders',
+      msg: 'started',
+      transport: 'http',
+      environment: 'production',
+      instanceId: 'i-1',
+      deployId: 'd-7',
+      revision: 'abc1234',
+      version: '1.2.3',
+      features: {},
+    });
+
+    expect(terminal(input).split('\n')
+      .slice(1, 6)).toEqual([
+      '  version      1.2.3',
+      '  revision     abc1234',
+      '  deployId     d-7',
+      '  instanceId   i-1',
+      '  environment  production',
+    ]);
+  });
+
   it('draws a stdio started record with no url as a banner with no url row', () => {
     const lines: string[] = [];
 

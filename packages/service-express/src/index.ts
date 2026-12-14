@@ -10,6 +10,7 @@ export type { SessionClaims, SessionVerifier } from './auth.js';
 export type { ServiceConfig, ResolvedServiceConfig } from './schema.js';
 export type { ServiceHandle, ServiceContext, ClientsMap } from './types.js';
 export { createErrorHandler } from './error-handler.js';
+export { git, gitRunner } from './git.js';
 export {
   AppError,
   BadRequestError,

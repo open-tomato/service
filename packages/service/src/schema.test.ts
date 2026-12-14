@@ -1,3 +1,4 @@
+import type { IdentityConfig, IdentityDetector } from './identity.js';
 import type { DependencyRecord } from './runtime.js';
 import type { BaseServiceConfig, ResolvedBaseServiceConfig } from './schema.js';
 
@@ -61,6 +62,20 @@ describe('BaseServiceConfigSchema', () => {
     });
   });
 
+  it.each(['dependencies', 'clients'])('rejects the integer-like key 1 in %s, naming it', (field) => {
+    const record = { db: createDependency({ name: 'db' }), 1: createDependency({ name: 'cache' }) };
+
+    expect(issues({ serviceId: 'orders', [field]: record })).toEqual({
+      [field]: `${field} key "1" is integer-like, and JavaScript would start it before every other key; use a key that is not a whole number`,
+    });
+  });
+
+  it.each(['01', '1.5', '-1', 'db1'])('accepts the key %j, which JavaScript keeps in written order', (key) => {
+    const record = { db: createDependency({ name: 'db' }), [key]: createDependency({ name: 'cache' }) };
+
+    expect(BaseServiceConfigSchema.safeParse({ serviceId: 'orders', dependencies: record }).success).toBe(true);
+  });
+
   it('rejects an enabled control plane with an empty secret', () => {
     expect(issues({ serviceId: 'orders', control: { enabled: true, secret: '' } })).toEqual({
       'control.secret': 'control.secret must be a non-empty string when the control plane is enabled',
@@ -79,6 +94,40 @@ describe('BaseServiceConfigSchema', () => {
     const AdapterSchema = BaseServiceConfigSchema.extend({ port: z.number().default(3000) });
 
     expect(AdapterSchema.parse({ serviceId: 'orders' })).toMatchObject({ serviceId: 'orders', port: 3000, version: 'unknown' });
+  });
+
+  it('keeps the identity fields and the detectors themselves, in order', () => {
+    const vercel: IdentityDetector = () => ({ revision: 'abc123' });
+    const custom: IdentityDetector = async () => ({ deployId: 'deploy-7' });
+    const identity = { version: '2.3.0', environment: 'staging', detectors: [vercel, custom] };
+
+    const parsed = BaseServiceConfigSchema.parse({ serviceId: 'orders', identity });
+
+    expect(parsed.identity).toEqual(identity);
+    expect(parsed.identity?.detectors?.[0]).toBe(vercel);
+    expect(parsed.identity?.detectors?.[1]).toBe(custom);
+  });
+
+  it('leaves identity out when it is not given', () => {
+    expect(BaseServiceConfigSchema.parse({ serviceId: 'orders' })).not.toHaveProperty('identity');
+  });
+
+  it.each([['a string', 'vercel'], ['an object', { revision: 'abc123' }], ['null', null]])(
+    'rejects a detector that is %s, naming its index',
+    (_label, detector) => {
+      expect(issues({ serviceId: 'orders', identity: { detectors: [() => undefined, detector] } })).toEqual({
+        'identity.detectors.1': 'identity.detectors must hold only detector functions',
+      });
+    },
+  );
+
+  it('rejects an identity field that is not a string', () => {
+    expect(issues({ serviceId: 'orders', identity: { revision: 42 } })).toHaveProperty(['identity.revision']);
+  });
+
+  it('types identity as an optional IdentityConfig on input and output', () => {
+    expectTypeOf<BaseServiceConfig['identity']>().toEqualTypeOf<IdentityConfig | undefined>();
+    expectTypeOf<ResolvedBaseServiceConfig['identity']>().toEqualTypeOf<IdentityConfig | undefined>();
   });
 
   it('types the records as DependencyRecord, optional on input and filled on output', () => {

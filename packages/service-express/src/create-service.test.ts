@@ -9,7 +9,7 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { passthroughMiddleware } from './auth.js';
-import { readServiceVersion } from './control/version.js';
+import * as version from './control/version.js';
 import { createService } from './create-service.js';
 
 // Tests run in test mode — no process.exit, ephemeral port
@@ -410,14 +410,19 @@ function startedCalls(spies: LogSpies): unknown[][] {
   return infoCalls(spies).filter((call) => call[1] === STARTED_MESSAGE);
 }
 
+/**
+ * The variables `resolveIdentity` reads besides `NODE_ENV`, cleared so a value set where the
+ * tests run cannot reach a banner or an identity the tests compare whole.
+ */
+const IDENTITY_VARIABLES = ['SERVICE_VERSION', 'SERVICE_REVISION', 'DEPLOY_ID', 'INSTANCE_ID', 'SERVICE_ENV'];
+
 describe('createService — port and startup banner', () => {
   let handle: ServiceHandle | undefined;
   let held: HeldPort | undefined;
-  const savedEnv = { PORT: process.env['PORT'], PORT_STRICT: process.env['PORT_STRICT'] };
+  const savedEnv = Object.fromEntries(['PORT', 'PORT_STRICT', ...IDENTITY_VARIABLES].map((name) => [name, process.env[name]]));
 
   beforeEach(() => {
-    delete process.env['PORT'];
-    delete process.env['PORT_STRICT'];
+    for (const name of Object.keys(savedEnv)) delete process.env[name];
   });
 
   afterEach(async () => {
@@ -495,7 +500,8 @@ describe('createService — port and startup banner', () => {
     // No `service` here: the logger binds it on every line, so the record repeating it would
     // write the key twice into the JSON line.
     expect(calls[0]![0]).toStrictEqual({
-      version: readServiceVersion(),
+      version: version.readServiceVersion(),
+      environment: 'test',
       transport: 'http',
       url: handle.url,
       features: { auth: 'password', backup: true, workers: 2 },
@@ -524,5 +530,120 @@ describe('createService — port and startup banner', () => {
     expect(calls[0]![0]).toMatchObject({ url: `http://localhost:${handle.port}`, fallbackPort: held.port, features: {} });
     const startedOrder = info.mock.invocationCallOrder[infoCalls(spies.current!).indexOf(calls[0]!)]!;
     expect(warn.mock.invocationCallOrder[0]).toBeLessThan(startedOrder);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Identity
+// ---------------------------------------------------------------------------
+
+/** The bindings of a pino logger, which the core `Logger` type does not name. */
+function bindingsOf(logger: Logger): Record<string, unknown> {
+  return (logger as unknown as { bindings: () => Record<string, unknown> }).bindings();
+}
+
+describe('createService — identity', () => {
+  let handle: ServiceHandle | undefined;
+  const savedEnv = Object.fromEntries(IDENTITY_VARIABLES.map((name) => [name, process.env[name]]));
+
+  beforeEach(() => {
+    for (const name of IDENTITY_VARIABLES) delete process.env[name];
+    version._resetVersionCache();
+    version._impl.readFile = () => '{"name":"orders","version":"7.7.7-pkg"}';
+  });
+
+  afterEach(async () => {
+    if (handle) {
+      await handle.stop();
+      handle = undefined;
+    }
+    version._resetVersionCache();
+    for (const [name, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  it('takes the package.json version when the config names no version', async () => {
+    const spies: { current?: LogSpies } = {};
+
+    handle = await createService({ serviceId: 'test-svc', register: spyRegister(spies) });
+
+    expect(handle.identity.version).toBe('7.7.7-pkg');
+    expect(startedCalls(spies.current!)[0]![0]).toMatchObject({ version: '7.7.7-pkg' });
+  });
+
+  it('takes the config version over the package.json one', async () => {
+    const spies: { current?: LogSpies } = {};
+
+    handle = await createService({ serviceId: 'test-svc', version: '3.1.0', register: spyRegister(spies) });
+
+    expect(handle.identity.version).toBe('3.1.0');
+    expect(startedCalls(spies.current!)[0]![0]).toMatchObject({ version: '3.1.0' });
+  });
+
+  it('writes identity.revision, deployId and environment on the started record', async () => {
+    const spies: { current?: LogSpies } = {};
+
+    handle = await createService({
+      serviceId: 'test-svc',
+      identity: { revision: 'abc1234', deployId: 'deploy-9', environment: 'staging' },
+      register: spyRegister(spies),
+    });
+
+    const calls = startedCalls(spies.current!);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]![0]).toMatchObject({ version: '7.7.7-pkg', revision: 'abc1234', deployId: 'deploy-9', environment: 'staging' });
+  });
+
+  it('writes a revision a detector answers on the started record', async () => {
+    const spies: { current?: LogSpies } = {};
+
+    handle = await createService({
+      serviceId: 'test-svc',
+      identity: { detectors: [async () => ({ revision: 'from-detector' })] },
+      register: spyRegister(spies),
+    });
+
+    expect(startedCalls(spies.current!)[0]![0]).toMatchObject({ revision: 'from-detector' });
+  });
+
+  it('writes no revision on the started record when no source answers one', async () => {
+    const spies: { current?: LogSpies } = {};
+
+    handle = await createService({ serviceId: 'test-svc', register: spyRegister(spies) });
+
+    expect(startedCalls(spies.current!)[0]![0]).not.toHaveProperty('revision');
+  });
+
+  it('gives the context and the handle the same frozen identity, and binds its instanceId on the logger', async () => {
+    let captured: ServiceContext | undefined;
+
+    handle = await createService({
+      serviceId: 'test-svc',
+      identity: { instanceId: 'instance-1' },
+      register(_app, ctx) {
+        captured = ctx;
+      },
+    });
+
+    expect(captured!.identity).toBe(handle.identity);
+    expect(Object.isFrozen(handle.identity)).toBe(true);
+    expect(handle.identity).toStrictEqual({ version: '7.7.7-pkg', instanceId: 'instance-1', environment: 'test' });
+    expect(bindingsOf(captured!.logger)).toMatchObject({ service: 'test-svc', instanceId: 'instance-1' });
+  });
+
+  it('binds a fresh UUID instanceId when no source answers one', async () => {
+    let captured: ServiceContext | undefined;
+
+    handle = await createService({
+      serviceId: 'test-svc',
+      register(_app, ctx) {
+        captured = ctx;
+      },
+    });
+
+    expect(handle.identity.instanceId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(bindingsOf(captured!.logger)['instanceId']).toBe(handle.identity.instanceId);
   });
 });
