@@ -1,3 +1,4 @@
+import type { ServiceIdentity } from './identity.js';
 import type { Dependency } from './types.js';
 
 import { describe, expect, it } from 'vitest';
@@ -86,6 +87,44 @@ describe('controlStatus', () => {
     const runtime = createRuntime({ serviceId: 'orders', logger: silent, clients: { inventory: client } });
 
     expect(controlStatus(runtime, { version: '1', startedAt: 0, now: 0 }).body.clients['inventory']?.circuitBreaker).toBe(breaker);
+  });
+
+  it('carries no identity key when no identity is given', async () => {
+    const runtime = await startedRuntime();
+
+    const { body } = controlStatus(runtime, { version: '2.0.0', startedAt: 1_000, now: 61_500 });
+
+    expect('identity' in body).toBe(false);
+    expect(body.version).toBe('2.0.0');
+  });
+
+  it('carries the identity and takes its version, leaving every other field unchanged', async () => {
+    const runtime = await startedRuntime();
+    const identity: ServiceIdentity = Object.freeze({
+      version: '3.1.0',
+      revision: '9f1c2ab-dirty',
+      deployId: 'dpl_1',
+      instanceId: 'pod-7',
+      environment: 'production',
+    });
+    const options = { version: '2.0.0', startedAt: 1_000, now: 61_500 };
+
+    const without = controlStatus(runtime, options);
+    const withIdentity = controlStatus(runtime, { ...options, identity });
+
+    expect(withIdentity.status).toBe(without.status);
+    expect(withIdentity.body.version).toBe('3.1.0');
+    expect(withIdentity.body.identity).toBe(identity);
+    expect({ ...withIdentity.body, version: without.body.version, identity: undefined }).toEqual(without.body);
+    expect(Object.keys(withIdentity.body)).toEqual([
+      'serviceId',
+      'status',
+      'uptime',
+      'version',
+      'identity',
+      'dependencies',
+      'clients',
+    ]);
   });
 });
 

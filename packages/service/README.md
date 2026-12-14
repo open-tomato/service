@@ -204,8 +204,10 @@ if (await verifyControlToken(sent, secret)) {
 }
 ```
 
-- `controlStatus(runtime, { version, startedAt })`: the overall health,
-  uptime, version, and each dependency and client. Always 200.
+- `controlStatus(runtime, { version, startedAt, identity? })`: the overall
+  health, uptime, version, and each dependency and client. Always 200. With
+  a `ServiceIdentity` from `resolveIdentity`, the body carries it as
+  `identity` and takes `version` from it; the other fields are unchanged.
 - `listDependencies(runtime)`: each dependency's name, status and health
   detail.
 - `pauseDependency`, `resumeDependency`, `restartDependency` and
