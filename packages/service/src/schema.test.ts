@@ -62,6 +62,20 @@ describe('BaseServiceConfigSchema', () => {
     });
   });
 
+  it.each(['dependencies', 'clients'])('rejects the integer-like key 1 in %s, naming it', (field) => {
+    const record = { db: createDependency({ name: 'db' }), 1: createDependency({ name: 'cache' }) };
+
+    expect(issues({ serviceId: 'orders', [field]: record })).toEqual({
+      [field]: `${field} key "1" is integer-like, and JavaScript would start it before every other key; use a key that is not a whole number`,
+    });
+  });
+
+  it.each(['01', '1.5', '-1', 'db1'])('accepts the key %j, which JavaScript keeps in written order', (key) => {
+    const record = { db: createDependency({ name: 'db' }), [key]: createDependency({ name: 'cache' }) };
+
+    expect(BaseServiceConfigSchema.safeParse({ serviceId: 'orders', dependencies: record }).success).toBe(true);
+  });
+
   it('rejects an enabled control plane with an empty secret', () => {
     expect(issues({ serviceId: 'orders', control: { enabled: true, secret: '' } })).toEqual({
       'control.secret': 'control.secret must be a non-empty string when the control plane is enabled',

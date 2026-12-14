@@ -138,7 +138,8 @@ console.log(await runtime.stop()); // { stopped: ['inventory', 'cache'], failed:
 ```
 
 - **Order.** Dependencies start in key order, then clients; `stop()`
-  stops them in reverse.
+  stops them in reverse. An integer-like key (`1`, `"0"`) is refused with
+  a `TypeError`, since JavaScript would start it before every other key.
 - **One start.** `ensureStarted()` starts once: calls made during a start
   share it, and a call once running resolves at once. If a dependency
   fails, the ones already started are stopped in reverse, the call rejects

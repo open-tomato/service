@@ -4,6 +4,8 @@ import type { Dependency } from './types.js';
 
 import { z } from 'zod';
 
+import { integerLikeKeyError } from './runtime.js';
+
 /** Whether `value` has the `Dependency` surface the runtime calls. */
 function isDependency(value: unknown): value is Dependency {
   if (typeof value !== 'object' || value === null) return false;
@@ -22,11 +24,18 @@ function isDependencyRecord(value: unknown): value is DependencyRecord {
     && Object.values(value).every(isDependency);
 }
 
-/** A record of dependencies or clients, defaulting to an empty one. */
+/**
+ * A record of dependencies or clients, defaulting to an empty one. An integer-like key is
+ * refused, since JavaScript would start it before every other key.
+ */
 function dependencyRecord(field: 'dependencies' | 'clients') {
   return z.custom<DependencyRecord>(isDependencyRecord, {
     error: `${field} must be a record of Dependency objects by key; 1.x arrays are no longer accepted`,
-  }).default(() => ({}));
+  }).superRefine((record, context) => {
+    const message = integerLikeKeyError(field, record);
+    if (message !== undefined) context.addIssue({ code: 'custom', message });
+  })
+    .default(() => ({}));
 }
 
 /**
@@ -72,7 +81,8 @@ export type ControlConfig = z.output<typeof ControlConfigSchema>;
  * - `version` — the service's version, reported by the control status;
  *   defaults to `"unknown"`
  * - `dependencies`, `clients` — records of `Dependency` objects by key, as
- *   `createRuntime` takes them; default to empty. A 1.x array is rejected.
+ *   `createRuntime` takes them; default to empty. A 1.x array is rejected, and
+ *   so is an integer-like key (`"1"`), which JavaScript would start first.
  * - `control` — optional {@link ControlConfigSchema}
  * - `stopTimeoutMs` — optional, 0 or more; `createRuntime` defaults it
  * - `identity` — optional `IdentityConfig` for `resolveIdentity`: fields set by hand and the
