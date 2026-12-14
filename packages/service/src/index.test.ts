@@ -17,6 +17,7 @@ import * as control from './control.js';
 import * as errorClient from './error-client.js';
 import * as errorResponse from './error-response.js';
 import * as errors from './errors.js';
+import { isEscalated } from './escalation.js';
 import { aggregateHealth, HEALTH_HTTP_STATUS } from './health.js';
 import { resolveIdentity } from './identity.js';
 import {
@@ -86,6 +87,10 @@ describe('public exports', () => {
     expect(core.zodToValidationError).toBe(errorResponse.zodToValidationError);
     expect(core.isErrorBody).toBe(errorClient.isErrorBody);
     expect(core.parseApiError).toBe(errorClient.parseApiError);
+  });
+
+  it('exports isEscalated', () => {
+    expect(core.isEscalated).toBe(isEscalated);
   });
 
   it('exports the port rule and its error', () => {

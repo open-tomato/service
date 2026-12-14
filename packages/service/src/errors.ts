@@ -1,4 +1,5 @@
 import { readEnv } from './env.js';
+import { isEscalated } from './escalation.js';
 
 /**
  * One field that failed validation. `field` is the path to it in dot
@@ -70,6 +71,15 @@ export class AppError extends Error {
     this.statusCode = opts.statusCode;
     this.code = opts.code;
     this.details = opts.details;
+  }
+
+  /**
+   * Whether this error was escalated: rethrown unchanged because the service
+   * is configured with `errors.throwOnError`. Read from the prototype, so
+   * neither `JSON.stringify` nor {@link AppError.toJSON} writes it.
+   */
+  get escalated(): boolean {
+    return isEscalated(this);
   }
 
   /** The response body: `code` and `message`, and `details` when there are some. */

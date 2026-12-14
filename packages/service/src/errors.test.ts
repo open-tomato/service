@@ -10,6 +10,7 @@ import {
   UnauthorizedError,
   ValidationError,
 } from './errors.js';
+import { markEscalated } from './escalation.js';
 
 describe('AppError', () => {
   it('is an Error named after its class', () => {
@@ -103,5 +104,27 @@ describe('InternalError details', () => {
     vi.stubEnv('NODE_ENV', 'production');
 
     expect(new InternalError('boom', { trace: 'secret' }).toJSON()).toStrictEqual({ code: 'INTERNAL_ERROR', message: 'boom' });
+  });
+});
+
+describe('AppError escalated', () => {
+  it('reads false on an unmarked error', () => {
+    expect(new NotFoundError('order not found').escalated).toBe(false);
+  });
+
+  it('is written by neither JSON.stringify nor toJSON', () => {
+    const err = new NotFoundError('order not found');
+    markEscalated(err);
+
+    expect(Object.hasOwn(err, 'escalated')).toBe(false);
+    expect(JSON.parse(JSON.stringify(err))).not.toHaveProperty('escalated');
+    expect(err.toJSON()).not.toHaveProperty('escalated');
+  });
+
+  it('reads true on a marked error', () => {
+    const err = new NotFoundError('order not found');
+    markEscalated(err);
+
+    expect(err.escalated).toBe(true);
   });
 });
