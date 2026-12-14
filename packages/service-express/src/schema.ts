@@ -1,6 +1,6 @@
 import type { ControlConfig } from './control/types.js';
 import type { ServiceContext } from './types.js';
-import type { Dependency, ErrorFormatter, ServicePlugin } from '@open-tomato/service';
+import type { Dependency, ErrorFormatter, IdentityConfig, ServicePlugin } from '@open-tomato/service';
 import type { Application } from 'express';
 
 import { z } from 'zod';
@@ -13,6 +13,8 @@ import { z } from 'zod';
  */
 export const ServiceConfigSchema: z.ZodObject<{
   serviceId: z.ZodString;
+  version: z.ZodOptional<z.ZodString>;
+  identity: z.ZodOptional<z.ZodCustom<IdentityConfig, IdentityConfig>>;
   register: z.ZodCustom<
     (app: Application, ctx: ServiceContext) => void | Promise<void>,
     (app: Application, ctx: ServiceContext) => void | Promise<void>
@@ -48,6 +50,19 @@ export const ServiceConfigSchema: z.ZodObject<{
 }, z.core.$strip> = z.object({
   /** Unique identifier for this service — used in logs and health endpoints. */
   serviceId: z.string(),
+  /**
+   * The service version, taken for the identity's `version` when no identity
+   * source answers one. When omitted, the `package.json` version is read.
+   */
+  version: z.string().optional(),
+  /**
+   * Identity fields set by hand and the detectors to run, passed to the
+   * core's `resolveIdentity`. See {@link IdentityConfig}.
+   */
+  identity: z.custom<IdentityConfig>(
+    (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
+    { error: 'identity must be an object' },
+  ).optional(),
   /**
    * Route/middleware registration callback.
    * Receives the Express app and a fully-constructed {@link ServiceContext}.
