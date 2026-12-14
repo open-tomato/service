@@ -1,9 +1,33 @@
 import type { MCPContext } from './types.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { IdentityConfig, TypedClient } from '@open-tomato/service';
+import type { ErrorFormatter, ErrorsConfig, IdentityConfig, TypedClient } from '@open-tomato/service';
 import type { LoggerOptions } from '@open-tomato/service-logger';
 
+import { ErrorsConfigSchema } from '@open-tomato/service';
 import { z } from 'zod';
+
+/** Why `createMCP` refuses `errors.throwOnError: true`. */
+export const THROW_ON_ERROR_REFUSAL = 'throwOnError is not available in createMCP: the SDK is the only caller of a tool, so an escalated error would reach no team code, and onError already reports every error';
+
+/**
+ * The `errors` part of `MCPConfig`: the core's `ErrorsConfigSchema` with
+ * `throwOnError` narrowed to absent or `false`. `true` is refused with
+ * {@link THROW_ON_ERROR_REFUSAL}; any other non-`false` value with
+ * `errors.throwOnError must be false`.
+ */
+export const MCPErrorsConfigSchema: z.ZodObject<{
+  onError: z.ZodOptional<z.ZodCustom<NonNullable<ErrorsConfig['onError']>, NonNullable<ErrorsConfig['onError']>>>;
+  format: z.ZodOptional<z.ZodCustom<ErrorFormatter, ErrorFormatter>>;
+  throwOnError: z.ZodOptional<z.ZodLiteral<false>>;
+}, z.core.$strip> = ErrorsConfigSchema.extend({
+  throwOnError: z.literal(false, {
+    error: (issue) => (
+      issue.input === true
+        ? THROW_ON_ERROR_REFUSAL
+        : 'errors.throwOnError must be false'
+    ),
+  }).optional(),
+});
 
 /**
  * Zod schema for validating and defaulting `MCPConfig` input.
@@ -21,6 +45,7 @@ import { z } from 'zod';
  * - `health.strictPort` — optional; left unset so `resolvePortConfig` can read `HEALTH_PORT_STRICT`, then `false`
  * - `health.path` — URL path for the health check route; defaults to `'/health'`
  * - `logger` — optional `LoggerOptions` forwarded to `@open-tomato/service-logger`; sensible defaults applied when omitted
+ * - `errors` — optional {@link MCPErrorsConfigSchema}: `onError` and `format` as functions, `throwOnError` absent or `false`
  */
 export const MCPConfigSchema: z.ZodObject<{
   serviceId: z.ZodString;
@@ -40,6 +65,7 @@ export const MCPConfigSchema: z.ZodObject<{
     path: z.ZodDefault<z.ZodString>;
   }, z.core.$strip>>;
   logger: z.ZodOptional<z.ZodCustom<LoggerOptions, LoggerOptions>>;
+  errors: z.ZodOptional<typeof MCPErrorsConfigSchema>;
 }, z.core.$strip> = z.object({
   serviceId: z.string().min(1),
   clients: z.array(z.custom<TypedClient<unknown>>()).default([]),
@@ -63,4 +89,5 @@ export const MCPConfigSchema: z.ZodObject<{
     path: z.string().default('/health'),
   }).prefault({}),
   logger: z.custom<LoggerOptions>().optional(),
+  errors: MCPErrorsConfigSchema.optional(),
 });

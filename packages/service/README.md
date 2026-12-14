@@ -251,6 +251,7 @@ console.log(config.port, config.version); // 3000 'unknown'
 | `stopTimeoutMs` | none, so `createRuntime` uses 10 000 | milliseconds each dependency gets to stop; 0 or more |
 | `identity` | none | an `IdentityConfig` for `resolveIdentity`: `version`, `revision`, `deployId`, `instanceId` and `environment` set by hand, and `detectors`, which must be functions |
 | `requestLog` | none, so the default allow list applies: `user-agent`, `content-type`, `content-length`, `accept` | a `RequestLogConfig` for `requestHeaderFilter`: `headers.allow` replaces the default list, `headers.deny` drops a name and wins over both other lists, `headers.prefixes` keeps any header whose name starts with one; header names lowercased at parse; `authorization`, `cookie`, `set-cookie`, `x-api-key` and `proxy-authorization` are always kept as `'[redacted]'` |
+| `errors` | none, so every error is absorbed with the default body | an `ErrorsConfigSchema` for `reportError`: `onError` and `format` must be functions, `throwOnError` a boolean; see [Reporting errors](#reporting-errors) |
 
 zod is the core's one dependency. It has no Node-only code, so the core
 still runs on the web-standard globals alone.
@@ -364,8 +365,8 @@ console.log(toErrorResponse(new Error('db at db-primary.internal refused')));
 
 A server error never sends the error's own message, code or details, which
 can carry internal context, so the handler logs the error for those. To
-change what callers see, give the adapter your own `ErrorFormatter`, a
-function from the thrown value to `{ status, body }`.
+change what callers see, set `errors.format` in the config: a function from
+the thrown value to `{ status, body }`, the `ErrorFormatter` type.
 
 On the calling side, `parseApiError(response)` reads a failed `Response`
 into `{ code, message, details?, statusCode }`. It also reads a 1.x
@@ -382,6 +383,84 @@ status.
 | `ValidationError` | 422 | `VALIDATION_ERROR` |
 | `InternalError` | 500 | `INTERNAL_ERROR`; its details are dropped when `NODE_ENV` is `production` |
 | `AppError` | any | any, for a code of your own |
+
+### Reporting errors
+
+The `errors` config says what a service does with an error it answers. Every
+part is optional. With no `errors` config, the client gets the default body
+and one line is written per error.
+
+- **One developer, running locally.** No config. Errors are absorbed, the
+  client gets the default body, and one line is written per error.
+- **A team in staging and production.** `onError` sends only server errors
+  to the tracker, tagged with the trace id and the identity's revision as the
+  release.
+- **Many services of one group sharing a half-built server package.** Each
+  sets `throwOnError: true`. The wrapping code reports what the team wants,
+  reads `isEscalated` (or `escalated` on an `AppError`), and writes no second
+  line of its own.
+
+The config, smallest first:
+
+```ts
+import { toErrorResponse } from '@open-tomato/service';
+
+const tracker = {
+  capture(error: unknown, tags: Record<string, string>): void {
+    console.error('tracker', tags, error);
+  },
+};
+
+// 1. No config: absorbed errors and the default body.
+export const plain = { serviceId: 'orders' };
+
+// 2. Only server errors reach the tracker, tagged with the trace id and the release.
+export const tracked = {
+  serviceId: 'orders',
+  errors: {
+    onError: (error: unknown, ctx: { status: number; traceId?: string; identity?: { revision: string } }) => {
+      if (ctx.status < 500) return;
+      tracker.capture(error, {
+        traceId: ctx.traceId ?? 'none',
+        release: ctx.identity?.revision ?? 'unknown',
+      });
+    },
+  },
+};
+
+// 3. The team's own body: `errors.format` replaces the default one.
+export const formatted = {
+  serviceId: 'orders',
+  errors: {
+    format: (error: unknown) => {
+      const response = toErrorResponse(error);
+      if (response.status < 500) return response;
+      return { status: 500, body: { code: 'OOPS', message: 'Try again later.' } };
+    },
+  },
+};
+
+// 4. A wrapping package: the error is rethrown unchanged, marked as escalated.
+export const wrapped = { serviceId: 'orders', errors: { throwOnError: true } };
+```
+
+- **`onError` is called once per error**, after the error is formatted. A
+  promise it returns is not awaited, so a slow tracker never slows a
+  response. A throw or a rejection writes one `onError failed` line, and the
+  client still gets its answer.
+- **One line per error.** An absorbed 5xx is written at `error`, with the
+  body's message and the error under `err`. An absorbed 4xx is written at
+  `warn`. An escalated error is written at `warn`, with the message
+  `escalating as configured`.
+- **Escalated means rethrown unchanged.** The wrapping code gets back the
+  error the route threw, the same object. `isEscalated` reads `true` for an
+  object. A library's `TypeError` has no `escalated` field in its JSON, so
+  read `isEscalated` for it.
+- **A thrown string** escalates unmarked: `isEscalated` reads `false` for it,
+  since a string cannot be marked.
+- **A failing `onError`** adds a line. The error gets its one line, and the
+  hook's failure gets its own `onError failed` line, because they are two
+  faults.
 
 ## Logging
 
@@ -530,8 +609,11 @@ A live `Error` passes through a console logger unchanged, so no rule reaches
 | `AppError`, `BadRequestError`, `UnauthorizedError`, `ForbiddenError`, `NotFoundError`, `ConflictError`, `ValidationError`, `InternalError` | the error classes, each with its status and code |
 | `toErrorResponse(error)`, `zodToValidationError(err)` | the default rule from anything thrown to `{ status, body }`, and a `ZodError` as a `ValidationError` |
 | `isErrorBody(value)`, `parseApiError(response)` | the calling side: whether a value is an error body, and a failed `Response` read into one |
+| `isEscalated(error)` | whether an error was escalated, rethrown unchanged under `errors.throwOnError`; an `AppError` also reads it as `escalated` |
+| `reportError(error, options)` | the one reporting rule for an error a transport answers: formats it, calls `errors.onError` once, writes its one log line, and returns it absorbed or escalated; it never throws |
+| `ErrorsConfig`, `ErrorContext`, `ReportOutcome` | the `errors` option, what `onError` is told, and what `reportError` decided |
 | `ErrorBody`, `FieldError`, `ErrorResponse`, `ErrorFormatter`, `ApiError` | the error types |
-| `BaseServiceConfigSchema`, `ControlConfigSchema` | the zod schemas for the shared config and its `control` field |
+| `BaseServiceConfigSchema`, `ControlConfigSchema`, `ErrorsConfigSchema` | the zod schemas for the shared config and its `control` and `errors` fields |
 | `BaseServiceConfig`, `ResolvedBaseServiceConfig`, `ControlConfig` | the config as written, the config once parsed, and the `control` field |
 | `createConsoleLogger(name, options?)` | a `Logger` that writes through `console`, with no dependency |
 | `inDomain(logger, domain, options?)` | a child logger whose records carry `domain`, in PascalCase, such as `Users`; `{ filter }` adds a `LogFilter` for its records and children, and with no filter it is the child it was before |

@@ -25,6 +25,28 @@ const REDACTED_HEADERS = [
 export const REQUEST_ID_HEADER = 'x-request-id';
 
 /**
+ * Shapes pino-http's closing record for a failed request: the record it would
+ * write, without its `err` key. The error handler's line is the one record of
+ * a request that carries `err`.
+ *
+ * @param _req - The request, unused.
+ * @param _res - The response, unused.
+ * @param _err - The error pino-http saw, unused.
+ * @param val - The record pino-http built: `res`, `err` and `responseTime`.
+ * @returns That record without `err`.
+ */
+function dropClosingError(
+  _req: IncomingMessage,
+  _res: ServerResponse,
+  _err: Error,
+  val: Record<string, unknown>,
+): Record<string, unknown> {
+  const rest = { ...val };
+  delete rest['err'];
+  return rest;
+}
+
+/**
  * Picks the id of a request: its `x-request-id` header when `isTraceId` from
  * `@open-tomato/service` accepts it (`[A-Za-z0-9._:-]{1,64}`), else a new UUID.
  * The response answers with the id chosen, on `x-request-id`.
@@ -56,7 +78,9 @@ export function genRequestId(req: IncomingMessage, res: ServerResponse): string 
  *    gets an id from {@link genRequestId}, and `req.log` binds only that id, as
  *    `traceId` (`quietReqLogger`), so a crumb carries no `req`; the
  *    `request completed` line carries `req`, `res` and `responseTime` under the
- *    same `traceId`
+ *    same `traceId`; a failed request (a 5xx, or an error pino-http saw) closes
+ *    with the same `info` line and no `err` ({@link dropClosingError}), since the
+ *    error handler writes the request's one `err` line
  *
  * @param app - The Express application to configure.
  * @param config - Resolved service configuration.
@@ -87,6 +111,8 @@ export function applyMiddleware(
     genReqId: genRequestId,
     quietReqLogger: true,
     customAttributeKeys: { reqId: TRACE_ID_FIELD },
+    customErrorObject: dropClosingError,
+    customErrorMessage: () => 'request completed',
   }));
 }
 

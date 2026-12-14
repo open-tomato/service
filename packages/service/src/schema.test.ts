@@ -1,4 +1,6 @@
+import type { ErrorFormatter } from './error-response.js';
 import type { IdentityConfig, IdentityDetector } from './identity.js';
+import type { ErrorsConfig } from './report-error.js';
 import type { DependencyRecord } from './runtime.js';
 import type { BaseServiceConfig, ResolvedBaseServiceConfig } from './schema.js';
 
@@ -6,6 +8,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import { z } from 'zod';
 
 import { createDependency } from './dependency.js';
+import { toErrorResponse } from './error-response.js';
 import { BaseServiceConfigSchema } from './schema.js';
 
 /** The issue messages of a failed parse, by dotted path. */
@@ -136,6 +139,45 @@ describe('BaseServiceConfigSchema', () => {
 
   it('rejects an identity field that is not a string', () => {
     expect(issues({ serviceId: 'orders', identity: { revision: 42 } })).toHaveProperty(['identity.revision']);
+  });
+
+  it('rejects an errors.onError that is not a function', () => {
+    expect(issues({ serviceId: 'orders', errors: { onError: 'log it' } })).toEqual({
+      'errors.onError': 'errors.onError must be a function',
+    });
+  });
+
+  it('rejects an errors.format that is not a function', () => {
+    expect(issues({ serviceId: 'orders', errors: { format: { status: 500 } } })).toEqual({
+      'errors.format': 'errors.format must be a function',
+    });
+  });
+
+  it('rejects an errors.throwOnError that is not a boolean', () => {
+    expect(issues({ serviceId: 'orders', errors: { throwOnError: 'yes' } })).toHaveProperty(['errors.throwOnError']);
+  });
+
+  it('leaves errors out when it is not given', () => {
+    expect(BaseServiceConfigSchema.parse({ serviceId: 'orders' })).not.toHaveProperty('errors');
+  });
+
+  it('keeps errors, reading the same onError and format functions back', () => {
+    const onError: NonNullable<ErrorsConfig['onError']> = () => undefined;
+    const format: ErrorFormatter = (error) => toErrorResponse(error);
+
+    const parsed = BaseServiceConfigSchema.parse({
+      serviceId: 'orders',
+      errors: { onError, format, throwOnError: true },
+    });
+
+    expect(parsed.errors).toEqual({ onError, format, throwOnError: true });
+    expect(parsed.errors?.onError).toBe(onError);
+    expect(parsed.errors?.format).toBe(format);
+  });
+
+  it('types errors as assignable to ErrorsConfig', () => {
+    expectTypeOf<NonNullable<ResolvedBaseServiceConfig['errors']>>().toExtend<ErrorsConfig>();
+    expectTypeOf<NonNullable<BaseServiceConfig['errors']>>().toExtend<ErrorsConfig>();
   });
 
   it('types identity as an optional IdentityConfig on input and output', () => {

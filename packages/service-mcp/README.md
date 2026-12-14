@@ -253,6 +253,7 @@ wrote it.
 | `health.strictPort` | `HEALTH_PORT_STRICT`, else `false` | a taken health port rejects with `PortInUseError` instead of falling back |
 | `health.path` | `'/health'` | the health route |
 | `logger` | defaults | `LoggerOptions` for the server's logger, `format` included |
+| `errors` | none | the core's `errors` option: `onError` and `format`; `throwOnError: true` is refused, as the paragraph below the variables table says |
 
 | Environment variable | Default | Meaning |
 |---|---|---|
@@ -263,6 +264,14 @@ wrote it.
 | `HEALTH_PORT_STRICT` | `false` | `true` or `1` makes a taken health port an error, read when `health.strictPort` is unset |
 | `LOG_LEVEL` | `info` | the logger's level |
 | `LOG_FORMAT` | by TTY | `terminal` or `json` picks the logger's format; see [Logging](#logging) |
+
+`errors.throwOnError: true` is refused: `createMCP` throws at once, before
+the logger is built, with the message `throwOnError is not available in
+createMCP: the SDK is the only caller of a tool, so an escalated error would
+reach no team code, and onError already reports every error`. An escalated
+error exists to reach a team's code, and an MCP tool is called by the SDK
+alone. `errors.onError` and `errors.format` are accepted, but no tool call
+reads them yet; the tool calls spec wires them in.
 
 `createMCP` returns `{ ready(), stop(), healthUrl() }`. `ready()` resolves
 with the bound address, see [Ports and the banner](#ports-and-the-banner),

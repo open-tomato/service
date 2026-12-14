@@ -7,6 +7,7 @@ import type {
 } from './identity.js';
 import type { CircuitState } from './index.js';
 import type { CompiledFilter, FilterAction, FilterRule, LogFilter } from './log-filter.js';
+import type { ErrorContext, ErrorsConfig, ReportOutcome } from './report-error.js';
 import type { RequestLogConfig } from './request-log.js';
 
 import { describe, expect, expectTypeOf, it } from 'vitest';
@@ -17,6 +18,7 @@ import * as control from './control.js';
 import * as errorClient from './error-client.js';
 import * as errorResponse from './error-response.js';
 import * as errors from './errors.js';
+import { isEscalated } from './escalation.js';
 import { aggregateHealth, HEALTH_HTTP_STATUS } from './health.js';
 import { resolveIdentity } from './identity.js';
 import {
@@ -30,6 +32,7 @@ import {
 } from './log-filter.js';
 import { DOMAIN_FIELD, ENTRY_AT_FIELD, inDomain, isTraceId, SCOPE_FIELD, scoped, STEP_FIELD, TRACE_ID_FIELD, TRACE_ID_PATTERN } from './logger.js';
 import { pickPort, PORT_FALLBACK_RANGE, PortInUseError } from './ports.js';
+import { reportError } from './report-error.js';
 import {
   CREDENTIAL_HEADERS,
   DEFAULT_REQUEST_HEADER_ALLOW,
@@ -38,7 +41,7 @@ import {
 } from './request-log.js';
 import { withRetry } from './retry.js';
 import { createRuntime } from './runtime.js';
-import { BaseServiceConfigSchema, ControlConfigSchema } from './schema.js';
+import { BaseServiceConfigSchema, ControlConfigSchema, ErrorsConfigSchema } from './schema.js';
 
 import * as core from './index.js';
 
@@ -75,6 +78,10 @@ describe('public exports', () => {
     expect(core.ControlConfigSchema).toBe(ControlConfigSchema);
   });
 
+  it('exports the errors config schema', () => {
+    expect(core.ErrorsConfigSchema).toBe(ErrorsConfigSchema);
+  });
+
   it('exports the error classes, the default formatter and the client helpers', () => {
     const coreExports: Record<string, unknown> = core;
     const classes = Object.entries(errors);
@@ -86,6 +93,20 @@ describe('public exports', () => {
     expect(core.zodToValidationError).toBe(errorResponse.zodToValidationError);
     expect(core.isErrorBody).toBe(errorClient.isErrorBody);
     expect(core.parseApiError).toBe(errorClient.parseApiError);
+  });
+
+  it('exports isEscalated', () => {
+    expect(core.isEscalated).toBe(isEscalated);
+  });
+
+  it('exports reportError', () => {
+    expect(core.reportError).toBe(reportError);
+  });
+
+  it('exports the error reporting types', () => {
+    expectTypeOf<core.ErrorsConfig>().toEqualTypeOf<ErrorsConfig>();
+    expectTypeOf<core.ErrorContext>().toEqualTypeOf<ErrorContext>();
+    expectTypeOf<core.ReportOutcome>().toEqualTypeOf<ReportOutcome>();
   });
 
   it('exports the port rule and its error', () => {

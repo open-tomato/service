@@ -95,7 +95,7 @@ returns the verified claims. Without `auth`, both are no-ops.
 | rate limit | 100 requests per 60 s by default; set `rateLimit` |
 | body parsing | JSON and URL-encoded, up to `1mb` by default; set `body.limit` |
 | request log | pino-http, with `authorization`, `cookie` and `x-api-key` headers redacted; `req.log` carries the request's `traceId`, see [Logging](#logging) |
-| error handler | answers `{ code, message, details? }`, a `5xx` without the error's own text; one log line per error; see [Errors](#errors) |
+| error handler | answers `{ code, message, details? }`, a `5xx` without the error's own text; one log line per error it answers, and none once the response has started; see [Errors](#errors) |
 | `GET /health` | `200 {"status":"ok"}`, or `503` once a dependency or client is in `error` |
 | shutdown | on `SIGTERM`/`SIGINT`, drains for 10 s by default, then closes stuck connections; set `shutdown.drainTimeout` |
 
@@ -233,11 +233,78 @@ await createService({
 
 Anything else thrown goes through the core's `toErrorResponse`, which
 uses what the error carries and falls back to a generic message and code;
-the core's README has the full rule. Each error writes one log line
-through the service logger: a warning with the code for a `4xx`, and an
-error with the hidden name, code and stack for a `5xx`. To send a body of
-your own, set `formatError`; if it throws, the default rule answers
-instead.
+the core's README has the full rule. Each error the handler answers writes
+one log line through the service logger, with the error under `err` and the
+`status` and `code` it answered with: a warning for a `4xx`, and an error for
+a `5xx`, whose hidden name, message and stack stay in `err`.
+
+The `errors` option sets what the service does with an error. `errors.format`
+sends a body of your own; `formatError` is its alias until the next major, and
+`errors.format` wins when both are set. A formatter that throws gives the
+default rule's answer for that error. `errors.onError` is called once per
+error the handler answers, with its trace id, identity, transport, entry point,
+status and code. A promise it returns is not awaited, and a throw or a
+rejection writes one `onError failed` line; the client still gets its answer.
+
+```ts
+import { createService } from '@open-tomato/service-express';
+
+await createService({
+  serviceId: 'orders',
+  errors: {
+    onError: (error, ctx) => {
+      if (ctx.status >= 500) {
+        /* send the error to your tracker, tagged with ctx.traceId */
+      }
+    },
+  },
+  register(app) {
+    app.get('/orders', (_req, res) => res.json({ orders: [] }));
+  },
+});
+```
+
+### Escalating to a host app
+
+With `errors.throwOnError: true`, the service writes one line for the error,
+`escalating as configured`, and passes the same error object on to the next
+error middleware. Mount the host's handler on the app `createService`
+resolves to, not in `register`, which runs before the service's handler. The
+host reads `isEscalated` from `@open-tomato/service` to skip a second line:
+
+```ts
+import type { ErrorRequestHandler } from 'express';
+
+import { isEscalated } from '@open-tomato/service';
+import { createService } from '@open-tomato/service-express';
+
+const service = await createService({
+  serviceId: 'orders',
+  errors: { throwOnError: true },
+  register(app) {
+    app.get('/orders/:id', () => {
+      throw new TypeError('cannot read the order');
+    });
+  },
+});
+
+const teamErrors: ErrorRequestHandler = (err, _req, res, next) => {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+  if (!isEscalated(err)) console.error('not reported by the service', err);
+  res.status(500).json({ code: 'INTERNAL_ERROR', message: 'orders failed' });
+};
+service.app.use(teamErrors);
+```
+
+Three cases need care. A thrown string cannot be marked, so `isEscalated`
+reads `false` for it and a host that logs on `false` writes a second line.
+An error after the response has started is passed on with no line and no
+mark, whatever `throwOnError` says. And with no host handler, Express's own
+final handler answers the error: with the status it carries when that is a
+4xx or 5xx, and with its stack in the body unless `NODE_ENV` is `production`.
 
 ## The control plane
 
@@ -274,7 +341,8 @@ constant time.
 | `body` | `1mb` | `{ limit }` |
 | `shutdown` | 10 s | `{ drainTimeout }` in milliseconds |
 | `control` | off | `{ enabled, secret }` |
-| `formatError` | the core's `toErrorResponse` | `(error) => { status, body }`, for an error body of your own |
+| `errors` | none | the core's `errors` option: `{ onError, format, throwOnError }`; see [Errors](#errors) |
+| `formatError` | the core's `toErrorResponse` | `(error) => { status, body }`, for an error body of your own; the alias of `errors.format`, which wins when both are set |
 
 `createService` resolves to `{ app, port, url, identity, stop() }`, see
 [Ports and the banner](#ports-and-the-banner); the logger is described under

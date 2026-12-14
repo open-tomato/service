@@ -1,4 +1,6 @@
+import type { ErrorFormatter } from './error-response.js';
 import type { IdentityConfig, IdentityDetector } from './identity.js';
+import type { ErrorsConfig } from './report-error.js';
 import type { RequestLogConfig } from './request-log.js';
 import type { DependencyRecord } from './runtime.js';
 import type { Dependency } from './types.js';
@@ -58,6 +60,27 @@ const IdentityConfigSchema: z.ZodType<IdentityConfig, IdentityConfig> = z.object
 });
 
 /**
+ * The `errors` part of the config, as `reportError` takes it. `onError` and
+ * `format` are checked only for being functions and come back as the same
+ * functions; `throwOnError` must be a boolean. Unknown keys are stripped.
+ */
+export const ErrorsConfigSchema: z.ZodObject<{
+  onError: z.ZodOptional<z.ZodCustom<NonNullable<ErrorsConfig['onError']>, NonNullable<ErrorsConfig['onError']>>>;
+  format: z.ZodOptional<z.ZodCustom<ErrorFormatter, ErrorFormatter>>;
+  throwOnError: z.ZodOptional<z.ZodBoolean>;
+}, z.core.$strip> = z.object({
+  onError: z.custom<NonNullable<ErrorsConfig['onError']>>(
+    (value) => typeof value === 'function',
+    { error: 'errors.onError must be a function' },
+  ).optional(),
+  format: z.custom<ErrorFormatter>(
+    (value) => typeof value === 'function',
+    { error: 'errors.format must be a function' },
+  ).optional(),
+  throwOnError: z.boolean().optional(),
+});
+
+/**
  * The control plane's settings: whether it answers at all, and the shared
  * secret a caller sends. The secret must be non-empty while it is enabled.
  */
@@ -91,6 +114,8 @@ export type ControlConfig = z.output<typeof ControlConfigSchema>;
  *   detectors to run; a detector that is not a function is rejected
  * - `requestLog` — optional `RequestLogConfig` for `requestHeaderFilter`: the headers a request's
  *   log line keeps; header names are lowercased at parse
+ * - `errors` — optional {@link ErrorsConfigSchema}: the `onError` hook, the
+ *   `format` formatter and `throwOnError`, as `reportError` takes them
  *
  * @example
  * ```ts
@@ -106,6 +131,7 @@ export const BaseServiceConfigSchema: z.ZodObject<{
   stopTimeoutMs: z.ZodOptional<z.ZodNumber>;
   identity: z.ZodOptional<z.ZodType<IdentityConfig, IdentityConfig>>;
   requestLog: z.ZodOptional<z.ZodType<RequestLogConfig, RequestLogConfig>>;
+  errors: z.ZodOptional<typeof ErrorsConfigSchema>;
 }, z.core.$strip> = z.object({
   serviceId: z.string().refine((value) => value.trim() !== '', { error: 'serviceId must be a non-empty string' }),
   version: z.string().min(1)
@@ -117,6 +143,7 @@ export const BaseServiceConfigSchema: z.ZodObject<{
     .optional(),
   identity: IdentityConfigSchema.optional(),
   requestLog: RequestLogConfigSchema.optional(),
+  errors: ErrorsConfigSchema.optional(),
 });
 
 /** The base config as a caller writes it, defaults optional. */

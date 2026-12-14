@@ -27,3 +27,19 @@ describe('ServiceConfigSchema identity fields', () => {
     expect(ServiceConfigSchema.safeParse({ ...base, identity: 'x' }).success).toBe(false);
   });
 });
+
+describe('ServiceConfigSchema errors field', () => {
+  it('refuses a non-function errors.onError', () => {
+    expect(ServiceConfigSchema.safeParse({ ...base, errors: { onError: 'x' } }).success).toBe(false);
+  });
+
+  it('refuses a non-boolean errors.throwOnError', () => {
+    expect(ServiceConfigSchema.safeParse({ ...base, errors: { throwOnError: 'yes' } }).success).toBe(false);
+  });
+
+  it('keeps errors.onError as the same function', () => {
+    const onError = (): void => {};
+    const parsed = ServiceConfigSchema.parse({ ...base, errors: { onError } });
+    expect(parsed.errors?.onError).toBe(onError);
+  });
+});

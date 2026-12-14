@@ -41,6 +41,30 @@ describe('MCPConfig', () => {
     expect(config.serviceId).toBe('id-svc');
   });
 
+  it('accepts errors with an onError (satisfies)', () => {
+    const onError = () => {};
+    const config = {
+      serviceId: 'errors-svc',
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      setup: (_server: unknown, _ctx: unknown) => {},
+      errors: { onError },
+    } satisfies MCPConfig;
+
+    expect(config.errors.onError).toBe(onError);
+  });
+
+  it('refuses errors.throwOnError: true in its type', () => {
+    const config: MCPConfig = {
+      serviceId: 'errors-svc',
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      setup: (_server: unknown, _ctx: unknown) => {},
+      // @ts-expect-error -- throwOnError is false at most
+      errors: { throwOnError: true },
+    };
+
+    expect(config.serviceId).toBe('errors-svc');
+  });
+
   it('accepts a minimal config (satisfies)', () => {
     const config = {
       serviceId: 'test-svc',
