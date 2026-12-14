@@ -149,8 +149,9 @@ logger, so with nothing set it lands on stderr, and on stdout only when
 `ready()` resolves with the bound address once the servers listen: the
 `transport` and the resolved `identity`, and in HTTP mode the transport's
 `port` and `url` and the health server's `healthPort` and `healthUrl`. These
-are the bound ports, which differ from the asked ones after a fallback. `healthUrl()` names the asked health
-port until `ready()` resolves, then the bound one.
+are the bound ports, which differ from the asked ones after a fallback.
+`healthUrl()` names the asked health port until `ready()` resolves, then the
+bound one.
 
 ```ts
 import { createMCP } from '@open-tomato/service-mcp';
@@ -246,8 +247,7 @@ wrote it.
 | `port` | `PORT`, else `8080` | the HTTP transport's port; a taken one falls back, see [Ports and the banner](#ports-and-the-banner) |
 | `strictPort` | `PORT_STRICT`, else `false` | a taken transport port rejects with `PortInUseError` instead of falling back |
 | `version` | `'unknown'` | the fallback version, taken when `identity.version`, `SERVICE_VERSION` and every detector leave it unset |
-| `identity` | none | identity fields set by hand and the detectors to run, such as `git`; see [Ports and the banner](#ports-and-the-banner) |
-| `git` | off | the `git` detector, which reads the commit and `-dirty` from the working tree; list it in `identity.detectors`, it runs `gitRunner` |
+| `identity` | none | identity fields set by hand and the detectors to run, such as `git` from this package in `identity.detectors`; see [Ports and the banner](#ports-and-the-banner) |
 | `features` | `{}` | feature flags or settings, strings, numbers or booleans, shown in the banner |
 | `health.port` | `HEALTH_PORT`, else `3001` | the health server's port |
 | `health.strictPort` | `HEALTH_PORT_STRICT`, else `false` | a taken health port rejects with `PortInUseError` instead of falling back |

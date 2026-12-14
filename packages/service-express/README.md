@@ -263,8 +263,7 @@ constant time.
 | `register(app, ctx)` | required | mounts your routes; `ctx` has `logger`, `identity`, `requireAuth`, `optionalAuth`, `deps`, `clients` and `config` |
 | `port` | `PORT`, else `3000` | the port to listen on; a taken one falls back, see [Ports and the banner](#ports-and-the-banner) |
 | `strictPort` | `PORT_STRICT`, else `false` | a taken port rejects with `PortInUseError` instead of falling back |
-| `identity` | none | identity fields set by hand and the detectors to run, such as `git`; see [Ports and the banner](#ports-and-the-banner) |
-| `git` | off | the `git` detector, which reads the commit and `-dirty` from the working tree; list it in `identity.detectors`, it runs `gitRunner` |
+| `identity` | none | identity fields set by hand and the detectors to run, such as `git` from this package in `identity.detectors`; see [Ports and the banner](#ports-and-the-banner) |
 | `features` | `{}` | feature flags or settings, strings, numbers or booleans, shown in the `started` banner |
 | `dependencies` | `[]` | started in order before `register`, stopped in reverse |
 | `clients` | `[]` | HTTP clients, read with `ctx.clients.get(client)` |

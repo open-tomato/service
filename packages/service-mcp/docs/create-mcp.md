@@ -98,8 +98,8 @@ logger and `McpServer`, and has the mocks report chosen picks. The mocked
 root logger's `child` returns a separate mock, so a case can tell which of
 the two a line reached. The identity variables but `NODE_ENV` are cleared
 before each case, so `identity.environment` is `test`. It checks
-the `ready()` address, identity included, in HTTP and `stdio` mode, `healthUrl()` before and
-after `ready()`, the one `started` record with and without both
+the `ready()` address, identity included, in HTTP and `stdio` mode,
+`healthUrl()` before and after `ready()`, the one `started` record with and without both
 fallbacks, the `stdio` record with no `url` and its absence when the stdio
 transport fails, that the transport is resolved once and before the
 logger is built, the options `createLogger` receives on stdio, on HTTP

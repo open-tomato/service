@@ -314,8 +314,8 @@ Per field, the first answer wins:
 
 - **Blank is no answer.** A value that is empty after trimming passes to
   the next source, and an answer is kept trimmed.
-- **`NODE_ENV` answers before the detectors.** So a `VERCEL_ENV` is read
-  only where `NODE_ENV` is unset.
+- **`SERVICE_ENV` and `NODE_ENV` answer before the detectors.** So a
+  `VERCEL_ENV` is read only where both are unset.
 - **Express** reads its `package.json` version when the config has no
   `version`.
 - **Detectors run together**, each with two seconds. One that throws,

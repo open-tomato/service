@@ -18,9 +18,9 @@ Per field, the first answer wins, in this order:
 4. the fallback: `fallbackVersion` or `unknown` for `version`, `randomId()`
    for `instanceId`, and nothing for the other three fields.
 
-`NODE_ENV` sits in step 2, so it answers for `environment` before any
-detector does. A `VERCEL_ENV` from the `vercel` detector is used only where
-`NODE_ENV` is unset.
+`SERVICE_ENV` and `NODE_ENV` sit in step 2, so either answers for
+`environment` before any detector does. A `VERCEL_ENV` from the `vercel`
+detector is used only where both are unset.
 
 A value answers only when it is a string that is not empty after trimming,
 and the answer is kept trimmed. A blank value passes to the next source.
