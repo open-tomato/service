@@ -6,7 +6,7 @@
  * instead (resolved automatically via the `browser` export condition).
  */
 import type { Decorator } from './decorators.js';
-import type { Logger, LoggerOptions, LogDestination, LogFormat, LogLevel, HttpLoggerOptions } from './types.js';
+import type { Logger, LogChannel, LoggerOptions, LogDestination, LogFormat, LogLevel, HttpLoggerOptions } from './types.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { HttpLogger } from 'pino-http';
 
@@ -17,7 +17,7 @@ import { isTraceId, TRACE_ID_FIELD } from '@open-tomato/service';
 import pino from 'pino';
 import { pinoHttp } from 'pino-http';
 
-import { terminal } from './decorators.js';
+import { json, terminal } from './decorators.js';
 
 /** The values `LOG_FORMAT` may hold; any other value is ignored. */
 const LOG_FORMATS: ReadonlySet<string> = new Set<LogFormat>(['terminal', 'json']);
@@ -51,23 +51,61 @@ function pickFormat(options: LoggerOptions | undefined, destination: LogDestinat
     : 'json';
 }
 
-/**
- * A synchronous stream that writes each pino line to the destination,
- * through the terminal decorator for `terminal` and unchanged for `json`.
- * The process stream and its `write` are looked up on every write, so a
- * later swap of `process.stdout.write` or `process.stderr.write` is honoured.
- */
-function destinationStream(format: LogFormat, destination: LogDestination): pino.DestinationStream {
-  const decorate: Decorator | undefined = format === 'terminal'
+/** The decorator a channel's format names; a function is its own. */
+function decoratorFor(format: LogFormat | Decorator): Decorator {
+  if (typeof format === 'function') return format;
+  return format === 'terminal'
     ? terminal
-    : undefined;
+    : json;
+}
+
+/**
+ * A synchronous stream that writes each pino line to a channel's stream,
+ * through the channel's decorator. A process stream and its `write` are
+ * looked up on every write, so a later swap of `process.stdout.write` or
+ * `process.stderr.write` is honoured.
+ */
+function channelStream(channel: LogChannel): pino.DestinationStream {
+  const decorate = decoratorFor(channel.format);
+  const { stream } = channel;
   return {
     write: (line: string) => {
-      streamFor(destination).write(decorate === undefined
-        ? line
-        : decorate(line));
+      const target = typeof stream === 'string'
+        ? streamFor(stream)
+        : stream;
+      target.write(decorate(line));
     },
   };
+}
+
+/** A level's number, `silent` being above every other. */
+function levelValue(level: LogLevel): number {
+  return level === 'silent'
+    ? Infinity
+    : pino.levels.values[level] ?? Infinity;
+}
+
+/**
+ * The channels as one `pino.multistream`, each entry's level set explicitly
+ * (the channel's, else the logger's, since multistream would default a
+ * level-less entry to `info`), and the least of those levels, which the
+ * logger must run at for every channel to see its records.
+ */
+function multiChannel(
+  channels: readonly LogChannel[],
+  loggerLevel: LogLevel,
+): { stream: pino.MultiStreamRes<LogLevel>, level: LogLevel } {
+  const entries = channels.map(channel => ({
+    stream: channelStream(channel),
+    level: channel.level ?? loggerLevel,
+  }));
+  const level = entries.reduce<LogLevel | undefined>(
+    (least, entry) => least === undefined || levelValue(entry.level) < levelValue(least)
+      ? entry.level
+      : least,
+    undefined,
+  ) ?? loggerLevel;
+  return { stream: pino.multistream(entries), level };
 }
 
 /**
@@ -75,8 +113,10 @@ function destinationStream(format: LogFormat, destination: LogDestination): pino
  *
  * @param name - Service identifier attached to every log entry as `service`.
  * @param options - Optional configuration overrides (level, context, format,
- *   destination).
+ *   destination, channels).
  * @returns A {@link Logger} instance configured for Node.js output.
+ * @throws {TypeError} When `channels` is passed with `destination` or
+ *   `format`.
  *
  * @example
  * ```ts
@@ -91,8 +131,17 @@ export function createLogger(name: string, options?: LoggerOptions): Logger {
     base: { service: name, ...options?.context },
     serializers: { err: pino.stdSerializers.errWithCause },
   };
+
+  if (options?.channels !== undefined) {
+    if (options.destination !== undefined || options.format !== undefined) {
+      throw new TypeError('createLogger: pass `channels` or `destination` and `format`, not both');
+    }
+    const multi = multiChannel(options.channels, level);
+    return pino({ ...pinoOptions, level: multi.level }, multi.stream) as unknown as Logger;
+  }
+
   const destination: LogDestination = options?.destination ?? 'stdout';
-  const channel = destinationStream(pickFormat(options, destination), destination);
+  const channel = channelStream({ stream: destination, format: pickFormat(options, destination) });
 
   return pino(pinoOptions, channel) as unknown as Logger;
 }

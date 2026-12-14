@@ -5,16 +5,17 @@ wraps pino-http around one.
 
 ## The destination
 
-The `destination` option, `'stdout'` (the default) or `'stderr'`, names the
-process stream every record goes to, in both formats. It is read once when
+Without `channels`, the `destination` option, `'stdout'` (the default) or
+`'stderr'`, names the process stream every record goes to, in both
+formats. It is read once when
 the logger is built and also decides the last rung of the format pick. A
 stdio MCP server uses `'stderr'`, because its stdout carries the protocol.
 The browser entry ignores the option.
 
 ## The format pick
 
-`createLogger` writes every record through one of two channels, picked once
-when the logger is built. The first rung that gives an answer wins:
+Without `channels`, `createLogger` writes every record through one of two
+channels, picked once when the logger is built. The first rung that gives an answer wins:
 
 1. the `format` option, `'terminal'` or `'json'`;
 2. `LOG_FORMAT`, when it is exactly `terminal` or `json`. Any other value,
@@ -31,9 +32,9 @@ channel.
 
 ## The channels
 
-Both formats hand pino one synchronous stream over the destination. Each
-line pino writes goes to the destination's `write` before the log call
-returns:
+Without the `channels` option, both formats hand pino one synchronous
+stream over the destination. Each line pino writes goes to the
+destination's `write` before the log call returns:
 
 - `json` passes pino's record through unchanged, one JSON object per line.
 - `terminal` passes it through the `terminal` decorator
@@ -45,6 +46,43 @@ on every write rather than capturing them when the logger is built, so a
 
 Colour on the terminal channel is the decorator's: off when `NO_COLOR` is
 set to a non-empty value.
+
+## Several channels
+
+The `channels` option writes every record to several places at once, each
+`LogChannel` naming its own `stream`, `format` and optional `level`:
+
+- `stream` is `'stdout'` or `'stderr'`, looked up on every write as above,
+  or any object with a `write(line)`, called once per record it receives.
+- `format` is `'terminal'`, `'json'`, or a `Decorator` function, which gets
+  pino's JSON line and returns the text written.
+- `level` is the least level the channel writes.
+
+pino's `multistream` carries them. Each entry's level is set explicitly,
+the channel's `level` or else the logger's, because `multistream` would
+put a level-less entry at `info` and a `debug` logger's level-less channel
+would lose its `debug` records. The logger itself runs at the least of
+those levels, so a `level: 'debug'` channel on an `info` logger receives
+`debug` while a level-less one stays at `info`, and `logger.level` reads
+`debug`. An empty list writes nothing.
+
+`channels` describes every channel the logger has, so `channels` with
+`destination` or `format` throws a `TypeError` saying to pass one or the
+other. With `channels`, neither `LOG_FORMAT` nor `pretty` is read. The
+browser entry ignores the option.
+
+```ts
+import { createLogger } from '@open-tomato/service-logger';
+
+const lines: string[] = [];
+const logger = createLogger('orders', {
+  channels: [
+    { stream: 'stderr', format: 'terminal', level: 'warn' },
+    { stream: { write: (line: string) => lines.push(line) }, format: 'json' },
+  ],
+});
+logger.info('kept in memory only');
+```
 
 ## Errors
 
@@ -91,6 +129,17 @@ TTY stderr with a piped stdout gives `terminal` for `'stderr'` and `json`
 for the default; that `LOG_FORMAT` and the `format` option still outrank
 that rung; and that a `process.stderr.write` assigned after `createLogger`
 ran still receives the line.
+
+`src/__tests__/node-channels.test.ts` checks first that `channels` with
+`destination` and with `format` each throw a `TypeError`, then that a
+logger with neither `channels` nor `destination` writes one JSON record to
+stdout. Against in-memory streams it checks that a `Decorator` function as
+a channel's format draws the line, that a `level: 'warn'` channel receives
+no `info` record while a level-less channel beside it does, that a `debug`
+logger's level-less channel receives `debug`, that a `level: 'debug'`
+channel lowers a `warn` logger's level, and that a `terminal` and a `json`
+channel each draw the same record their own way. A `process.stderr.write`
+swapped after `createLogger` ran still receives a `'stderr'` channel's line.
 
 Inside a vitest worker `process.stdout.isTTY` is `undefined` whether or not
 the run sits in a terminal, so a test that reads stdout as JSON pins
