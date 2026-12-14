@@ -443,6 +443,70 @@ The field names are constants, `DOMAIN_FIELD`, `SCOPE_FIELD`, `STEP_FIELD`
 and `TRACE_ID_FIELD`, and `LogBreadcrumb` types the four fields a record may
 carry. Read a record's fields through them, never as string literals.
 
+### Filter rules
+
+A scope can hide, mask or shorten what its records carry. Pass a `filter`
+to `scoped` or `inDomain`, or to `createConsoleLogger`: its rules apply to
+the scope's records and to every child the scope makes.
+
+```ts
+import { createConsoleLogger, scoped } from '@open-tomato/service';
+
+const log = scoped(createConsoleLogger('billing'), 'charge', {
+  filter: { rules: [{ path: 'card.number', action: { mask: 4 } }] },
+});
+log.info({ card: { number: '4111111111111111' } }, 'charged');
+// carries scope: 'charge', card: { number: '…1111' }
+```
+
+A rule is one of two shapes:
+
+- **A path** names keys separated by dots, so `headers.authorization` names
+  the key inside `headers`. `*` stands for exactly one key, array indices
+  included, so `items.*.token` reaches every element's `token`.
+- **A pattern** is a `RegExp` with an action, such as
+  `{ pattern: /Bearer \S+/, action: 'redact' }`. It acts on the matched text
+  inside every string value and in the message.
+
+The action is one of these:
+
+- `'remove'` deletes the key, or the matched text.
+- `'redact'` writes `'[redacted]'` in its place.
+- `{ mask: N }` keeps the last N characters after `'…'`: `tok_1234abcd`
+  becomes `…abcd`. A string of N characters or fewer is redacted, so a mask
+  never shows a whole value.
+- `{ truncate: N }` keeps the first N characters before `'…'`.
+
+A test can match a masked value by its last characters: a `mask: 4` card
+number still ends in `1111`, so a support person can find the charge.
+
+**A child cannot undo its parent's rules.** A child's rules run after its
+parent's, and its allow list can only narrow the parent's. A child that
+allows a key its parent hid still writes the key hidden:
+
+```ts
+import { createConsoleLogger, scoped } from '@open-tomato/service';
+
+const charge = scoped(createConsoleLogger('payments'), 'charge', {
+  filter: { rules: [{ path: 'headers.authorization', action: 'redact' }] },
+});
+const retry = scoped(charge, 'retry', { filter: { allow: ['headers'] } });
+retry.info({ headers: { authorization: 'Bearer abc' } }, 'retrying');
+// headers.authorization is still '[redacted]'
+```
+
+`allow` drops every top-level field it does not list. `traceId`, `domain`,
+`scope`, `step`, `instanceId`, `entryAt` and `err` are never dropped, and
+`traceId` is never changed by a rule.
+
+A malformed rule is refused with a `TypeError` that names its index, when
+the scope is made. To find a path that matches nothing, which hides nothing
+and looks safe, run `explainFilter` over a sample record: it reports each
+rule by index and whether it matched.
+
+A live `Error` passes through a console logger unchanged, so no rule reaches
+`err` there. On `service-logger`, only the root filter reaches `err`.
+
 ## Exports
 
 | Export | What it is |
