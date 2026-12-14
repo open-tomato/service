@@ -222,6 +222,54 @@ describe('resolveIdentity', () => {
       expect(nodeOnly).toStrictEqual({ version: 'unknown', instanceId: 'id', environment: 'production' });
     });
 
+    it('takes a detector environment over NODE_ENV', async () => {
+      const { logger } = recordingLogger();
+      const detector: IdentityDetector = () => ({ environment: 'preview' });
+
+      const identity = await resolveIdentity({
+        config: { detectors: [detector] },
+        logger,
+        env: envOf({ NODE_ENV: 'production' }),
+      });
+
+      expect(identity.environment).toBe('preview');
+    });
+
+    it('takes SERVICE_ENV over a detector environment', async () => {
+      const { logger } = recordingLogger();
+      const detector: IdentityDetector = () => ({ environment: 'preview' });
+
+      const identity = await resolveIdentity({
+        config: { detectors: [detector] },
+        logger,
+        env: envOf({ SERVICE_ENV: 'staging', NODE_ENV: 'production' }),
+      });
+
+      expect(identity.environment).toBe('staging');
+    });
+
+    it('takes NODE_ENV when it is the only source of environment', async () => {
+      const { logger } = recordingLogger();
+
+      const identity = await resolveIdentity({ logger, env: envOf({ NODE_ENV: 'production' }) });
+
+      expect(identity.environment).toBe('production');
+    });
+
+    it('takes NODE_ENV after a detector that answers no environment', async () => {
+      const { logger } = recordingLogger();
+      const detector: IdentityDetector = () => ({ revision: 'from-detector' });
+
+      const identity = await resolveIdentity({
+        config: { detectors: [detector] },
+        logger,
+        env: envOf({ NODE_ENV: 'production' }),
+      });
+
+      expect(identity.environment).toBe('production');
+      expect(identity.revision).toBe('from-detector');
+    });
+
     it('takes the first listed detector over a faster later one', async () => {
       vi.useFakeTimers();
       const { logger } = recordingLogger();
