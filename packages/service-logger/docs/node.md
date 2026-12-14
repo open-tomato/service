@@ -234,3 +234,9 @@ request and a response that emits `finish`. It checks that a valid
 65 characters or empty is replaced by a UUID; that a crumb through `req.log`
 has `traceId` and no `req` or `requestId`; and that the raw completion line
 holds the `"traceId"` key once, with `req`, `res` and `responseTime`.
+
+## Exports
+
+Besides `createLogger` and `createHttpLogger`, the entry re-exports the
+`terminal` and `json` decorators with their `Decorator` type, and the
+`LogChannel` type, so a channel's format can wrap a built-in one.

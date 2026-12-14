@@ -334,3 +334,6 @@ export function createHttpLogger(options?: HttpLoggerOptions): HttpLogger<Incomi
 }
 
 export type { Logger, LogLevel, LogContext, LogDestination, LogFormat, LoggerOptions, HttpLoggerOptions } from './types.js';
+export type { LogChannel } from './types.js';
+export type { Decorator } from './decorators.js';
+export { json, terminal } from './decorators.js';
