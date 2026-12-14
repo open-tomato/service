@@ -15,9 +15,10 @@ export type MCPTransport = 'http' | 'stdio';
 /**
  * Runtime context injected into the `setup` callback by `createMCP`.
  *
- * Provides access to the scoped logger, the service's identity and the map
- * of started HTTP clients so that tool implementations can log and call
- * external services without importing infrastructure directly.
+ * Provides access to the scoped logger, the service's identity, the map
+ * of started HTTP clients and each tool call's logger, so that tool
+ * implementations can log and call external services without importing
+ * infrastructure directly.
  */
 export interface MCPContext {
   /** Structured logger scoped to the MCP service's `serviceId`, binding the identity's `instanceId` on every line. */
@@ -29,6 +30,16 @@ export interface MCPContext {
    * Populated from the `clients` array passed to `MCPConfig`.
    */
   clients: ClientsMap
+  /**
+   * The logger of the tool call `extra` belongs to: a child of `logger`
+   * binding the call's `traceId`, its `sessionId` when the transport has
+   * one, and its `entryAt`. Returns `logger` itself when no call owns
+   * `extra`, such as outside a tool callback.
+   *
+   * @param extra - The `extra` argument the SDK hands a tool callback, its last argument.
+   * @returns The call's logger, else `logger`.
+   */
+  logFor(extra: object): Logger
 }
 
 /**
@@ -196,7 +207,9 @@ export interface MCPConfig {
    * The core's `errors` option: `onError`, called once per error, and
    * `format`, which turns an error into its response. `throwOnError` is
    * `false` at most: `true` is refused, since the SDK is the only caller of
-   * a tool. No tool call reads this yet.
+   * a tool. A tool callback that throws or rejects is reported through the
+   * core's `reportError` with this option, and answered with an `isError`
+   * result whose text is `<code>: <message>`.
    */
   errors?: Omit<ErrorsConfig, 'throwOnError'> & { readonly throwOnError?: false }
 }

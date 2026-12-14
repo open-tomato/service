@@ -13,6 +13,7 @@ import { createLogger } from '@open-tomato/service-logger';
 import { startHealthServer } from './health.js';
 import { resolvePortConfig } from './listen.js';
 import { MCPConfigSchema } from './schema.js';
+import { instrumentServer, logFor } from './tool-calls.js';
 import { resolveTransport, wireHttpTransport, wireStdioTransport } from './transport.js';
 
 /**
@@ -122,8 +123,13 @@ function loggerOptionsFor(transport: MCPTransport, options: LoggerOptions | unde
  * reports, and the identity is on `MCPContext`, the health body, the
  * started banner and the `MCPAddress` `ready()` resolves.
  *
- * **3. Setup** — `config.setup(server, ctx)` is awaited against each new
- * `McpServer`. Register all tools, resources, and prompts here. In HTTP mode
+ * **3. Setup** — each new `McpServer` is first passed to `instrumentServer`
+ * with the logger binding `instanceId`, `config.errors` and the identity, so
+ * every tool registered through its `registerTool` or `tool` gets a trace id,
+ * an entry and a closing line per call, and a throw reported through the
+ * core's `reportError`; `ctx.logFor(extra)` is that call's logger. Then
+ * `config.setup(server, ctx)` is awaited against it. Register all tools,
+ * resources, and prompts here. In HTTP mode
  * it runs once per client session, when that client's `initialize` arrives;
  * a throw or rejection answers that client `500`, is logged, and leaves the
  * server up. In stdio mode it runs once before the transport is wired, and a
@@ -251,12 +257,20 @@ export function createMCP(config: MCPConfig): MCPHandle {
   }
 
   /**
-   * Builds one `McpServer` reporting `ctx.identity.version` and runs `setup`
-   * against it with `ctx`. HTTP mode calls this once per client session;
-   * stdio mode calls it once at startup.
+   * Builds one `McpServer` reporting `ctx.identity.version`, instruments its
+   * tools with `instrumentServer`, and runs `setup` against it with `ctx`.
+   * HTTP mode calls this once per client session; stdio mode calls it once
+   * at startup.
    */
   async function createSessionServer(ctx: MCPContext): Promise<McpServer> {
     const server = new McpServer({ name: resolved.serviceId, version: ctx.identity.version });
+    instrumentServer(server, {
+      logger: ctx.logger,
+      identity: ctx.identity,
+      ...(resolved.errors === undefined
+        ? {}
+        : { errors: resolved.errors }),
+    });
     await resolved.setup(server, ctx);
     return server;
   }
@@ -274,7 +288,12 @@ export function createMCP(config: MCPConfig): MCPHandle {
       logger: rootLogger,
     });
     logger = rootLogger.child({ instanceId: identity.instanceId });
-    const ctx: MCPContext = { logger, identity, clients: clientsMap };
+    const ctx: MCPContext = {
+      logger,
+      identity,
+      clients: clientsMap,
+      logFor: extra => logFor(extra, ctx.logger),
+    };
 
     if (transport === 'stdio') {
       transportInstance = await wireStdioTransport(await createSessionServer(ctx));

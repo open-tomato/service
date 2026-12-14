@@ -101,8 +101,21 @@ built, with
 
     throwOnError is not available in createMCP: the SDK is the only caller of a tool, so an escalated error would reach no team code, and onError already reports every error
 
-No tool call reads `errors` yet; the field is accepted so a service can set
-it ahead of that wiring.
+A tool callback that throws or rejects is reported through the core's
+`reportError` with this option, so `onError` runs once per throw, and the
+client gets an `isError` result whose text is `<code>: <message>` (see
+"Tool calls" below).
+
+## Tool calls
+
+`createSessionServer` passes each new `McpServer` to `instrumentServer`
+before `setup` runs, with the logger binding `instanceId`, `config.errors`
+and the identity. Every tool `setup` registers through `registerTool` or
+`tool` then gets a fresh `traceId` per call, an entry line, a closing line,
+and a throw reported through `reportError`. Inside a tool callback,
+`ctx.logFor(extra)` returns that call's logger, whose records carry the
+`traceId`, the `sessionId` in HTTP mode and the `entryAt`; outside a call
+it returns `ctx.logger`. `tool-calls.md` has the wrapper itself.
 
 ## When the start fails
 
@@ -136,7 +149,10 @@ throws the refusal message before the logger is built. It also calls the session
 mocked transport received, to check that HTTP mode runs `setup` on a fresh
 server per session and none at startup, that a failing `setup` there
 leaves the server started, and that `stdio` runs `setup` once on the
-server its transport gets. For identity it checks that the root logger's
+server its transport gets. For tool calls it checks that a `setup` reading
+`server.registerTool` sees a function other than
+`McpServer.prototype.registerTool`, so the instance is instrumented before
+`setup` runs, and that `ctx.logFor({})` returns `ctx.logger`. For identity it checks that the root logger's
 `child` is called once with the resolved `instanceId` and that the banner,
 the transport and the health server get the child, that identity resolves
 before the transport is wired, that each start takes a fresh `instanceId`
@@ -156,7 +172,9 @@ banner.
 `errors.throwOnError: true` with that message and a non-function
 `errors.onError`, and keeps an accepted `onError` as the same function;
 `tests/types.test.ts` checks that `MCPConfig` takes `errors: { onError }`
-and refuses `throwOnError: true` in its type. Widening `throwOnError` back
+and refuses `throwOnError: true` in its type, and that
+`MCPContext['logFor']` takes the SDK's `RequestHandlerExtra` and returns a
+`Logger`. Widening `throwOnError` back
 to the core's boolean fails both refusal cases.
 `tests/createMCP.ports.integration.test.ts` catches the logger where
 `createMCP` builds it, holds both ports with real sockets, and checks the

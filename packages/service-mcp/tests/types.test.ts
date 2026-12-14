@@ -6,6 +6,9 @@
  * accidental regressions in the schema defaults that back these types.
  */
 import type { ClientsMap, HealthConfig, MCPConfig, MCPContext } from '../src/types.js';
+import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import type { ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
+import type { Logger } from '@open-tomato/service';
 
 import { describe, expect, it } from 'vitest';
 
@@ -122,6 +125,7 @@ describe('MCPContext', () => {
       },
       identity: { version: '1.0.0', instanceId: 'orders-1' },
       clients: fakeClients,
+      logFor: () => ({}) as Logger,
     } satisfies MCPContext;
 
     expect(ctx.clients).toBe(fakeClients);
@@ -131,8 +135,26 @@ describe('MCPContext', () => {
 
   it('requires identity', () => {
     // @ts-expect-error -- identity is required on MCPContext
-    const ctx: MCPContext = { logger: {} as MCPContext['logger'], clients: {} };
+    const ctx: MCPContext = { logger: {} as MCPContext['logger'], clients: {}, logFor: () => ({}) as Logger };
     expect(ctx).not.toHaveProperty('identity');
+  });
+
+  it('refuses a logFor that returns something other than a Logger', () => {
+    const ctx: Pick<MCPContext, 'logFor'> = {
+      // @ts-expect-error -- logFor returns a Logger
+      logFor: () => 'not a logger',
+    };
+    expect(typeof ctx.logFor).toBe('function');
+  });
+
+  it('types logFor as taking the SDK\'s RequestHandlerExtra and returning a Logger', () => {
+    const logger = {} as Logger;
+    const logFor: MCPContext['logFor'] = () => logger;
+    const extra = {} as RequestHandlerExtra<ServerRequest, ServerNotification>;
+
+    const result: Logger = logFor(extra);
+
+    expect(result).toBe(logger);
   });
 });
 
