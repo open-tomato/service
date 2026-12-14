@@ -3,6 +3,7 @@ import type { Logger } from './logger.js';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { vercel } from './detectors/vercel.js';
 import { readEnv } from './env.js';
 import { resolveIdentity } from './identity.js';
 
@@ -220,6 +221,69 @@ describe('resolveIdentity', () => {
 
       expect(both.environment).toBe('staging');
       expect(nodeOnly).toStrictEqual({ version: 'unknown', instanceId: 'id', environment: 'production' });
+    });
+
+    it('takes a detector environment over NODE_ENV', async () => {
+      const { logger } = recordingLogger();
+      const detector: IdentityDetector = () => ({ environment: 'preview' });
+
+      const identity = await resolveIdentity({
+        config: { detectors: [detector] },
+        logger,
+        env: envOf({ NODE_ENV: 'production' }),
+      });
+
+      expect(identity.environment).toBe('preview');
+    });
+
+    it('takes SERVICE_ENV over a detector environment', async () => {
+      const { logger } = recordingLogger();
+      const detector: IdentityDetector = () => ({ environment: 'preview' });
+
+      const identity = await resolveIdentity({
+        config: { detectors: [detector] },
+        logger,
+        env: envOf({ SERVICE_ENV: 'staging', NODE_ENV: 'production' }),
+      });
+
+      expect(identity.environment).toBe('staging');
+    });
+
+    it('takes the vercel detector VERCEL_ENV over NODE_ENV, and SERVICE_ENV over both', async () => {
+      const { logger } = recordingLogger();
+      const base = { VERCEL_ENV: 'preview', NODE_ENV: 'production' };
+
+      const detected = await resolveIdentity({ config: { detectors: [vercel] }, logger, env: envOf(base) });
+      const explicit = await resolveIdentity({
+        config: { detectors: [vercel] },
+        logger,
+        env: envOf({ ...base, SERVICE_ENV: 'staging' }),
+      });
+
+      expect(detected.environment).toBe('preview');
+      expect(explicit.environment).toBe('staging');
+    });
+
+    it('takes NODE_ENV when it is the only source of environment', async () => {
+      const { logger } = recordingLogger();
+
+      const identity = await resolveIdentity({ logger, env: envOf({ NODE_ENV: 'production' }) });
+
+      expect(identity.environment).toBe('production');
+    });
+
+    it('takes NODE_ENV after a detector that answers no environment', async () => {
+      const { logger } = recordingLogger();
+      const detector: IdentityDetector = () => ({ revision: 'from-detector' });
+
+      const identity = await resolveIdentity({
+        config: { detectors: [detector] },
+        logger,
+        env: envOf({ NODE_ENV: 'production' }),
+      });
+
+      expect(identity.environment).toBe('production');
+      expect(identity.revision).toBe('from-detector');
     });
 
     it('takes the first listed detector over a faster later one', async () => {

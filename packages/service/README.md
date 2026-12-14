@@ -311,12 +311,13 @@ Per field, the first answer wins:
 | `revision` | `identity.revision`, `SERVICE_REVISION`, the detectors | left out |
 | `deployId` | `identity.deployId`, `DEPLOY_ID`, the detectors | left out |
 | `instanceId` | `identity.instanceId`, `INSTANCE_ID`, the detectors | a random UUID, new on every start |
-| `environment` | `identity.environment`, `SERVICE_ENV`, `NODE_ENV`, the detectors | left out |
+| `environment` | `identity.environment`, `SERVICE_ENV`, the detectors, `NODE_ENV` | left out |
 
 - **Blank is no answer.** A value that is empty after trimming passes to
   the next source, and an answer is kept trimmed.
-- **`SERVICE_ENV` and `NODE_ENV` answer before the detectors.** So a
-  `VERCEL_ENV` is read only where both are unset.
+- **`SERVICE_ENV` answers before the detectors, `NODE_ENV` after them.**
+  So a `VERCEL_ENV` of `preview` wins over `NODE_ENV=production`, and
+  `SERVICE_ENV` still beats every detector.
 - **Express** reads its `package.json` version when the config has no
   `version`.
 - **Detectors run together**, each with two seconds. One that throws,

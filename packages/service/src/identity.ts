@@ -75,13 +75,25 @@ export interface ResolveIdentityOptions {
 /** The fields of an identity, in the order they are resolved and written. */
 const FIELDS: readonly (keyof IdentityFields)[] = ['version', 'revision', 'deployId', 'instanceId', 'environment'];
 
-/** The stack's own variables for each field, first one first. */
+/** The stack's own variables for each field, read before the detectors, first one first. */
 const FIELD_VARIABLES: Readonly<Record<keyof IdentityFields, readonly string[]>> = {
   version: ['SERVICE_VERSION'],
   revision: ['SERVICE_REVISION'],
   deployId: ['DEPLOY_ID'],
   instanceId: ['INSTANCE_ID'],
-  environment: ['SERVICE_ENV', 'NODE_ENV'],
+  environment: ['SERVICE_ENV'],
+};
+
+/**
+ * The variables for each field read after the detectors, first one first: `NODE_ENV` for
+ * `environment`, which a platform such as Vercel sets to `production` even for a preview.
+ */
+const LATE_VARIABLES: Readonly<Record<keyof IdentityFields, readonly string[]>> = {
+  version: [],
+  revision: [],
+  deployId: [],
+  instanceId: [],
+  environment: ['NODE_ENV'],
 };
 
 /** The version kept when nothing answers one. */
@@ -172,9 +184,9 @@ async function runDetectors(
 /**
  * Resolves the service's identity, once, at start-up.
  *
- * Per field, the first answer wins: `config`, then the stack's variables (`SERVICE_VERSION`,
- * `SERVICE_REVISION`, `DEPLOY_ID`, `INSTANCE_ID`, `SERVICE_ENV`, then `NODE_ENV` for
- * `environment`), then the detectors in list order, then the fallback: `fallbackVersion` or
+ * Per field, the first answer wins: `config`, then the stack's variable (`SERVICE_VERSION`,
+ * `SERVICE_REVISION`, `DEPLOY_ID`, `INSTANCE_ID`, `SERVICE_ENV`), then the detectors in list
+ * order, then `NODE_ENV` for `environment` only, then the fallback: `fallbackVersion` or
  * `unknown` for `version`, `randomId()` for `instanceId`. A value answers only when it is a string
  * that is not empty after trimming, and it is kept trimmed. Every detector starts at once and has
  * its own limit; one that throws, rejects or runs out of time is skipped with one `warn` line
@@ -213,8 +225,9 @@ export async function resolveIdentity(options: ResolveIdentityOptions): Promise<
 
   const resolved: Partial<Record<keyof IdentityFields, string>> = {};
   for (const field of FIELDS) {
-    const fromVariables = FIELD_VARIABLES[field].map((name) => answer(env(name)));
-    const candidates = [answer(config[field]), ...fromVariables, ...detected.map((fields) => fields[field])];
+    const early = FIELD_VARIABLES[field].map((name) => answer(env(name)));
+    const late = LATE_VARIABLES[field].map((name) => answer(env(name)));
+    const candidates = [answer(config[field]), ...early, ...detected.map((fields) => fields[field]), ...late];
     const kept = candidates.find((candidate) => candidate !== undefined) ?? fallback[field]?.();
     if (kept !== undefined) resolved[field] = kept;
   }

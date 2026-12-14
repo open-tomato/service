@@ -12,15 +12,17 @@ Per field, the first answer wins, in this order:
 
 1. the `identity` config field, set by hand;
 2. the stack's variable for the field: `SERVICE_VERSION`, `SERVICE_REVISION`,
-   `DEPLOY_ID`, `INSTANCE_ID`, and for `environment` `SERVICE_ENV` and then
-   `NODE_ENV`;
+   `DEPLOY_ID`, `INSTANCE_ID`, and `SERVICE_ENV` for `environment`;
 3. the detectors in `identity.detectors`, in list order;
-4. the fallback: `fallbackVersion` or `unknown` for `version`, `randomId()`
+4. for `environment` only, `NODE_ENV`;
+5. the fallback: `fallbackVersion` or `unknown` for `version`, `randomId()`
    for `instanceId`, and nothing for the other three fields.
 
-`SERVICE_ENV` and `NODE_ENV` sit in step 2, so either answers for
-`environment` before any detector does. A `VERCEL_ENV` from the `vercel`
-detector is used only where both are unset.
+`SERVICE_ENV` sits in step 2, so a deploy pipeline that sets it beats every
+detector. `NODE_ENV` sits in step 4, after the detectors: Vercel sets
+`NODE_ENV=production` for previews too, so the `vercel` detector's
+`VERCEL_ENV=preview` wins over it. `NODE_ENV` still answers where no
+detector names an environment, as on a local or plain Node service.
 
 A value answers only when it is a string that is not empty after trimming,
 and the answer is kept trimmed. A blank value passes to the next source.
