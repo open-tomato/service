@@ -8,7 +8,7 @@ gets the environment reader `resolveIdentity` was given and answers some
 
 | Detector | Answers | When |
 |---|---|---|
-| `vercel` | `VERCEL_GIT_COMMIT_SHA` as `revision`, `VERCEL_DEPLOYMENT_ID` as `deployId`, `VERCEL_ENV` as `environment` | any of the three is set |
+| `vercel` | `VERCEL_GIT_COMMIT_SHA` as `revision`, `VERCEL_DEPLOYMENT_ID` as `deployId`, `VERCEL_ENV` as `environment`, used only where `NODE_ENV` is unset | any of the three is set |
 | `kubernetes` | `HOSTNAME` as `instanceId` | `KUBERNETES_SERVICE_HOST` is set and not blank |
 | `gitDetector(run)` | `git rev-parse HEAD` as `revision`, with `-dirty` when tracked files changed | `run` answers the commit |
 
@@ -18,12 +18,39 @@ A service that wants none of them pulls none of them in, and the package
 keeps `sideEffects: false`, so a bundler drops the ones a service does not
 list.
 
+## vercel
+
+Vercel sets its variables on every deployment, so a service on Vercel lists
+the detector and the variables fill the fields:
+
+```ts
+import { vercel } from '@open-tomato/service/detectors';
+
+export const config = {
+  serviceId: 'orders',
+  identity: { detectors: [vercel] },
+};
+```
+
+`VERCEL_ENV` answers `environment` only where `NODE_ENV` is unset. The
+stack reads `NODE_ENV` before any detector, as the identity page sets out,
+so a Node service that sets `NODE_ENV` gets that name, not `VERCEL_ENV`.
+
 ## kubernetes
 
 `HOSTNAME` alone is not a pod name: a laptop and a plain container set it
-too. The detector trusts it only when `KUBERNETES_SERVICE_HOST`, which Kubernetes
-sets in every pod, is present, so outside a cluster it answers
-nothing and `instanceId` falls back to a random UUID.
+too. The detector trusts it only when `KUBERNETES_SERVICE_HOST`, which
+Kubernetes sets in every pod, is present. Outside a cluster it answers
+nothing, and `instanceId` falls back to a random UUID.
+
+```ts
+import { kubernetes } from '@open-tomato/service/detectors';
+
+export const config = {
+  serviceId: 'orders',
+  identity: { detectors: [kubernetes] },
+};
+```
 
 ## gitDetector
 
@@ -38,6 +65,65 @@ leaves the trailing newline still answers a clean SHA.
   anything: `-dirty` is appended, as in `9f1c2ab-dirty`. Untracked files
   leave the tree clean, since they are not part of what was built from the
   commit. A status that cannot run keeps the bare SHA.
+
+A one-developer service lists it to see the commit on the start-up line:
+
+```ts
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+import { gitDetector } from '@open-tomato/service/detectors';
+
+const exec = promisify(execFile);
+const git = gitDetector(async (args) => {
+  try {
+    return (await exec('git', [...args])).stdout.trim();
+  } catch {
+    return undefined;
+  }
+});
+
+export const config = {
+  serviceId: 'orders',
+  identity: { detectors: [git] },
+};
+```
+
+The runner is where a process starts, so it is written in the Node adapter
+or in the service's own code, never in the core.
+
+## A custom detector
+
+Any function of the right shape is a detector. It gets `env`, the same
+reader the other sources use, and answers the fields it knows. A field it
+leaves out, or answers blank, is passed on to the next source:
+
+```ts
+import type { IdentityDetector } from '@open-tomato/service';
+
+const ciBuild: IdentityDetector = (env) => {
+  const build = env('CI_BUILD_NUMBER');
+  return build === undefined
+    ? undefined
+    : { deployId: `ci-${build}` };
+};
+
+export const config = {
+  serviceId: 'orders',
+  identity: { detectors: [ciBuild] },
+};
+```
+
+A detector may be async: return a promise of the same answer. Detectors run
+together, so one must not wait on another's answer.
+
+A detector that throws, rejects or has not answered within two seconds is
+skipped, and start-up goes on. Two seconds is the `detectorTimeoutMs`
+option of `resolveIdentity`, which a service may change. Each skipped
+detector gets one `warn` line that names it: its function name, so
+`ciBuild` above, or `detector <index>`, counted from 0, when it has none.
+An arrow written inline in the list has no name, so it is reported as
+`detector <index>`.
 
 ## How it is tested
 
