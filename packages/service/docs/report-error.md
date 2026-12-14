@@ -60,9 +60,10 @@ Four alternatives were rejected:
 
 ## Edge cases
 
-- **A recovery that fails writes two error lines**, because they are two
-  faults. Each error goes through `reportError` once, so the first error and
-  the failed recovery each get their own line.
+- **A failing `onError` adds a line.** The error gets its one line, and the
+  hook's failure gets its own `onError failed` line, because they are two
+  faults. Each error goes through `reportError` once, so the error is not
+  logged twice.
 - **A thrown string escalates unmarked.** The outcome is `escalated`, so the
   adapter rethrows the string, but `isEscalated` reads `false` for it.
   `escalation.md` has the reason.

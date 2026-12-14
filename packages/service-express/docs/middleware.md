@@ -37,8 +37,10 @@ error, and by default closes it with `request errored` and an `err` key.
 `customErrorMessage` to return `request completed`, so a failed request closes
 with the same line a successful one does: `info`, `request completed`, `req`,
 `res` with the status, `responseTime` and `traceId`. The error is logged once,
-by the error handler; its line is the only record of a request that carries
-`err`. A successful request's closing record is unchanged.
+by the error handler, and its line is the only record of a request that
+carries `err`. An error after the response has started gets no line from the
+handler, so no record carries it; see `error-handler.md`. A successful
+request's closing record is unchanged.
 
 ## Tests
 

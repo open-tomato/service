@@ -95,7 +95,7 @@ returns the verified claims. Without `auth`, both are no-ops.
 | rate limit | 100 requests per 60 s by default; set `rateLimit` |
 | body parsing | JSON and URL-encoded, up to `1mb` by default; set `body.limit` |
 | request log | pino-http, with `authorization`, `cookie` and `x-api-key` headers redacted; `req.log` carries the request's `traceId`, see [Logging](#logging) |
-| error handler | answers `{ code, message, details? }`, a `5xx` without the error's own text; one log line per error; see [Errors](#errors) |
+| error handler | answers `{ code, message, details? }`, a `5xx` without the error's own text; one log line per error it answers, and none once the response has started; see [Errors](#errors) |
 | `GET /health` | `200 {"status":"ok"}`, or `503` once a dependency or client is in `error` |
 | shutdown | on `SIGTERM`/`SIGINT`, drains for 10 s by default, then closes stuck connections; set `shutdown.drainTimeout` |
 
@@ -242,9 +242,9 @@ The `errors` option sets what the service does with an error. `errors.format`
 sends a body of your own; `formatError` is its alias until the next major, and
 `errors.format` wins when both are set. A formatter that throws gives the
 default rule's answer for that error. `errors.onError` is called once per
-error with its trace id, identity, transport, entry point, status and code. A
-promise it returns is not awaited, and a throw or a rejection writes one
-`onError failed` line; the client still gets its answer.
+error the handler answers, with its trace id, identity, transport, entry point,
+status and code. A promise it returns is not awaited, and a throw or a
+rejection writes one `onError failed` line; the client still gets its answer.
 
 ```ts
 import { createService } from '@open-tomato/service-express';
@@ -341,7 +341,8 @@ constant time.
 | `body` | `1mb` | `{ limit }` |
 | `shutdown` | 10 s | `{ drainTimeout }` in milliseconds |
 | `control` | off | `{ enabled, secret }` |
-| `formatError` | the core's `toErrorResponse` | `(error) => { status, body }`, for an error body of your own |
+| `errors` | none | the core's `errors` option: `{ onError, format, throwOnError }`; see [Errors](#errors) |
+| `formatError` | the core's `toErrorResponse` | `(error) => { status, body }`, for an error body of your own; the alias of `errors.format`, which wins when both are set |
 
 `createService` resolves to `{ app, port, url, identity, stop() }`, see
 [Ports and the banner](#ports-and-the-banner); the logger is described under

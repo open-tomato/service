@@ -253,6 +253,7 @@ wrote it.
 | `health.strictPort` | `HEALTH_PORT_STRICT`, else `false` | a taken health port rejects with `PortInUseError` instead of falling back |
 | `health.path` | `'/health'` | the health route |
 | `logger` | defaults | `LoggerOptions` for the server's logger, `format` included |
+| `errors` | none | the core's `errors` option: `onError` and `format`; `throwOnError: true` is refused, as the paragraph below the variables table says |
 
 | Environment variable | Default | Meaning |
 |---|---|---|

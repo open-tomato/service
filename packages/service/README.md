@@ -251,6 +251,7 @@ console.log(config.port, config.version); // 3000 'unknown'
 | `stopTimeoutMs` | none, so `createRuntime` uses 10 000 | milliseconds each dependency gets to stop; 0 or more |
 | `identity` | none | an `IdentityConfig` for `resolveIdentity`: `version`, `revision`, `deployId`, `instanceId` and `environment` set by hand, and `detectors`, which must be functions |
 | `requestLog` | none, so the default allow list applies: `user-agent`, `content-type`, `content-length`, `accept` | a `RequestLogConfig` for `requestHeaderFilter`: `headers.allow` replaces the default list, `headers.deny` drops a name and wins over both other lists, `headers.prefixes` keeps any header whose name starts with one; header names lowercased at parse; `authorization`, `cookie`, `set-cookie`, `x-api-key` and `proxy-authorization` are always kept as `'[redacted]'` |
+| `errors` | none, so every error is absorbed with the default body | an `ErrorsConfigSchema` for `reportError`: `onError` and `format` must be functions, `throwOnError` a boolean; see [Reporting errors](#reporting-errors) |
 
 zod is the core's one dependency. It has no Node-only code, so the core
 still runs on the web-standard globals alone.
@@ -457,7 +458,8 @@ export const wrapped = { serviceId: 'orders', errors: { throwOnError: true } };
   read `isEscalated` for it.
 - **A thrown string** escalates unmarked: `isEscalated` reads `false` for it,
   since a string cannot be marked.
-- **A recovery that fails** writes two error lines, because they are two
+- **A failing `onError`** adds a line. The error gets its one line, and the
+  hook's failure gets its own `onError failed` line, because they are two
   faults.
 
 ## Logging
@@ -611,7 +613,7 @@ A live `Error` passes through a console logger unchanged, so no rule reaches
 | `reportError(error, options)` | the one reporting rule for an error a transport answers: formats it, calls `errors.onError` once, writes its one log line, and returns it absorbed or escalated; it never throws |
 | `ErrorsConfig`, `ErrorContext`, `ReportOutcome` | the `errors` option, what `onError` is told, and what `reportError` decided |
 | `ErrorBody`, `FieldError`, `ErrorResponse`, `ErrorFormatter`, `ApiError` | the error types |
-| `BaseServiceConfigSchema`, `ControlConfigSchema` | the zod schemas for the shared config and its `control` field |
+| `BaseServiceConfigSchema`, `ControlConfigSchema`, `ErrorsConfigSchema` | the zod schemas for the shared config and its `control` and `errors` fields |
 | `BaseServiceConfig`, `ResolvedBaseServiceConfig`, `ControlConfig` | the config as written, the config once parsed, and the `control` field |
 | `createConsoleLogger(name, options?)` | a `Logger` that writes through `console`, with no dependency |
 | `inDomain(logger, domain, options?)` | a child logger whose records carry `domain`, in PascalCase, such as `Users`; `{ filter }` adds a `LogFilter` for its records and children, and with no filter it is the child it was before |
