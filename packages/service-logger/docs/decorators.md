@@ -96,8 +96,9 @@ record keeps it.
 
 A record whose message is `started` (the core's `STARTED_MESSAGE`) and which
 carries a string `transport` is the banner `logStarted` writes. It is drawn as
-a head line and one row per field: `version`, `transport`, `url`, `features`
-and `fallbackPort` first, then any extra field. The check keys on `transport`,
+a head line and one row per field: `version`, then the identity fields
+`revision`, `deployId`, `instanceId` and `environment`, then `transport`,
+`url`, `features` and `fallbackPort`, then any extra field. The check keys on `transport`,
 which every banner carries, and not on `url`, which a banner may leave out.
 
 ```text

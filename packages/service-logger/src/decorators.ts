@@ -50,7 +50,9 @@ const SLOT_SEPARATOR = '  ';
 const INDENT = '  ';
 
 /** The banner fields drawn first, in this order; any other field follows. */
-const BANNER_ORDER: readonly string[] = ['version', 'transport', 'url', 'features', 'fallbackPort'];
+const BANNER_ORDER: readonly string[] = [
+  'version', 'revision', 'deployId', 'instanceId', 'environment', 'transport', 'url', 'features', 'fallbackPort',
+];
 
 const LEVEL_NAMES: Readonly<Record<number, string>> = {
   10: 'trace', 20: 'debug', 30: 'info', 40: 'warn', 50: 'error', 60: 'fatal',
