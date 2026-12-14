@@ -108,6 +108,72 @@ function multiChannel(
   return { stream: pino.multistream(entries), level };
 }
 
+/** The longest `text` an error link carries; a longer one is cut. */
+const MAX_ERROR_TEXT = 1000;
+
+/** pino's own test of an error: an object whose `message` is a string. */
+function isErrorLike(value: unknown): value is { message: string, cause?: unknown } {
+  return typeof value === 'object'
+    && value !== null
+    && typeof (value as { message?: unknown }).message === 'string';
+}
+
+/**
+ * The text of one live error link: its own `toString()`, else
+ * `Error.prototype.toString`, when that throws or returns a non-string, cut
+ * to {@link MAX_ERROR_TEXT} characters. `undefined` when both throw.
+ */
+function errorText(link: object): string | undefined {
+  let text: unknown;
+  try {
+    text = link.toString();
+  }
+  catch {
+    text = undefined;
+  }
+  if (typeof text !== 'string') {
+    try {
+      text = Error.prototype.toString.call(link);
+    }
+    catch {
+      return undefined;
+    }
+  }
+  return (text as string).slice(0, MAX_ERROR_TEXT);
+}
+
+/**
+ * The `err` serializer: pino's `errWithCause`, then `text` on each link of
+ * the serialized cause chain, taken from the live error beside it while it
+ * is still an object. A thrown value that is not an object becomes
+ * `{ message, text }`, both `String(value)`; an object pino does not
+ * serialize is copied before `text` is set, so the caller's object is never
+ * written to.
+ *
+ * @param value - Whatever was logged under `err`.
+ * @returns The serialized error, each object link carrying `text`.
+ */
+function serializeError(value: unknown): unknown {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
+    const text = String(value).slice(0, MAX_ERROR_TEXT);
+    return { message: String(value), text };
+  }
+  const serialized: unknown = pino.stdSerializers.errWithCause(value as Error);
+  if (serialized === value) {
+    return { ...(value as object), text: errorText(value) };
+  }
+  let live: unknown = value;
+  let link: unknown = serialized;
+  while (typeof live === 'object' && live !== null && typeof link === 'object' && link !== null && link !== live) {
+    (link as { text?: string }).text = errorText(live);
+    const next: unknown = (live as { cause?: unknown }).cause;
+    if (!isErrorLike(next)) break;
+    live = next;
+    link = (link as { cause?: unknown }).cause;
+  }
+  return serialized;
+}
+
 /**
  * Create a named pino logger bound to the given service name.
  *
@@ -129,7 +195,7 @@ export function createLogger(name: string, options?: LoggerOptions): Logger {
   const pinoOptions: pino.LoggerOptions = {
     level,
     base: { service: name, ...options?.context },
-    serializers: { err: pino.stdSerializers.errWithCause },
+    serializers: { err: serializeError },
   };
 
   if (options?.channels !== undefined) {

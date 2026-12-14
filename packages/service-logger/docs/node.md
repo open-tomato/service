@@ -86,9 +86,26 @@ logger.info('kept in memory only');
 
 ## Errors
 
-`createLogger` sets pino's `errWithCause` serializer for `err`, so an error's
-`cause` chain survives as nested objects, each with its own `type`, `message`,
-`stack` and `cause`. The `json` record carries that shape, and the terminal
+`createLogger` sets `serializeError` as the `err` serializer. It runs
+pino's `errWithCause`, so an error's `cause` chain survives as nested
+objects, each with its own `type`, `message`, `stack` and `cause`, and then
+walks the live error's chain beside the serialized one, setting `text` on
+each serialized link from the live error while it is still an object:
+
+- `text` is the error's own `toString()`. When that throws or returns
+  something other than a string, `Error.prototype.toString` gives
+  `<name>: <message>` instead. `text` is cut to 1000 characters.
+- An `AppError` from `@open-tomato/service` prints its code and leaves its
+  details out, so a `NotFoundError` with details carries `text`
+  `NotFoundError: order not found (NOT_FOUND)` while `details` stays a
+  field of its own.
+- A thrown value that is not an object, such as a string, becomes
+  `{ message, text }`, both `String(value)`.
+- An object pino does not treat as an error, one without a string
+  `message`, is copied before `text` is set, so the logged object is never
+  written to.
+
+The `json` record carries that shape, `text` included, and the terminal
 decorator draws one `<type>: <message>` line per link of it.
 
 ## The request logger
@@ -145,6 +162,15 @@ Inside a vitest worker `process.stdout.isTTY` is `undefined` whether or not
 the run sits in a terminal, so a test that reads stdout as JSON pins
 `format: 'json'` rather than relying on the worker's stdout; the tests in
 `src/__tests__/node.test.ts` do.
+
+`src/__tests__/node-serializer.test.ts` logs through one in-memory `json`
+channel and reads `err` back. It checks first the fallbacks: a `toString()`
+that throws and one returning a number both give `<name>: <message>`; then
+that a 5000-character `toString()` is cut to 1000, that a thrown string
+gets `text` and `message` from `String`, that a plain object logged as
+`err` is not written to, that both links of a two-link cause chain carry
+`text`, and that a `NotFoundError` with details carries
+`NotFoundError: order not found (NOT_FOUND)` beside its `details`.
 
 `src/__tests__/node-piped.test.ts` fakes `process.stdout.isTTY` both ways. A
 piped stdout gets JSON with `traceId`, `domain` and `scope` as plain fields,
