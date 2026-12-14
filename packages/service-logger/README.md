@@ -339,6 +339,8 @@ With Express, pass it to `app.use(httpLogger)`.
 | `format` | `LOG_FORMAT`, then `pretty`, then `terminal` on a TTY destination and `json` otherwise | `terminal` for readable lines, `json` for pino's records; see [Terminal or JSON](#terminal-or-json) |
 | `destination` | `stdout` | `stdout` or `stderr`, the stream every line is written to; the format pick reads this stream's TTY |
 | `pretty` | none | deprecated: `true` is `format: 'terminal'`, `false` is `format: 'json'`, read only when neither `format` nor `LOG_FORMAT` is set |
+| `channels` | none, so `destination` and `format` describe the one channel | the channels every record is written to, each with its own `stream`, `format` and `level`; beside `destination` or `format` it throws a `TypeError`; see [Channels](#channels) |
+| `filter` | none | the root `LogFilter` from `@open-tomato/service`, applied to every call's fields and message and to every child's bindings; see [Filter rules](#filter-rules) |
 
 | `createHttpLogger` option | Default | Meaning |
 |---|---|---|

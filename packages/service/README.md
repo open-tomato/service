@@ -533,10 +533,16 @@ A live `Error` passes through a console logger unchanged, so no rule reaches
 | `BaseServiceConfigSchema`, `ControlConfigSchema` | the zod schemas for the shared config and its `control` field |
 | `BaseServiceConfig`, `ResolvedBaseServiceConfig`, `ControlConfig` | the config as written, the config once parsed, and the `control` field |
 | `createConsoleLogger(name, options?)` | a `Logger` that writes through `console`, with no dependency |
-| `inDomain(logger, domain)` | a child logger whose records carry `domain`, in PascalCase, such as `Users` |
-| `scoped(logger, scope)` | a child logger whose records carry `scope`, in camelCase, such as `create` |
-| `TRACE_ID_FIELD`, `DOMAIN_FIELD`, `SCOPE_FIELD`, `STEP_FIELD` | the record field names the breadcrumb uses; read them, never the literal strings |
+| `inDomain(logger, domain, options?)` | a child logger whose records carry `domain`, in PascalCase, such as `Users`; `{ filter }` adds a `LogFilter` for its records and children, and with no filter it is the child it was before |
+| `scoped(logger, scope, options?)` | a child logger whose records carry `scope`, in camelCase, such as `create`; `{ filter }` adds a `LogFilter` the same way |
+| `withFilter(logger, filter)`, `compileFilter(filter)`, `stackFilters(parent, child)` | the filter engine: a logger that applies a `LogFilter`, the compiled form of a filter, and a child's rules stacked on its parent's |
+| `applyFilter(compiled, fields)`, `applyToMessage(compiled, message)` | a compiled filter applied to a record's fields, or to its message |
+| `explainFilter(filter, sample)`, `REDACTED` | the report that finds a rule matching nothing, and the text a redacted value is written as, `'[redacted]'` |
+| `LogFilter`, `FilterRule`, `FilterAction`, `CompiledFilter` | the filter's types: its rules, a rule's action, and the compiled form |
+| `TRACE_ID_FIELD`, `DOMAIN_FIELD`, `SCOPE_FIELD`, `STEP_FIELD`, `ENTRY_AT_FIELD` | the record field names the breadcrumb uses, and `entryAt`, the entry's start time; read them, never the literal strings |
 | `LogBreadcrumb` | the breadcrumb fields a record may carry: trace id, domain, scope and step |
+| `requestHeaderFilter(config?)`, `RequestLogConfigSchema`, `DEFAULT_REQUEST_HEADER_ALLOW`, `CREDENTIAL_HEADERS` | the request log's header filter, its zod schema, its default allow list, and the credential headers it always redacts |
+| `RequestLogConfig` | the `requestLog` config's type |
 | `Logger`, `LogLevel`, `LogSink`, `ConsoleLoggerOptions` | the logger contract the stack writes through |
 | `Dependency`, `TypedDependency<T>`, `DependencyStatus`, `DepsMap`, `TypedClient<T>`, `ServicePlugin` | the shared types the adapters use |
 
