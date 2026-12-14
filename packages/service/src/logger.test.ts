@@ -1,10 +1,11 @@
-import type { LogSink } from './logger.js';
+import type { Logger, LogSink } from './logger.js';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createConsoleLogger,
   DOMAIN_FIELD,
+  ENTRY_AT_FIELD,
   inDomain,
   isTraceId,
   SCOPE_FIELD,
@@ -24,6 +25,18 @@ function recordingSink() {
     error: (...data) => { calls.error.push(data); },
   };
   return { sink, calls };
+}
+
+/** A logger whose `child` returns `child` and records the bindings it was given. */
+function childStub(child: Logger) {
+  const bindings: Record<string, unknown>[] = [];
+  const logger = {
+    child: (given: Record<string, unknown>) => {
+      bindings.push(given);
+      return child;
+    },
+  } as unknown as Logger;
+  return { logger, bindings };
 }
 
 describe('createConsoleLogger', () => {
@@ -136,7 +149,103 @@ describe('createConsoleLogger', () => {
   });
 });
 
+describe('createConsoleLogger with a filter', () => {
+  it('passes a live err to the sink unchanged, whatever the rules name', () => {
+    const { sink, calls } = recordingSink();
+    const failure = new Error('token fake-token-abcd refused');
+    const logger = createConsoleLogger('orders', {
+      sink,
+      filter: {
+        rules: [
+          { path: 'err.message', action: 'redact' },
+          { pattern: /fake-token-\w+/, action: 'redact' },
+        ],
+      },
+    });
+
+    logger.error({ err: failure }, 'charge failed');
+    logger.error(failure);
+
+    const first = calls.error[0]?.[1] as { err: Error };
+    const second = calls.error[1]?.[0] as { err: Error };
+    expect(first.err).toBe(failure);
+    expect(second.err).toBe(failure);
+    expect(failure.message).toBe('token fake-token-abcd refused');
+  });
+
+  it('does not wrap when the filter holds no rules and no allow list', () => {
+    const { sink, calls } = recordingSink();
+
+    createConsoleLogger('orders', { sink, filter: {} }).info({ password: 'fake-password' }, 'login');
+
+    expect(calls.info).toEqual([['login', { level: 'info', service: 'orders', password: 'fake-password' }]]);
+  });
+
+  it('filters the call\'s fields, its message and the bindings', () => {
+    const { sink, calls } = recordingSink();
+    const logger = createConsoleLogger('orders', {
+      sink,
+      bindings: { apiKey: 'fake-key-abcd' },
+      filter: {
+        rules: [
+          { path: 'apiKey', action: 'redact' },
+          { path: 'headers.authorization', action: 'redact' },
+          { pattern: /Bearer \S+/, action: 'redact' },
+        ],
+      },
+    });
+
+    logger.child({ apiKey: 'fake-key-efgh' }).info(
+      { headers: { authorization: 'Bearer fake-token-abcd' } },
+      'sent Bearer fake-token-abcd',
+    );
+
+    logger.info('plain');
+
+    expect(calls.info).toEqual([
+      ['sent [redacted]', { level: 'info', service: 'orders', apiKey: '[redacted]', headers: { authorization: '[redacted]' } }],
+      ['plain', { level: 'info', service: 'orders', apiKey: '[redacted]' }],
+    ]);
+  });
+
+  it('refuses a malformed filter with a TypeError', () => {
+    const filter = { rules: [{ path: '', action: 'redact' as const }] };
+
+    expect(() => createConsoleLogger('orders', { filter })).toThrow(TypeError);
+  });
+});
+
 describe('scoped', () => {
+  it('returns the plain child when called with two arguments', () => {
+    const child = createConsoleLogger('users', { sink: recordingSink().sink });
+    const { logger, bindings } = childStub(child);
+
+    expect(scoped(logger, 'create')).toBe(child);
+    expect(bindings).toEqual([{ [SCOPE_FIELD]: 'create' }]);
+  });
+
+  it('returns the plain child when the filter holds no rules', () => {
+    const child = createConsoleLogger('users', { sink: recordingSink().sink });
+    const { logger } = childStub(child);
+
+    expect(scoped(logger, 'create', { filter: {} })).toBe(child);
+    expect(scoped(logger, 'create', {})).toBe(child);
+  });
+
+  it('applies the filter to what the scoped logger writes, and not to its parent', () => {
+    const { sink, calls } = recordingSink();
+    const logger = createConsoleLogger('users', { sink });
+    const log = scoped(logger, 'charge', { filter: { rules: [{ path: 'card.number', action: { mask: 4 } }] } });
+
+    log.info({ card: { number: '4111111111111111' } }, 'charged');
+    logger.info({ card: { number: '4111111111111111' } }, 'charged');
+
+    expect(calls.info).toEqual([
+      ['charged', { level: 'info', service: 'users', scope: 'charge', card: { number: '…1111' } }],
+      ['charged', { level: 'info', service: 'users', card: { number: '4111111111111111' } }],
+    ]);
+  });
+
   it('does not add a scope to the logger it was given', () => {
     const { sink, calls } = recordingSink();
     const logger = createConsoleLogger('users', { sink });
@@ -209,6 +318,36 @@ describe('scoped', () => {
 });
 
 describe('inDomain', () => {
+  it('returns the plain child when called with two arguments', () => {
+    const child = createConsoleLogger('users', { sink: recordingSink().sink });
+    const { logger, bindings } = childStub(child);
+
+    expect(inDomain(logger, 'Users')).toBe(child);
+    expect(bindings).toEqual([{ [DOMAIN_FIELD]: 'Users' }]);
+  });
+
+  it('returns the plain child when the filter holds no rules', () => {
+    const child = createConsoleLogger('users', { sink: recordingSink().sink });
+    const { logger } = childStub(child);
+
+    expect(inDomain(logger, 'Users', { filter: {} })).toBe(child);
+  });
+
+  it('stacks its filter on the parent scope\'s, so an allow list cannot undo a rule', () => {
+    const { sink, calls } = recordingSink();
+    const parent = scoped(createConsoleLogger('users', { sink }), 'charge', {
+      filter: { rules: [{ path: 'headers.authorization', action: 'redact' }] },
+    });
+
+    inDomain(parent, 'Billing', { filter: { allow: ['headers'] } })
+      .info({ headers: { authorization: 'Bearer fake-token-abcd' }, extra: 1 }, 'charged');
+
+    expect(calls.info).toEqual([[
+      'charged',
+      { level: 'info', service: 'users', scope: 'charge', domain: 'Billing', headers: { authorization: '[redacted]' } },
+    ]]);
+  });
+
   it('does not add a domain to the logger it was given', () => {
     const { sink, calls } = recordingSink();
     const logger = createConsoleLogger('users', { sink });
@@ -244,6 +383,10 @@ describe('inDomain', () => {
   it('names the domain and step fields domain and step', () => {
     expect(DOMAIN_FIELD).toBe('domain');
     expect(STEP_FIELD).toBe('step');
+  });
+
+  it('names the entry time field entryAt', () => {
+    expect(ENTRY_AT_FIELD).toBe('entryAt');
   });
 });
 

@@ -1,4 +1,7 @@
+import type { LogFilter } from './log-filter.js';
+
 import { readEnv } from './env.js';
+import { applyFilter, compileFilter, withFilter } from './log-filter.js';
 
 /** Log severity levels, in pino's names; `silent` writes nothing. */
 export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal' | 'silent';
@@ -42,6 +45,12 @@ export interface ConsoleLoggerOptions {
   bindings?: Record<string, unknown>
   /** Where records go. Defaults to the global `console`. */
   sink?: LogSink
+  /**
+   * Rules applied to the bindings once and to each call's fields and message, as
+   * {@link withFilter} applies them. A live `Error` passes through unchanged, so no rule reaches
+   * `err`.
+   */
+  filter?: LogFilter
 }
 
 type WrittenLevel = Exclude<LogLevel, 'silent'>;
@@ -86,9 +95,15 @@ function splitArgs(objOrMsg: object | string, msg?: string): { fields: object, m
  * holding the level, the service name, the bindings and the call's fields;
  * an `Error` passed as the object goes under `err`.
  *
+ * With a `filter`, the bindings are filtered once and the logger is wrapped with
+ * {@link withFilter}, so every call and every child pass through its rules; `level` and `service`
+ * are added after the filter and are never dropped. A live `Error` reaches the sink unchanged.
+ * Without one, or with one that holds no rules and no allow list, nothing is wrapped.
+ *
  * @param name - The service name, written as `service` on every record.
- * @param options - The level, extra bindings and sink.
+ * @param options - The level, extra bindings, sink and filter.
  * @returns A {@link Logger}.
+ * @throws {TypeError} When `options.filter` is malformed, as {@link compileFilter} throws.
  *
  * @example
  * ```ts
@@ -101,6 +116,14 @@ export function createConsoleLogger(name: string, options: ConsoleLoggerOptions 
   const level = options.level ?? levelFromEnv();
   const sink = options.sink ?? defaultSink();
   const bindings = options.bindings ?? {};
+
+  if (options.filter !== undefined) {
+    const compiled = compileFilter(options.filter);
+    if (compiled.rules.length > 0 || compiled.allow !== undefined) {
+      const inner = createConsoleLogger(name, { level, sink, bindings: applyFilter(compiled, bindings) });
+      return withFilter(inner, options.filter);
+    }
+  }
 
   const write = (recordLevel: WrittenLevel, objOrMsg: object | string, msg?: string): void => {
     if (LEVEL_RANK[recordLevel] < LEVEL_RANK[level]) return;
@@ -157,6 +180,15 @@ export const DOMAIN_FIELD = 'domain';
 /** The record field that names the step within a scope; set per call, never bound. */
 export const STEP_FIELD = 'step';
 
+/** The record field that carries when the request or tool call being logged began. */
+export const ENTRY_AT_FIELD = 'entryAt';
+
+/** Wraps `child` with `filter` when one is given, and returns `child` itself otherwise. */
+function withScopeFilter(child: Logger, options: { readonly filter?: LogFilter } | undefined): Logger {
+  if (options?.filter === undefined) return child;
+  return withFilter(child, options.filter);
+}
+
 /** The breadcrumb fields a record may carry: its trace id, domain, scope and step. */
 export interface LogBreadcrumb {
   /** The trace id of the request the record belongs to. */
@@ -175,9 +207,15 @@ export interface LogBreadcrumb {
  * A child's bindings win over its parent's, so calling it on a domain logger
  * replaces the domain and keeps every other binding.
  *
+ * With `options.filter`, the child is wrapped with {@link withFilter}, so its rules stack on any
+ * its parent applies and its children cannot undo them. With two arguments it returns the plain
+ * child, as before.
+ *
  * @param logger - The logger to bind the domain on.
  * @param domain - The domain name, in PascalCase, such as `Users`.
+ * @param options - The filter the child applies.
  * @returns The child {@link Logger}.
+ * @throws {TypeError} When `options.filter` is malformed, as {@link compileFilter} throws.
  *
  * @example
  * ```ts
@@ -185,8 +223,8 @@ export interface LogBreadcrumb {
  * log.info({ step: 'insert' }, 'user created'); // carries domain: 'Users', step: 'insert'
  * ```
  */
-export function inDomain(logger: Logger, domain: string): Logger {
-  return logger.child({ [DOMAIN_FIELD]: domain });
+export function inDomain(logger: Logger, domain: string, options?: { readonly filter?: LogFilter }): Logger {
+  return withScopeFilter(logger.child({ [DOMAIN_FIELD]: domain }), options);
 }
 
 /**
@@ -196,9 +234,15 @@ export function inDomain(logger: Logger, domain: string): Logger {
  * {@link inDomain}. A child's bindings win over its parent's, so scoping a
  * scoped logger replaces the scope and keeps the domain and the trace id.
  *
+ * With `options.filter`, the child is wrapped with {@link withFilter}, so its rules stack on any
+ * its parent applies and its children cannot undo them. With two arguments it returns the plain
+ * child, as before.
+ *
  * @param logger - The logger to scope.
  * @param scope - The entry point, in camelCase, such as `create`.
+ * @param options - The filter the child applies.
  * @returns The child {@link Logger}.
+ * @throws {TypeError} When `options.filter` is malformed, as {@link compileFilter} throws.
  *
  * @example
  * ```ts
@@ -206,6 +250,6 @@ export function inDomain(logger: Logger, domain: string): Logger {
  * log.info({ step: 'insert' }, 'user created'); // carries domain: 'Users', scope: 'create', step: 'insert'
  * ```
  */
-export function scoped(logger: Logger, scope: string): Logger {
-  return logger.child({ [SCOPE_FIELD]: scope });
+export function scoped(logger: Logger, scope: string, options?: { readonly filter?: LogFilter }): Logger {
+  return withScopeFilter(logger.child({ [SCOPE_FIELD]: scope }), options);
 }

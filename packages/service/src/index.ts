@@ -72,6 +72,7 @@ export type { AggregateHealthOptions, HealthReport, HealthStatus } from './healt
 export {
   createConsoleLogger,
   DOMAIN_FIELD,
+  ENTRY_AT_FIELD,
   inDomain,
   isTraceId,
   SCOPE_FIELD,
