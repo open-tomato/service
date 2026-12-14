@@ -3,11 +3,19 @@
 #
 # A pushed release tag (`<package>@<version>`, written by
 # `rafa release tag`) checks the tag out, runs the gates and then
-# `rafa release publish`, which runs `scripts/publish-package.ts` in the
-# folder of each package whose tag points at the commit, and skips a
+# `rafa release publish --tag=<that tag>`, which runs
+# `scripts/publish-package.ts` in that package's folder, and skips a
 # version npm already holds. The script packs with `bun pm pack`, so the
 # published manifest carries real versions over `workspace:^`, and
 # refuses a tarball the pack check rejects.
+#
+# A release that bumps several packages pushes one tag each, all on one
+# commit, and each tag starts a run of its own. So each run publishes
+# only the tag that started it: a run publishing every tag at the commit
+# uploads what the other runs are uploading, inside npm's staging
+# window, and npm answers 409 (open-tomato/service#84). A call through
+# `workflow_call` publishes every release tag at its `ref`, because that
+# ref may be a commit, and the run then has no tag of its own.
 #
 # npm trusted publishing needs npm 11.5.1 or newer, `id-token: write` on
 # the job, and a trusted publisher on npmjs.com for each package, naming
@@ -82,9 +90,17 @@ jobs:
             '  publishCommand: bun ../../scripts/publish-package.ts' \
             > .rafa/config.yaml
 
+      # Under `workflow_call`, `GITHUB_REF_*` name the caller's ref, so a
+      # call never takes the one-tag path.
       - name: Publish
         shell: bash
+        env:
+          CALL_REF: ${{ inputs.ref }}
         run: |
           bun install -g @open-tomato/rafa@0.47.0
           export PATH="${BUN_INSTALL:-$HOME/.bun}/bin:$PATH"
-          rafa release publish
+          if [ -z "$CALL_REF" ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            rafa release publish --tag="$GITHUB_REF_NAME"
+          else
+            rafa release publish
+          fi
