@@ -264,6 +264,14 @@ wrote it.
 | `LOG_LEVEL` | `info` | the logger's level |
 | `LOG_FORMAT` | by TTY | `terminal` or `json` picks the logger's format; see [Logging](#logging) |
 
+`errors.throwOnError: true` is refused: `createMCP` throws at once, before
+the logger is built, with the message `throwOnError is not available in
+createMCP: the SDK is the only caller of a tool, so an escalated error would
+reach no team code, and onError already reports every error`. An escalated
+error exists to reach a team's code, and an MCP tool is called by the SDK
+alone. `errors.onError` and `errors.format` are accepted, but no tool call
+reads them yet; the tool calls spec wires them in.
+
 `createMCP` returns `{ ready(), stop(), healthUrl() }`. `ready()` resolves
 with the bound address, see [Ports and the banner](#ports-and-the-banner),
 and rejects with the error that stopped the start, such as a
