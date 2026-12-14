@@ -51,7 +51,7 @@ export type { ErrorContext, ErrorsConfig, ReportOutcome } from './report-error.j
 export { isErrorBody, parseApiError } from './error-client.js';
 export type { ApiError } from './error-client.js';
 
-export { BaseServiceConfigSchema, ControlConfigSchema } from './schema.js';
+export { BaseServiceConfigSchema, ControlConfigSchema, ErrorsConfigSchema } from './schema.js';
 export type { BaseServiceConfig, ControlConfig, ResolvedBaseServiceConfig } from './schema.js';
 
 export { pickPort, PORT_FALLBACK_RANGE, PortInUseError } from './ports.js';

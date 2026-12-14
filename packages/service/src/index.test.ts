@@ -41,7 +41,7 @@ import {
 } from './request-log.js';
 import { withRetry } from './retry.js';
 import { createRuntime } from './runtime.js';
-import { BaseServiceConfigSchema, ControlConfigSchema } from './schema.js';
+import { BaseServiceConfigSchema, ControlConfigSchema, ErrorsConfigSchema } from './schema.js';
 
 import * as core from './index.js';
 
@@ -76,6 +76,10 @@ describe('public exports', () => {
   it('exports the base config schema and the control config schema', () => {
     expect(core.BaseServiceConfigSchema).toBe(BaseServiceConfigSchema);
     expect(core.ControlConfigSchema).toBe(ControlConfigSchema);
+  });
+
+  it('exports the errors config schema', () => {
+    expect(core.ErrorsConfigSchema).toBe(ErrorsConfigSchema);
   });
 
   it('exports the error classes, the default formatter and the client helpers', () => {
