@@ -254,6 +254,80 @@ console.log(config.port, config.version); // 3000 'unknown'
 zod is the core's one dependency. It has no Node-only code, so the core
 still runs on the web-standard globals alone.
 
+## Identity
+
+A service's identity says which code it runs and which process it is.
+`resolveIdentity` works it out once, at start-up, and the stack reads the
+answer from there: the start-up line, the control status, the MCP health
+body, the adapters' context and handle, and `instanceId` on every log line.
+
+The start-up line is the key to the log. It ties the instance id on every
+line to the version, the commit and the deploy, so a line in a log leads
+back to the code and the deploy that wrote it.
+
+Most services need no identity config at all. Move up only as far as you
+need:
+
+- **One developer, running locally.** No config. Each restart shows a new
+  instance id. Add the `git` detector and the start-up line shows the
+  commit, with `-dirty` while tracked files have uncommitted changes.
+- **A team in staging and production.** The pipeline sets `SERVICE_REVISION`
+  and `DEPLOY_ID` in one line, and the start-up line shows both.
+- **A platform such as Vercel or Kubernetes.** List the platform's detector,
+  and its variables fill the fields.
+
+```ts
+import { vercel } from '@open-tomato/service/detectors';
+
+// 1. No identity config: version from `version`, else 'unknown'; a random
+//    instanceId on every start.
+export const plain = { serviceId: 'orders' };
+
+// 2. The pipeline sets SERVICE_REVISION and DEPLOY_ID. Nothing in the config.
+
+// 3. The deploy sets INSTANCE_ID to a readable name. Nothing in the config.
+
+// 4. A platform detector, then a custom one beside it.
+export const hosted = {
+  serviceId: 'orders',
+  identity: {
+    detectors: [
+      vercel,
+      async (env) => ({ deployId: env('DEPLOY_TAG') }),
+    ],
+  },
+};
+
+// 5. Set by hand: wins over everything else.
+export const pinned = { serviceId: 'orders', identity: { revision: '9f1c2ab' } };
+```
+
+Per field, the first answer wins:
+
+| Field | Order | When nothing answers |
+|---|---|---|
+| `version` | `identity.version`, `SERVICE_VERSION`, the detectors | the `version` config, else `unknown` |
+| `revision` | `identity.revision`, `SERVICE_REVISION`, the detectors | left out |
+| `deployId` | `identity.deployId`, `DEPLOY_ID`, the detectors | left out |
+| `instanceId` | `identity.instanceId`, `INSTANCE_ID`, the detectors | a random UUID, new on every start |
+| `environment` | `identity.environment`, `SERVICE_ENV`, `NODE_ENV`, the detectors | left out |
+
+- **Blank is no answer.** A value that is empty after trimming passes to
+  the next source, and an answer is kept trimmed.
+- **`NODE_ENV` answers before the detectors.** So a `VERCEL_ENV` is read
+  only where `NODE_ENV` is unset.
+- **Express** reads its `package.json` version when the config has no
+  `version`.
+- **Detectors run together**, each with two seconds. One that throws,
+  rejects or runs out of time is skipped with one `warn` line naming it, and
+  start-up goes on.
+- **The same commit, restarted** keeps its `revision` and gets a new
+  `instanceId`.
+- **A dirty tree** shows `-dirty`; an untracked file alone does not count.
+
+The detectors are on the `@open-tomato/service/detectors` subpath, apart
+from the main entry, so a service that uses none of them pulls none in.
+
 ## Errors
 
 Every error response in the stack has one body: a machine-readable `code`,
@@ -384,6 +458,9 @@ carry. Read a record's fields through them, never as string literals.
 | `ControlResult`, `ControlActionBody`, `ControlStatusBody`, `ControlStatusOptions`, `ControlTarget`, `DependencyControlStatus`, `ClientControlStatus` | the control operations' types |
 | `aggregateHealth(dependencies, options)`, `HEALTH_HTTP_STATUS` | the one health rule, and its HTTP status per overall status |
 | `HealthReport`, `HealthStatus`, `AggregateHealthOptions` | the health report's types |
+| `resolveIdentity(options)` | the service's identity, resolved once at start-up and frozen |
+| `ServiceIdentity`, `IdentityFields`, `IdentityConfig`, `IdentityDetector`, `ResolveIdentityOptions` | the identity's types |
+| `vercel`, `kubernetes`, `gitDetector(run)` | the identity detectors, on the `@open-tomato/service/detectors` subpath, not the main entry |
 | `AppError`, `BadRequestError`, `UnauthorizedError`, `ForbiddenError`, `NotFoundError`, `ConflictError`, `ValidationError`, `InternalError` | the error classes, each with its status and code |
 | `toErrorResponse(error)`, `zodToValidationError(err)` | the default rule from anything thrown to `{ status, body }`, and a `ZodError` as a `ValidationError` |
 | `isErrorBody(value)`, `parseApiError(response)` | the calling side: whether a value is an error body, and a failed `Response` read into one |
