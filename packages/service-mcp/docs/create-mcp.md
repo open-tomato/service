@@ -81,6 +81,15 @@ HTTP. A `destination` in the `logger` config wins over the pick, so
 stdout. The logger `setup` receives is that same logger, so a tool's log
 lines follow the pick too.
 
+A `logger` config with `channels` gets no `destination`, since each
+channel names its own stream and `createLogger` refuses `channels` beside
+`destination`. On stdio, a channel whose `stream` is `'stdout'` makes
+`createMCP` throw a `TypeError` at once, before the logger is built and
+before `ready()` exists, because stdout carries the protocol there; a
+`stderr` channel or a stream object is accepted. `MCPConfigSchema`'s
+`logger` field hands the config through as it is, so `channels` and
+`filter` reach `createLogger` unchanged.
+
 ## When the start fails
 
 A failed start rejects `ready()` and logs `Failed to start MCP server` at
@@ -140,7 +149,14 @@ that its health body carries the identity `ready()` resolves.
 `tests/createMCP.destination.test.ts` runs the start through the real logger
 and checks which stream the `setup` line, the `started` banner and the
 shutdown lines reach: stderr only on stdio, stdout on HTTP, and stdout on
-stdio when `logger: { destination: 'stdout' }` names it.
+stdio when `logger: { destination: 'stdout' }` names it. With `channels`,
+it checks that a `stdout` channel on stdio, alone or beside a `stderr` one,
+throws the `TypeError`, that a `stderr` channel on stdio carries the
+`setup` line and the banner with nothing on stdout, that an in-memory
+channel on HTTP gets those lines while stdout and stderr get none, so no
+`destination` was set, and that a `filter` beside the channels removes its
+field from the banner. Dropping the refusal fails the two refusal cases;
+setting `destination` beside `channels` fails the other three.
 `tests/stdio-logs.integration.test.ts` spawns `tests/fixtures/stdio-server.ts`
 under `MCP_TRANSPORT=stdio` and `LOG_LEVEL=debug`, and checks that stdout
 carries only JSON-RPC messages while the `debug` and `info` tool lines reach

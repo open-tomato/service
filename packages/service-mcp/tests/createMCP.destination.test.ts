@@ -124,4 +124,80 @@ describe('createMCP log destination', () => {
     expect(written(stderrSpy)).not.toContain(SETUP_MESSAGE);
     await handle.stop();
   });
+
+  it('refuses a stdout channel on stdio with a TypeError at init', () => {
+    vi.mocked(resolveTransport).mockReturnValue('stdio');
+
+    expect(() => createMCP(makeConfig({
+      logger: { channels: [{ stream: 'stdout', format: 'json' }] },
+    }))).toThrow(new TypeError(
+      'createMCP: a logger channel cannot write to stdout on stdio, where stdout carries the protocol',
+    ));
+    expect(stdoutSpy).not.toHaveBeenCalled();
+  });
+
+  it('refuses a stdout channel on stdio beside a stderr one', () => {
+    vi.mocked(resolveTransport).mockReturnValue('stdio');
+
+    expect(() => createMCP(makeConfig({
+      logger: {
+        channels: [
+          { stream: 'stderr', format: 'json' },
+          { stream: 'stdout', format: 'json' },
+        ],
+      },
+    }))).toThrow(TypeError);
+  });
+
+  it('accepts a stderr channel on stdio and writes the start through it', async () => {
+    vi.mocked(resolveTransport).mockReturnValue('stdio');
+
+    const handle = createMCP(makeConfig({
+      logger: { channels: [{ stream: 'stderr', format: 'json' }] },
+    }));
+    await handle.ready();
+    await handle.stop();
+
+    const err = written(stderrSpy);
+    expect(err).toContain(SETUP_MESSAGE);
+    expect(err).toContain('"msg":"started"');
+    expect(stdoutSpy).not.toHaveBeenCalled();
+  });
+
+  it('leaves destination unset for channels on HTTP, so the lines reach the channels only', async () => {
+    const lines: string[] = [];
+    const memory = { write: (line: string) => lines.push(line) };
+
+    const handle = createMCP(makeConfig({
+      logger: { channels: [{ stream: memory, format: 'json' }] },
+    }));
+    await handle.ready();
+    await vi.mocked(wireHttpTransport).mock.calls.at(-1)?.[0].createSessionServer();
+    await handle.stop();
+
+    const out = lines.join('');
+    expect(out).toContain(SETUP_MESSAGE);
+    expect(out).toContain('"msg":"started"');
+    expect(stdoutSpy).not.toHaveBeenCalled();
+    expect(stderrSpy).not.toHaveBeenCalled();
+  });
+
+  it('carries the logger filter through to the channels on HTTP', async () => {
+    const lines: string[] = [];
+    const memory = { write: (line: string) => lines.push(line) };
+
+    const handle = createMCP(makeConfig({
+      logger: {
+        channels: [{ stream: memory, format: 'json' }],
+        filter: { rules: [{ path: 'url', action: 'remove' }] },
+      },
+    }));
+    await handle.ready();
+    await handle.stop();
+
+    const started = lines.find(line => line.includes('"msg":"started"'));
+    expect(started).toBeDefined();
+    expect(started).toContain('"healthUrl"');
+    expect(started).not.toContain('"url"');
+  });
 });
