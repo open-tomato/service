@@ -16,7 +16,11 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock('@modelcontextprotocol/sdk/server/mcp.js', () => ({
-  McpServer: class McpServer {},
+  McpServer: class McpServer {
+    registerTool(): void {}
+
+    tool(): void {}
+  },
 }));
 
 vi.mock('../src/transport.js', () => ({

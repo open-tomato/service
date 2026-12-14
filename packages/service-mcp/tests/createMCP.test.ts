@@ -39,6 +39,10 @@ vi.mock('@modelcontextprotocol/sdk/server/mcp.js', () => {
       mocks.serverInstances.push(this as object);
       mocks.serverInfos.push(info);
     }
+
+    registerTool(): void {}
+
+    tool(): void {}
   }
   return { McpServer };
 });
@@ -235,6 +239,31 @@ describe('createMCP', () => {
 
     expect(mockSetup).toHaveBeenCalledOnce();
     expect(wireStdioTransport).toHaveBeenCalledWith(mocks.serverInstances[0]);
+  });
+
+  it('hands setup a server whose registerTool is not the prototype\'s, so it is instrumented first', async () => {
+    const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js');
+    let seen: unknown;
+    mockSetup.mockImplementationOnce((server) => {
+      seen = server.registerTool;
+    });
+
+    createMCP(makeConfig());
+    await tick();
+    await sessionFactory()();
+
+    expect(typeof seen).toBe('function');
+    expect(seen).not.toBe(McpServer.prototype.registerTool);
+  });
+
+  it('gives setup a logFor that returns ctx.logger for an extra no call owns', async () => {
+    createMCP(makeConfig());
+    await tick();
+    await sessionFactory()();
+
+    const ctx = mockSetup.mock.calls[0]?.[1];
+    expect(ctx).toBeDefined();
+    expect(ctx?.logFor({})).toBe(ctx?.logger);
   });
 
   it('clients are accessible in MCPContext', async () => {
