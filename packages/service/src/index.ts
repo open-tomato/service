@@ -57,6 +57,15 @@ export type { PickedPort, PickPortOptions, PortRange } from './ports.js';
 export { logStarted, STARTED_MESSAGE } from './banner.js';
 export type { BannerFeatureValue, StartupBanner } from './banner.js';
 
+export { resolveIdentity } from './identity.js';
+export type {
+  IdentityConfig,
+  IdentityDetector,
+  IdentityFields,
+  ResolveIdentityOptions,
+  ServiceIdentity,
+} from './identity.js';
+
 export { aggregateHealth, HEALTH_HTTP_STATUS } from './health.js';
 export type { AggregateHealthOptions, HealthReport, HealthStatus } from './health.js';
 

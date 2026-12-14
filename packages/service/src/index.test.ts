@@ -1,3 +1,10 @@
+import type {
+  IdentityConfig,
+  IdentityDetector,
+  IdentityFields,
+  ResolveIdentityOptions,
+  ServiceIdentity,
+} from './identity.js';
 import type { CircuitState } from './index.js';
 
 import { describe, expect, expectTypeOf, it } from 'vitest';
@@ -9,6 +16,7 @@ import * as errorClient from './error-client.js';
 import * as errorResponse from './error-response.js';
 import * as errors from './errors.js';
 import { aggregateHealth, HEALTH_HTTP_STATUS } from './health.js';
+import { resolveIdentity } from './identity.js';
 import { DOMAIN_FIELD, inDomain, isTraceId, SCOPE_FIELD, scoped, STEP_FIELD, TRACE_ID_FIELD, TRACE_ID_PATTERN } from './logger.js';
 import { pickPort, PORT_FALLBACK_RANGE, PortInUseError } from './ports.js';
 import { withRetry } from './retry.js';
@@ -72,6 +80,18 @@ describe('public exports', () => {
   it('exports the startup banner', () => {
     expect(core.logStarted).toBe(logStarted);
     expect(core.STARTED_MESSAGE).toBe(STARTED_MESSAGE);
+  });
+
+  it('exports resolveIdentity', () => {
+    expect(core.resolveIdentity).toBe(resolveIdentity);
+  });
+
+  it('exports the identity types', () => {
+    expectTypeOf<core.ServiceIdentity>().toEqualTypeOf<ServiceIdentity>();
+    expectTypeOf<core.IdentityFields>().toEqualTypeOf<IdentityFields>();
+    expectTypeOf<core.IdentityConfig>().toEqualTypeOf<IdentityConfig>();
+    expectTypeOf<core.IdentityDetector>().toEqualTypeOf<IdentityDetector>();
+    expectTypeOf<core.ResolveIdentityOptions>().toEqualTypeOf<ResolveIdentityOptions>();
   });
 
   it('exports the log breadcrumbs', () => {
