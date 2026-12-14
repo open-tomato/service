@@ -19,6 +19,14 @@ documentation ranges, `192.0.2.0/24`, `198.51.100.0/24` or `203.0.113.0/24`
 service host. One that needs a host name takes one under `example.com`. The
 hook refuses a private address in a fixture as it does anywhere else.
 
+A fixture that needs a token, key, password, cookie or `Authorization` value
+uses one that is plainly fake and low in entropy, such as `fake-token-abcd` or
+`Bearer fake-token-abcd`, never a random-looking string such as
+`tok_1234abcd` or `sk_live_…`. gitleaks reads a random-looking value beside a
+word like `token` or `key` as a secret, and the hook refuses the commit. A
+spec's sample values are illustrations: a test uses a fake value in their
+place.
+
 ## The checks
 
 - **Pre-commit hook.** `.githooks/pre-commit` scans what a commit stages.

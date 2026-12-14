@@ -46,7 +46,11 @@ in test fixtures. `check-types` includes test files, so an
 A fixture's IP address comes from `192.0.2.0/24`, `198.51.100.0/24` or
 `203.0.113.0/24`, and its host name from under `example.com`, even where the
 real value is private: the pre-commit privacy hook refuses a private address,
-and the task blocks. `context/privacy.md` has the rule.
+and the task blocks. A fixture's token, key, password, cookie or
+`Authorization` value is plainly fake and low in entropy, such as
+`fake-token-abcd`, never a random-looking one, even when the spec's sample
+reads `tok_1234abcd`: gitleaks reads that as a secret and the commit is
+refused. `context/privacy.md` has the rule.
 
 ## Boundaries
 
