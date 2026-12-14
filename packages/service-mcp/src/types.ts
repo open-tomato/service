@@ -1,5 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { Logger, ClientsMap, TypedClient } from '@open-tomato/service';
+import type { Logger, ClientsMap, ErrorsConfig, IdentityConfig, ServiceIdentity, TypedClient } from '@open-tomato/service';
 import type { LoggerOptions } from '@open-tomato/service-logger';
 
 export type { ClientsMap };
@@ -15,18 +15,31 @@ export type MCPTransport = 'http' | 'stdio';
 /**
  * Runtime context injected into the `setup` callback by `createMCP`.
  *
- * Provides access to the scoped logger and the map of started HTTP clients
- * so that tool implementations can log and call external services without
- * importing infrastructure directly.
+ * Provides access to the scoped logger, the service's identity, the map
+ * of started HTTP clients and each tool call's logger, so that tool
+ * implementations can log and call external services without importing
+ * infrastructure directly.
  */
 export interface MCPContext {
-  /** Structured logger scoped to the MCP service's `serviceId`. */
+  /** Structured logger scoped to the MCP service's `serviceId`, binding the identity's `instanceId` on every line. */
   logger: Logger
+  /** The identity `createMCP` resolved once at start-up, frozen; the same object `MCPAddress.identity` holds. */
+  identity: ServiceIdentity
   /**
    * Map of started `TypedClient` instances keyed by their identifier.
    * Populated from the `clients` array passed to `MCPConfig`.
    */
   clients: ClientsMap
+  /**
+   * The logger of the tool call `extra` belongs to: a child of `logger`
+   * binding the call's `traceId`, its `sessionId` when the transport has
+   * one, and its `entryAt`. Returns `logger` itself when no call owns
+   * `extra`, such as outside a tool callback.
+   *
+   * @param extra - The `extra` argument the SDK hands a tool callback, its last argument.
+   * @returns The call's logger, else `logger`.
+   */
+  logFor(extra: object): Logger
 }
 
 /**
@@ -45,6 +58,8 @@ export interface MCPAddress {
   readonly healthPort?: number
   /** The health endpoint's URL, such as `http://localhost:3001/health`. */
   readonly healthUrl?: string
+  /** The identity `createMCP` resolved once at start-up, frozen; set in both transports. */
+  readonly identity: ServiceIdentity
 }
 
 /**
@@ -154,12 +169,19 @@ export interface MCPConfig {
   strictPort?: boolean
 
   /**
-   * Version of the MCP server, passed to `McpServer` and shown in the
-   * startup banner.
+   * Version of the MCP server, the fallback `resolveIdentity` takes when no
+   * identity source answers one. The resolved `identity.version` is what
+   * `McpServer` reports and the startup banner shows.
    *
    * @default 'unknown'
    */
   version?: string
+
+  /**
+   * Identity fields set by hand and the detectors to run, passed to the
+   * core's `resolveIdentity` at start-up. See {@link IdentityConfig}.
+   */
+  identity?: IdentityConfig
 
   /**
    * Feature flags or settings shown in the startup banner.
@@ -180,6 +202,16 @@ export interface MCPConfig {
    * falls back to `'info'`).
    */
   logger?: LoggerOptions
+
+  /**
+   * The core's `errors` option: `onError`, called once per error, and
+   * `format`, which turns an error into its response. `throwOnError` is
+   * `false` at most: `true` is refused, since the SDK is the only caller of
+   * a tool. A tool callback that throws or rejects is reported through the
+   * core's `reportError` with this option, and answered with an `isError`
+   * result whose text is `<code>: <message>`.
+   */
+  errors?: Omit<ErrorsConfig, 'throwOnError'> & { readonly throwOnError?: false }
 }
 
 /**
@@ -202,6 +234,8 @@ export interface ResolvedMCPConfig {
   strictPort?: boolean
   /** @see MCPConfig.version */
   version: string
+  /** @see MCPConfig.identity */
+  identity?: IdentityConfig
   /** @see MCPConfig.features */
   features: Record<string, string | number | boolean>
   /** Health endpoint configuration with the path default applied. */
@@ -215,4 +249,6 @@ export interface ResolvedMCPConfig {
   }
   /** @see MCPConfig.logger */
   logger?: LoggerOptions
+  /** @see MCPConfig.errors */
+  errors?: Omit<ErrorsConfig, 'throwOnError'> & { readonly throwOnError?: false }
 }

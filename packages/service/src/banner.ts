@@ -1,4 +1,5 @@
 /** The startup banner: one `info` record an adapter writes once it listens. */
+import type { ServiceIdentity } from './identity.js';
 import type { Logger } from './logger.js';
 
 /** A feature flag value the banner can show. */
@@ -11,8 +12,14 @@ export type BannerFeatureValue = string | number | boolean;
  * `started` record gets it from the logger it is written to.
  */
 export interface StartupBanner {
-  /** The service version, or `unknown`. */
+  /** The service version, or `unknown`; `identity.version` wins over it when `identity` is set. */
   readonly version: string;
+  /**
+   * Who the service is, as `resolveIdentity` answered it. Its `version` replaces the banner's, and
+   * its `revision`, `deployId` and `environment` are written when set. Its `instanceId` is never
+   * written: the logger binds it on every line.
+   */
+  readonly identity?: ServiceIdentity;
   /** How the service is reached, such as `http` or `mcp`. */
   readonly transport: string;
   /**
@@ -40,7 +47,9 @@ const SERVICE_FIELD = 'service';
 /**
  * Writes the startup banner as one `info` record with message `started`.
  *
- * `url` and `fallbackPort` are written only when the banner sets them. The service name comes
+ * `url` and `fallbackPort` are written only when the banner sets them. With `identity` set, the
+ * record takes `version` from it and adds its `revision`, `deployId` and `environment` when each
+ * is set; `instanceId` is never written. The service name comes
  * from the logger's own `service` binding; pino writes a key once for the binding and once more
  * for a record field of the same name, so the record never carries it.
  *
@@ -63,9 +72,19 @@ export function logStarted(logger: Logger, banner: StartupBanner): void {
   const extra = Object.fromEntries(
     Object.entries(banner.extra ?? {}).filter(([key]) => key !== SERVICE_FIELD),
   );
+  const identity = banner.identity;
   const record = {
     ...extra,
-    version: banner.version,
+    version: identity?.version ?? banner.version,
+    ...(identity?.revision === undefined
+      ? {}
+      : { revision: identity.revision }),
+    ...(identity?.deployId === undefined
+      ? {}
+      : { deployId: identity.deployId }),
+    ...(identity?.environment === undefined
+      ? {}
+      : { environment: identity.environment }),
     transport: banner.transport,
     ...(banner.url === undefined
       ? {}

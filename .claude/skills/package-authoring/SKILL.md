@@ -26,7 +26,7 @@ adapter.
 | `package.json` | the manifest below |
 | `tsconfig.json` | `extends @open-tomato/typescript-config/node`; includes `src` and `tests` |
 | `tsconfig.build.json` | extends `./tsconfig.json` and `@open-tomato/typescript-config/build`; emits JS and declarations from `src` to `dist`; excludes tests |
-| `packages/<name>/src/index.ts` | the only entry; everything public is exported from here |
+| `packages/<name>/src/index.ts` | the main entry; everything public is exported from here or, for a subpath such as `./detectors`, from that folder's `index.ts` with its own `exports` entry |
 | `src/*.test.ts` or `tests/` | vitest suites; both are type-checked |
 
 The manifest: `"type": "module"`, `"files": ["dist"]`,

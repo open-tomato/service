@@ -8,10 +8,17 @@
  * - Explicit health overrides preserved
  * - Port and strict fields left unset for `resolvePortConfig`, and kept when given
  * - `version` and `features` defaults and overrides
+ * - `identity` kept through parsing, absent by default, and rejected when not an object
+ * - `errors`: `throwOnError: true` refused with its message, a non-function
+ *   `onError` refused, and an accepted `onError` kept as the same function
  */
+import type { ErrorsConfig } from '@open-tomato/service';
+
 import { describe, expect, it } from 'vitest';
 
 import { MCPConfigSchema } from '../src/schema.js';
+
+const THROW_ON_ERROR_MESSAGE = 'throwOnError is not available in createMCP: the SDK is the only caller of a tool, so an escalated error would reach no team code, and onError already reports every error';
 
 // ---------------------------------------------------------------------------
 // Shared fixtures
@@ -56,6 +63,22 @@ describe('MCPConfigSchema — negative', () => {
   it('rejects when setup is missing', () => {
     const result = MCPConfigSchema.safeParse({ serviceId: 'test-mcp' });
     expect(result.success).toBe(false);
+  });
+
+  it('refuses errors.throwOnError: true with the spec message', () => {
+    const result = MCPConfigSchema.safeParse({ ...minimalConfig, errors: { throwOnError: true } });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues).toEqual([
+      expect.objectContaining({ path: ['errors', 'throwOnError'], message: THROW_ON_ERROR_MESSAGE }),
+    ]);
+  });
+
+  it('refuses an errors.onError that is not a function', () => {
+    const result = MCPConfigSchema.safeParse({ ...minimalConfig, errors: { onError: 'log it' } });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues).toEqual([
+      expect.objectContaining({ path: ['errors', 'onError'], message: 'errors.onError must be a function' }),
+    ]);
   });
 });
 
@@ -121,5 +144,33 @@ describe('MCPConfigSchema — positive', () => {
     const first = MCPConfigSchema.parse(minimalConfig);
     const second = MCPConfigSchema.parse(minimalConfig);
     expect(first.features).not.toBe(second.features);
+  });
+
+  it('keeps an identity through parsing', () => {
+    const detector = () => ({ revision: 'abc123' });
+    const identity = { revision: 'abc123', instanceId: 'orders-1', detectors: [detector] };
+    const result = MCPConfigSchema.parse({ ...minimalConfig, identity });
+    expect(result.identity).toEqual(identity);
+    expect(result.identity?.detectors?.[0]).toBe(detector);
+  });
+
+  it('leaves identity unset when not given', () => {
+    expect(MCPConfigSchema.parse(minimalConfig).identity).toBeUndefined();
+  });
+
+  it('rejects an identity that is not an object', () => {
+    expect(MCPConfigSchema.safeParse({ ...minimalConfig, identity: 'orders-1' }).success).toBe(false);
+    expect(MCPConfigSchema.safeParse({ ...minimalConfig, identity: [] }).success).toBe(false);
+  });
+
+  it('keeps an accepted errors.onError as the same function, and throwOnError: false', () => {
+    const onError: NonNullable<ErrorsConfig['onError']> = () => undefined;
+    const result = MCPConfigSchema.parse({ ...minimalConfig, errors: { onError, throwOnError: false } });
+    expect(result.errors?.onError).toBe(onError);
+    expect(result.errors?.throwOnError).toBe(false);
+  });
+
+  it('leaves errors unset when not given', () => {
+    expect(MCPConfigSchema.parse(minimalConfig).errors).toBeUndefined();
   });
 });

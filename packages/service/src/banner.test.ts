@@ -88,4 +88,44 @@ describe('logStarted', () => {
 
     expect(calls[0]?.args[0]).toStrictEqual({ ...base, url: 'http://localhost:3001', fallbackPort: 3000 });
   });
+
+  it('takes version from identity and adds revision, deployId and environment, never instanceId', () => {
+    const { calls, logger } = recordingLogger();
+    const identity = {
+      version: '2.0.0',
+      revision: '9f1c2ab',
+      deployId: 'dpl_1',
+      instanceId: 'pod-7',
+      environment: 'production',
+    };
+
+    logStarted(logger, { ...base, identity });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args[0]).not.toHaveProperty('instanceId');
+    expect(calls[0]?.args[0]).not.toHaveProperty('identity');
+    expect(calls[0]?.args[0]).toStrictEqual({
+      ...base,
+      version: '2.0.0',
+      revision: '9f1c2ab',
+      deployId: 'dpl_1',
+      environment: 'production',
+    });
+  });
+
+  it('leaves out the identity fields that are not set', () => {
+    const { calls, logger } = recordingLogger();
+
+    logStarted(logger, { ...base, identity: { version: '2.0.0', instanceId: 'pod-7' } });
+
+    expect(calls[0]?.args[0]).toStrictEqual({ ...base, version: '2.0.0' });
+  });
+
+  it('writes the same record as before when identity is not set', () => {
+    const { calls, logger } = recordingLogger();
+
+    logStarted(logger, { ...base, identity: undefined });
+
+    expect(calls).toStrictEqual([{ level: 'info', args: [base, 'started'] }]);
+  });
 });

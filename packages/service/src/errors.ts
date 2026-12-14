@@ -1,4 +1,5 @@
 import { readEnv } from './env.js';
+import { isEscalated } from './escalation.js';
 
 /**
  * One field that failed validation. `field` is the path to it in dot
@@ -72,11 +73,28 @@ export class AppError extends Error {
     this.details = opts.details;
   }
 
+  /**
+   * Whether this error was escalated: rethrown unchanged because the service
+   * is configured with `errors.throwOnError`. Read from the prototype, so
+   * neither `JSON.stringify` nor {@link AppError.toJSON} writes it.
+   */
+  get escalated(): boolean {
+    return isEscalated(this);
+  }
+
   /** The response body: `code` and `message`, and `details` when there are some. */
   toJSON(): ErrorBody {
     return this.details === undefined
       ? { code: this.code, message: this.message }
       : { code: this.code, message: this.message, details: this.details };
+  }
+
+  /**
+   * The one-line text of the error, `<name>: <message> (<code>)`. Details
+   * are left out, so the text is safe to put on a log line.
+   */
+  override toString(): string {
+    return `${this.name}: ${this.message} (${this.code})`;
   }
 }
 

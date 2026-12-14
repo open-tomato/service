@@ -10,6 +10,7 @@ import {
   UnauthorizedError,
   ValidationError,
 } from './errors.js';
+import { markEscalated } from './escalation.js';
 
 describe('AppError', () => {
   it('is an Error named after its class', () => {
@@ -33,6 +34,27 @@ describe('AppError', () => {
 
     expect(plain).toStrictEqual({ code: 'TEST', message: 'oops' });
     expect(detailed).toStrictEqual({ code: 'BAD', message: 'bad', details: { field: 'email' } });
+  });
+
+  it('prints no part of its details in toString', () => {
+    const err = new NotFoundError('order not found', { orderId: 'order-4711', secret: 'fake-token-abcd' });
+    const text = String(err);
+
+    expect(text).not.toContain('order-4711');
+    expect(text).not.toContain('fake-token-abcd');
+    expect(text).not.toContain('orderId');
+    expect(text).toBe('NotFoundError: order not found (NOT_FOUND)');
+  });
+
+  it('lets a subclass override toString again', () => {
+    class QuietError extends AppError {
+      override toString(): string {
+        return `quiet ${this.code}`;
+      }
+    }
+    const err = new QuietError({ message: 'hush', statusCode: 500, code: 'QUIET' });
+
+    expect(`${err}`).toBe('quiet QUIET');
   });
 });
 
@@ -82,5 +104,27 @@ describe('InternalError details', () => {
     vi.stubEnv('NODE_ENV', 'production');
 
     expect(new InternalError('boom', { trace: 'secret' }).toJSON()).toStrictEqual({ code: 'INTERNAL_ERROR', message: 'boom' });
+  });
+});
+
+describe('AppError escalated', () => {
+  it('reads false on an unmarked error', () => {
+    expect(new NotFoundError('order not found').escalated).toBe(false);
+  });
+
+  it('is written by neither JSON.stringify nor toJSON', () => {
+    const err = new NotFoundError('order not found');
+    markEscalated(err);
+
+    expect(Object.hasOwn(err, 'escalated')).toBe(false);
+    expect(JSON.parse(JSON.stringify(err))).not.toHaveProperty('escalated');
+    expect(err.toJSON()).not.toHaveProperty('escalated');
+  });
+
+  it('reads true on a marked error', () => {
+    const err = new NotFoundError('order not found');
+    markEscalated(err);
+
+    expect(err.escalated).toBe(true);
   });
 });

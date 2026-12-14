@@ -4,6 +4,8 @@
  * only type exports and zero runtime code, making it safe to import from
  * both the node and browser entries without side effects or bundle bloat.
  */
+import type { Decorator } from './decorators.js';
+import type { LogFilter } from '@open-tomato/service';
 
 /**
  * Supported log severity levels, matching pino's level names.
@@ -22,6 +24,28 @@ export type LogFormat = 'terminal' | 'json';
  * ignores it.
  */
 export type LogDestination = 'stdout' | 'stderr';
+
+/**
+ * One place the node entry writes every record to, drawn in its own way.
+ * The browser entry ignores channels.
+ */
+export interface LogChannel {
+  /**
+   * Where the lines go: `'stdout'` or `'stderr'`, looked up on every write,
+   * or any object with a `write(line)`, called once per record.
+   */
+  stream: LogDestination | { write(line: string): unknown }
+  /**
+   * How each record is drawn: `'terminal'`, `'json'`, or a {@link Decorator}
+   * that turns pino's JSON line into the text written.
+   */
+  format: LogFormat | Decorator
+  /**
+   * The least level this channel writes. Defaults to the logger's own
+   * `level`.
+   */
+  level?: LogLevel
+}
 
 /**
  * Arbitrary structured key-value pairs that can be attached to log entries
@@ -102,6 +126,25 @@ export interface LoggerOptions {
    * Defaults to `'stdout'`. Ignored by the browser entry.
    */
   destination?: LogDestination
+  /**
+   * The channels every record is written to, each with its own stream,
+   * format and least level. A channel without a `level` takes the logger's,
+   * and the logger's level becomes the least of the channels'. Passing
+   * `channels` together with `destination` or `format` throws a `TypeError`;
+   * with `channels`, `pretty` and `LOG_FORMAT` are not read. When omitted,
+   * records go to the one channel `destination` and `format` describe.
+   * Ignored by the browser entry.
+   */
+  channels?: readonly LogChannel[]
+  /**
+   * The root filter, from `@open-tomato/service`: its rules and allow list
+   * act on every call's fields and message, and on every child's bindings,
+   * and a scope's own filter stacks on it. Its rules, not its allow list,
+   * also act on the serialized `err`, `text` included. Without it, or with
+   * one holding no rule and no allow list, the logger is pino's own. Ignored
+   * by the browser entry.
+   */
+  filter?: LogFilter
 }
 
 /**

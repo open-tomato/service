@@ -12,6 +12,7 @@ import { applyMiddleware } from '../src/middleware.js';
 const SERVICE_ID = 'terminal-lines-test';
 const MAX_LINE_LENGTH = 200;
 const COMPLETION_TAIL = /POST \/users → 201 \d+ms$/;
+const ENTRY_MESSAGE = 'POST /users received';
 
 describe('Express terminal lines (integration)', () => {
   let written: string[];
@@ -34,7 +35,7 @@ describe('Express terminal lines (integration)', () => {
     return written.flatMap((chunk) => chunk.split('\n')).filter((line) => line.length > 0);
   }
 
-  it('draws short lines with no req= or res= and one tail per request', async () => {
+  it('draws short lines with no req= or res=, an entry line first and one tail per request', async () => {
     const logger = createLogger(SERVICE_ID, { format: 'terminal', level: 'debug' });
     const app = express();
     applyMiddleware(app, { serviceId: SERVICE_ID } as ResolvedServiceConfig, logger);
@@ -53,7 +54,6 @@ describe('Express terminal lines (integration)', () => {
     }
 
     const all = lines();
-    expect(all.length).toBeGreaterThanOrEqual(6);
     for (const line of all) {
       expect(line.length).toBeLessThan(MAX_LINE_LENGTH);
       expect(line).not.toContain('req=');
@@ -67,5 +67,11 @@ describe('Express terminal lines (integration)', () => {
     completions.forEach((line, index) => {
       expect(line).toContain(shortIds[index]);
     });
+    for (const shortId of shortIds) {
+      const own = all.filter((line) => line.includes(shortId));
+      expect(own).toHaveLength(4);
+      expect(own[0]).toContain(ENTRY_MESSAGE);
+      expect(own[3]).toMatch(COMPLETION_TAIL);
+    }
   });
 });

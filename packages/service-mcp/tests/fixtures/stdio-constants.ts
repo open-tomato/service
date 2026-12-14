@@ -11,3 +11,9 @@ export const INFO_MESSAGE = 'stdio fixture info line';
 
 /** The text the tool returns. */
 export const TOOL_RESULT = 'logged';
+
+/** The tool that logs one line through `ctx.logFor(extra)`. */
+export const CALL_TOOL_NAME = 'trace-call';
+
+/** The line `CALL_TOOL_NAME` writes through the call's logger. */
+export const CALL_MESSAGE = 'stdio fixture call line';

@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createHttpLogger, createLogger } from '../node.js';
+import { createHttpLogger, createLogger, json, terminal } from '../node.js';
 
 describe('createLogger — node entry', () => {
   let stdoutChunks: string[];
@@ -364,5 +364,21 @@ describe('createLogger — LOG_LEVEL env var', () => {
     expect(stdoutChunks.length).toBeGreaterThan(0);
     const parsed = JSON.parse(stdoutChunks[0]!) as Record<string, unknown>;
     expect(parsed['msg']).toBe('this should appear');
+  });
+});
+
+describe('decorators — node entry', () => {
+  const line = '{"level":30,"time":1700000000000,"msg":"drawn","orderId":"o-1"}';
+
+  it('json from the entry returns the record unchanged', () => {
+    expect(json(line)).toBe(line);
+  });
+
+  it('terminal from the entry draws the message and fields as text', () => {
+    const drawn = terminal(line);
+    expect(drawn).not.toBe(line);
+    expect(drawn).toContain('drawn');
+    expect(drawn).toContain('orderId');
+    expect(() => JSON.parse(drawn) as unknown).toThrow();
   });
 });

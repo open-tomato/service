@@ -292,6 +292,18 @@ describe('createRuntime — validation', () => {
     })).toThrow(new TypeError('createRuntime: duplicate dependency or client name "inventory"'));
   });
 
+  it.each(['dependencies', 'clients'] as const)('rejects the integer-like key 1 in %s, naming it', (field) => {
+    const record = { db: tracked('db', []), 1: tracked('cache', []) };
+
+    expect(() => createRuntime({ serviceId: 'orders', logger: silent, [field]: record })).toThrow(new TypeError(
+      `createRuntime: ${field} key "1" is integer-like, and JavaScript would start it before every other key; use a key that is not a whole number`,
+    ));
+  });
+
+  it('accepts a key that only looks numeric, such as "01"', () => {
+    expect(() => createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db: tracked('db', []), '01': tracked('cache', []) } })).not.toThrow();
+  });
+
   it.each(['', '  '])('rejects the blank serviceId %j', (serviceId) => {
     expect(() => createRuntime({ serviceId, logger: silent })).toThrow(new TypeError('createRuntime: serviceId must be a non-empty string'));
   });

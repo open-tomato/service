@@ -1,12 +1,12 @@
 import type { ResolvedServiceConfig } from './schema.js';
-import type { DepsMap, Logger, TypedClient } from '@open-tomato/service';
+import type { DepsMap, Logger, ServiceIdentity, TypedClient } from '@open-tomato/service';
 import type { Application, RequestHandler } from 'express';
 
 /**
  * The handle returned by `createService`.
  *
  * Holds a reference to the underlying Express application, the port and URL
- * the server is bound to, and a `stop()` method that gracefully shuts down the HTTP server and all registered
+ * the server is bound to, the service's resolved identity, and a `stop()` method that gracefully shuts down the HTTP server and all registered
  * dependencies in reverse-start order.
  */
 export interface ServiceHandle {
@@ -16,6 +16,8 @@ export interface ServiceHandle {
   port: number
   /** The URL the server listens on, `http://localhost:<port>`. */
   url: string
+  /** The identity `createService` resolved at start-up; frozen, and the same object `ServiceContext.identity` holds. */
+  identity: ServiceIdentity
   /**
    * Gracefully stop the service: close the HTTP server, drain in-flight
    * requests, and stop all dependencies in reverse-start order.
@@ -26,12 +28,15 @@ export interface ServiceHandle {
 /**
  * The context object passed to the `register` callback and plugins.
  *
- * Provides access to the logger, auth middleware, dependency accessor,
- * client accessor, and resolved configuration for the running service.
+ * Provides access to the logger, the service's identity, auth middleware,
+ * dependency accessor, client accessor, and resolved configuration for the
+ * running service.
  */
 export interface ServiceContext {
-  /** Structured logger scoped to this service's `serviceId`. */
+  /** Structured logger scoped to this service's `serviceId`, binding the identity's `instanceId` on every line. */
   logger: Logger
+  /** The identity `createService` resolved once at start-up, frozen. */
+  identity: ServiceIdentity
   /**
    * Express middleware that requires a valid session.
    * Returns a passthrough when no `auth` config is provided.
