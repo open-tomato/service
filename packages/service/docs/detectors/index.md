@@ -8,7 +8,7 @@ gets the environment reader `resolveIdentity` was given and answers some
 
 | Detector | Answers | When |
 |---|---|---|
-| `vercel` | `VERCEL_GIT_COMMIT_SHA` as `revision`, `VERCEL_DEPLOYMENT_ID` as `deployId`, `VERCEL_ENV` as `environment`, which `SERVICE_ENV` or `NODE_ENV` shadows when either is set | any of the three is set |
+| `vercel` | `VERCEL_GIT_COMMIT_SHA` as `revision`, `VERCEL_DEPLOYMENT_ID` as `deployId`, `VERCEL_ENV` as `environment`, which only `SERVICE_ENV` shadows when set; `VERCEL_ENV` wins over `NODE_ENV` | any of the three is set |
 | `kubernetes` | `HOSTNAME` as `instanceId` | `KUBERNETES_SERVICE_HOST` is set and not blank |
 | `gitDetector(run)` | `git rev-parse HEAD` as `revision`, with `-dirty` when tracked files changed | `run` answers the commit |
 
@@ -32,10 +32,11 @@ export const config = {
 };
 ```
 
-The detector answers `environment` from `VERCEL_ENV` whenever it is set, but
-the stack reads `SERVICE_ENV` and then `NODE_ENV` before any detector, as the
-identity page sets out. So a service that sets either gets that name, not
-`VERCEL_ENV`, and `VERCEL_ENV` is used only where both are unset.
+The detector answers `environment` from `VERCEL_ENV` whenever it is set. The
+stack reads `SERVICE_ENV` before any detector, as the identity page sets out,
+so a service that sets it gets that name, not `VERCEL_ENV`. `NODE_ENV` is read
+only after the detectors, so `VERCEL_ENV` wins over it: Vercel sets
+`NODE_ENV=production` on previews too, and the preview name is kept.
 
 ## kubernetes
 
