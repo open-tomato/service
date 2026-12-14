@@ -108,6 +108,41 @@ each serialized link from the live error while it is still an object:
 The `json` record carries that shape, `text` included, and the terminal
 decorator draws one `<type>: <message>` line per link of it.
 
+## The root filter
+
+The `filter` option takes a `LogFilter` from `@open-tomato/service`. With a
+rule or an allow list in it, `createLogger` wraps the pino logger with the
+core's `withFilter`, so every call's fields and message, and every child's
+bindings, pass through it, and a scope's own filter from `scoped` or
+`inDomain` stacks on it rather than replacing it. Without `filter`, or with
+one holding neither a rule nor an allow list, `createLogger` returns pino's
+own logger, unwrapped. A malformed filter throws the `TypeError`
+`compileFilter` throws.
+
+The wrapper's `level` reads and writes pino's own, and its `child` binds
+the filtered bindings on pino's child and wraps that child the same way, so
+a child keeps a settable `level` of its own. A child made by a scope with
+its own filter is the core's wrapper, which has no `level`.
+
+`withFilter` passes a live `Error` through untouched, so the root filter's
+rules also run inside the `err` serializer: after `serializeError` has set
+`text`, they act on `{ err: <serialized> }`. A pattern such as
+`/Bearer \S+/` thus reaches `err.message`, `err.stack` and `err.text`, on
+every link of the cause chain, and a path such as `err.details.token`
+reaches the key it names. The allow list is skipped there, as `err` is
+never dropped by one. A scope's own rules do not reach `err`, since the
+serializer is pino's and is set once, for the root.
+
+```ts
+import { createLogger } from '@open-tomato/service-logger';
+
+const logger = createLogger('orders', {
+  filter: { rules: [{ pattern: /Bearer \S+/, action: 'redact' }] },
+});
+logger.error({ err: new Error('auth failed: Bearer abc') }, 'failed');
+// err.message: 'auth failed: [redacted]', and the same in err.stack and err.text
+```
+
 ## The request logger
 
 `createHttpLogger` gives each request an id: its `x-request-id` header when
@@ -171,6 +206,21 @@ gets `text` and `message` from `String`, that a plain object logged as
 `err` is not written to, that both links of a two-link cause chain carry
 `text`, and that a `NotFoundError` with details carries
 `NotFoundError: order not found (NOT_FOUND)` beside its `details`.
+
+`src/__tests__/node-filter.test.ts` logs through one in-memory `json`
+channel. It checks first that a logger with no filter, or one holding
+nothing, is pino's own (it carries pino's stream symbol, which the
+filtered wrapper does not), that no filter leaves `err` as it is, and that a
+malformed filter throws; then that a root `/Bearer \S+/` redact rule leaves
+`[redacted]` and no `abc` in `err.message`, `err.stack` and `err.text`,
+that an `err.details.token` path rule redacts that key, that the allow
+list drops a field and not `err`, that a field rule masks a call's field
+without changing the caller's object, that a child's bindings, fields and
+message are filtered, and that a scope's own pattern hides a field but not
+the text of `err`. The `level` case writes to a spied `process.stdout`,
+since a channel's level is fixed when the logger is built: lowering the
+wrapper's `level` from `warn` to `info` lets an `info` record through, and
+a child's `level` is set apart from its parent's.
 
 `src/__tests__/node-piped.test.ts` fakes `process.stdout.isTTY` both ways. A
 piped stdout gets JSON with `traceId`, `domain` and `scope` as plain fields,

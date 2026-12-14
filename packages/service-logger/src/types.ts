@@ -5,6 +5,7 @@
  * both the node and browser entries without side effects or bundle bloat.
  */
 import type { Decorator } from './decorators.js';
+import type { LogFilter } from '@open-tomato/service';
 
 /**
  * Supported log severity levels, matching pino's level names.
@@ -135,6 +136,15 @@ export interface LoggerOptions {
    * Ignored by the browser entry.
    */
   channels?: readonly LogChannel[]
+  /**
+   * The root filter, from `@open-tomato/service`: its rules and allow list
+   * act on every call's fields and message, and on every child's bindings,
+   * and a scope's own filter stacks on it. Its rules, not its allow list,
+   * also act on the serialized `err`, `text` included. Without it, or with
+   * one holding no rule and no allow list, the logger is pino's own. Ignored
+   * by the browser entry.
+   */
+  filter?: LogFilter
 }
 
 /**

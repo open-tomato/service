@@ -7,13 +7,14 @@
  */
 import type { Decorator } from './decorators.js';
 import type { Logger, LogChannel, LoggerOptions, LogDestination, LogFormat, LogLevel, HttpLoggerOptions } from './types.js';
+import type { CompiledFilter, Logger as CoreLogger, LogFilter } from '@open-tomato/service';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { HttpLogger } from 'pino-http';
 
 import { randomUUID } from 'node:crypto';
 import process from 'node:process';
 
-import { isTraceId, TRACE_ID_FIELD } from '@open-tomato/service';
+import { applyFilter, compileFilter, isTraceId, TRACE_ID_FIELD, withFilter } from '@open-tomato/service';
 import pino from 'pino';
 import { pinoHttp } from 'pino-http';
 
@@ -175,14 +176,57 @@ function serializeError(value: unknown): unknown {
 }
 
 /**
+ * The `err` serializer for a logger with a root filter: {@link serializeError},
+ * then the root rules on `{ err: <serialized> }`, so a pattern reaches
+ * `message`, `stack` and `text` and a path such as `err.details.token`
+ * reaches the key it names. The allow list is not applied.
+ */
+function filteredErrorSerializer(rules: CompiledFilter): (value: unknown) => unknown {
+  return value => applyFilter(rules, { err: serializeError(value) })['err'];
+}
+
+/**
+ * The root filter over a pino logger: the core's {@link withFilter}, with a
+ * `level` that reads and writes pino's own, and a `child` that filters the
+ * bindings, binds them on pino's child and wraps that child the same way, so
+ * every child keeps a `level` too.
+ */
+function withRootFilter(inner: pino.Logger, filter: LogFilter, compiled: CompiledFilter): Logger {
+  const wrapper = withFilter(inner as unknown as CoreLogger, filter);
+  if (wrapper === (inner as unknown as CoreLogger)) return inner as unknown as Logger;
+  Object.defineProperty(wrapper, 'level', {
+    get: () => inner.level,
+    set: (value: LogLevel) => {
+      inner.level = value;
+    },
+    enumerable: true,
+    configurable: true,
+  });
+  Object.defineProperty(wrapper, 'child', {
+    value: (bindings: Record<string, unknown>) => withRootFilter(
+      inner.child(Object.freeze(applyFilter(compiled, bindings))),
+      filter,
+      compiled,
+    ),
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+  return wrapper as unknown as Logger;
+}
+
+/**
  * Create a named pino logger bound to the given service name.
  *
  * @param name - Service identifier attached to every log entry as `service`.
  * @param options - Optional configuration overrides (level, context, format,
- *   destination, channels).
- * @returns A {@link Logger} instance configured for Node.js output.
+ *   destination, channels, filter).
+ * @returns A {@link Logger} instance configured for Node.js output: pino's
+ *   own logger, or, with a `filter` holding a rule or an allow list, a
+ *   wrapper that filters every call and child and whose `level` reads and
+ *   writes pino's.
  * @throws {TypeError} When `channels` is passed with `destination` or
- *   `format`.
+ *   `format`, or when `filter` is malformed, as `compileFilter` throws.
  *
  * @example
  * ```ts
@@ -192,24 +236,40 @@ function serializeError(value: unknown): unknown {
  */
 export function createLogger(name: string, options?: LoggerOptions): Logger {
   const level: LogLevel = options?.level ?? (process.env['LOG_LEVEL'] as LogLevel) ?? 'info';
+  const filter = options?.filter;
+  const compiled = filter === undefined
+    ? undefined
+    : compileFilter(filter);
+  const errRules = compiled === undefined || compiled.rules.length === 0
+    ? undefined
+    : compileFilter({ rules: filter?.rules });
   const pinoOptions: pino.LoggerOptions = {
     level,
     base: { service: name, ...options?.context },
-    serializers: { err: serializeError },
+    serializers: {
+      err: errRules === undefined
+        ? serializeError
+        : filteredErrorSerializer(errRules),
+    },
   };
 
+  let logger: pino.Logger;
   if (options?.channels !== undefined) {
     if (options.destination !== undefined || options.format !== undefined) {
       throw new TypeError('createLogger: pass `channels` or `destination` and `format`, not both');
     }
     const multi = multiChannel(options.channels, level);
-    return pino({ ...pinoOptions, level: multi.level }, multi.stream) as unknown as Logger;
+    logger = pino({ ...pinoOptions, level: multi.level }, multi.stream);
+  }
+  else {
+    const destination: LogDestination = options?.destination ?? 'stdout';
+    const channel = channelStream({ stream: destination, format: pickFormat(options, destination) });
+    logger = pino(pinoOptions, channel);
   }
 
-  const destination: LogDestination = options?.destination ?? 'stdout';
-  const channel = channelStream({ stream: destination, format: pickFormat(options, destination) });
-
-  return pino(pinoOptions, channel) as unknown as Logger;
+  return filter === undefined || compiled === undefined
+    ? logger as unknown as Logger
+    : withRootFilter(logger, filter, compiled);
 }
 
 /** Header paths redacted from HTTP log entries by default. */
