@@ -234,8 +234,10 @@ await createService({
 Anything else thrown goes through the core's `toErrorResponse`, which
 uses what the error carries and falls back to a generic message and code;
 the core's README has the full rule. Each error the handler answers writes
-one log line through the service logger, with the error under `err` and the
-`status` and `code` it answered with: a warning for a `4xx`, and an error for
+one log line through the request's logger, `req.log`, so it carries the
+request's `traceId` and `entryAt` (the service logger on a bare app with no
+pino-http), with the error under `err` and the `status` and `code` it
+answered with: a warning for a `4xx`, and an error for
 a `5xx`, whose hidden name, message and stack stay in `err`.
 
 The `errors` option sets what the service does with an error. `errors.format`
