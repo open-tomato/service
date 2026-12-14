@@ -1,25 +1,18 @@
 import type { ResolvedServiceConfig } from './schema.js';
 import type { Logger } from '@open-tomato/service';
-import type { Application } from 'express';
+import type { Application, Request, Response } from 'express';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Logger as PinoLogger } from 'pino';
 
 import { randomUUID } from 'node:crypto';
 
-import { isTraceId, TRACE_ID_FIELD } from '@open-tomato/service';
+import { isTraceId, requestHeaderFilter, TRACE_ID_FIELD } from '@open-tomato/service';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
 import expressRateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
-
-/** Request headers that carry credentials, removed from every request log entry. */
-const REDACTED_HEADERS = [
-  'req.headers.authorization',
-  'req.headers.cookie',
-  'req.headers["x-api-key"]',
-];
 
 /** The header a request id arrives on and the response answers with. */
 export const REQUEST_ID_HEADER = 'x-request-id';
@@ -65,22 +58,97 @@ export function genRequestId(req: IncomingMessage, res: ServerResponse): string 
 }
 
 /**
+ * Cuts a URL at its first `?`, so a log line never carries a query value.
+ *
+ * @param url - A request URL, such as `/orders?token=x`.
+ * @returns The URL without its query string, such as `/orders`.
+ */
+function withoutQuery(url: string): string {
+  const mark = url.indexOf('?');
+  return mark === -1
+    ? url
+    : url.slice(0, mark);
+}
+
+/**
+ * The path a request asked for: `req.originalUrl`, else `req.url`, without
+ * its query string.
+ *
+ * @param req - The incoming request.
+ * @returns The request's path.
+ */
+function pathOf(req: Request): string {
+  return withoutQuery(req.originalUrl ?? req.url);
+}
+
+/**
+ * The keys of a request's query string, each once and in the order they first
+ * appear, read with `URLSearchParams`; never a value.
+ *
+ * @param req - The incoming request.
+ * @returns The keys, or `undefined` when the URL has no query string or it is empty.
+ */
+function queryKeysOf(req: Request): string[] | undefined {
+  const url = req.originalUrl ?? req.url;
+  const mark = url.indexOf('?');
+  if (mark === -1 || mark === url.length - 1) return undefined;
+  return [...new Set(new URLSearchParams(url.slice(mark + 1)).keys())];
+}
+
+/**
+ * The closing record's `req`: the method and the URL without its query string.
+ * pino-http hands it pino's standard serialized request, whose `url` is the
+ * request's `originalUrl`.
+ *
+ * @param req - The serialized request.
+ * @param req.method - The request's method.
+ * @param req.url - The request's URL.
+ * @returns `{ method, url }`.
+ */
+function slimRequest(req: { method?: unknown, url?: unknown }): { method: unknown, url: unknown } {
+  return {
+    method: req.method,
+    url: typeof req.url === 'string'
+      ? withoutQuery(req.url)
+      : req.url,
+  };
+}
+
+/**
+ * The closing record's `res`: the status code alone.
+ *
+ * @param res - The serialized response.
+ * @param res.statusCode - The response's status code.
+ * @returns `{ statusCode }`.
+ */
+function slimResponse(res: { statusCode?: unknown }): { statusCode: unknown } {
+  return { statusCode: res.statusCode };
+}
+
+/**
  * Attaches the standard middleware stack to the given Express app.
  *
  * Applied in order:
- * 1. `helmet` — sets secure HTTP headers
- * 2. `cors` — configures allowed origins from `config.cors`; denies all cross-origin when omitted
- * 3. `express.json` — parses JSON bodies up to `config.body.limit` (default `'1mb'`)
- * 4. `express.urlencoded` — parses URL-encoded bodies
- * 5. `cookie-parser` — parses Cookie headers
- * 6. `express-rate-limit` — limits requests per window (default 100 req / 60 s)
- * 7. `pino-http` — request/response logging through the service logger; each request
- *    gets an id from {@link genRequestId}, and `req.log` binds only that id, as
- *    `traceId` (`quietReqLogger`), so a crumb carries no `req`; the
- *    `request completed` line carries `req`, `res` and `responseTime` under the
- *    same `traceId`; a failed request (a 5xx, or an error pino-http saw) closes
- *    with the same `info` line and no `err` ({@link dropClosingError}), since the
+ * 1. `pino-http` — request logging through the service logger, first so that a
+ *    request the later middleware refuses (a malformed body, a rate-limited
+ *    caller) still has its lines. Each request gets an id from
+ *    {@link genRequestId}, and `req.log` binds only that id, as `traceId`
+ *    (`quietReqLogger`), so a crumb carries no `req`. At arrival it writes the
+ *    entry line, `info` `<METHOD> <path> received`, with `ip`, `ua` (the
+ *    `user-agent` header, when present), `headers` through
+ *    `requestHeaderFilter(config.requestLog)` (credentials kept as
+ *    `'[redacted]'`) and `query`, the query string's keys only; it has no `req`.
+ *    At the end it writes `request completed` with `req: { method, url }` (no
+ *    query string), `res: { statusCode }` and `responseTime` under the same
+ *    `traceId`; a failed request (a 5xx, or an error pino-http saw) closes with
+ *    the same `info` line and no `err` ({@link dropClosingError}), since the
  *    error handler writes the request's one `err` line
+ * 2. `helmet` — sets secure HTTP headers
+ * 3. `cors` — configures allowed origins from `config.cors`; denies all cross-origin when omitted
+ * 4. `express.json` — parses JSON bodies up to `config.body.limit` (default `'1mb'`)
+ * 5. `express.urlencoded` — parses URL-encoded bodies
+ * 6. `cookie-parser` — parses Cookie headers
+ * 7. `express-rate-limit` — limits requests per window (default 100 req / 60 s)
  *
  * @param app - The Express application to configure.
  * @param config - Resolved service configuration.
@@ -93,6 +161,27 @@ export function applyMiddleware(
   logger: Logger,
 ): void {
   logger.debug({ serviceId: config.serviceId }, 'applying middleware');
+  const filterHeaders = requestHeaderFilter(config.requestLog);
+  app.use(pinoHttp<Request, Response>({
+    logger: logger as unknown as PinoLogger,
+    genReqId: genRequestId,
+    quietReqLogger: true,
+    customAttributeKeys: { reqId: TRACE_ID_FIELD },
+    customReceivedMessage: (req) => `${req.method} ${pathOf(req)} received`,
+    customReceivedObject: (req, _res, val?: Record<string, unknown>) => {
+      const entry: Record<string, unknown> = { ...val, ip: req.ip };
+      delete entry['req'];
+      const ua = req.headers['user-agent'];
+      if (ua !== undefined) entry['ua'] = ua;
+      entry['headers'] = filterHeaders(req.headers);
+      const query = queryKeysOf(req);
+      if (query !== undefined) entry['query'] = query;
+      return entry;
+    },
+    serializers: { req: slimRequest, res: slimResponse },
+    customErrorObject: dropClosingError,
+    customErrorMessage: () => 'request completed',
+  }));
   app.use(helmet());
   app.use(cors(config.cors
     ? { origin: config.cors.origins }
@@ -105,14 +194,4 @@ export function applyMiddleware(
       config.rateLimit ?? { max: 100, windowMs: 60_000, standardHeaders: true, legacyHeaders: false },
     ),
   );
-  app.use(pinoHttp({
-    logger: logger as unknown as PinoLogger,
-    redact: REDACTED_HEADERS,
-    genReqId: genRequestId,
-    quietReqLogger: true,
-    customAttributeKeys: { reqId: TRACE_ID_FIELD },
-    customErrorObject: dropClosingError,
-    customErrorMessage: () => 'request completed',
-  }));
 }
-
