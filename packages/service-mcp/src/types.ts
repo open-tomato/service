@@ -1,5 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { Logger, ClientsMap, TypedClient } from '@open-tomato/service';
+import type { Logger, ClientsMap, IdentityConfig, TypedClient } from '@open-tomato/service';
 import type { LoggerOptions } from '@open-tomato/service-logger';
 
 export type { ClientsMap };
@@ -162,6 +162,12 @@ export interface MCPConfig {
   version?: string
 
   /**
+   * Identity fields set by hand and the detectors to run, passed to the
+   * core's `resolveIdentity` at start-up. See {@link IdentityConfig}.
+   */
+  identity?: IdentityConfig
+
+  /**
    * Feature flags or settings shown in the startup banner.
    *
    * @default {}
@@ -202,6 +208,8 @@ export interface ResolvedMCPConfig {
   strictPort?: boolean
   /** @see MCPConfig.version */
   version: string
+  /** @see MCPConfig.identity */
+  identity?: IdentityConfig
   /** @see MCPConfig.features */
   features: Record<string, string | number | boolean>
   /** Health endpoint configuration with the path default applied. */

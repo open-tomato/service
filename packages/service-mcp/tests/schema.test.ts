@@ -8,6 +8,7 @@
  * - Explicit health overrides preserved
  * - Port and strict fields left unset for `resolvePortConfig`, and kept when given
  * - `version` and `features` defaults and overrides
+ * - `identity` kept through parsing, absent by default, and rejected when not an object
  */
 import { describe, expect, it } from 'vitest';
 
@@ -121,5 +122,22 @@ describe('MCPConfigSchema — positive', () => {
     const first = MCPConfigSchema.parse(minimalConfig);
     const second = MCPConfigSchema.parse(minimalConfig);
     expect(first.features).not.toBe(second.features);
+  });
+
+  it('keeps an identity through parsing', () => {
+    const detector = () => ({ revision: 'abc123' });
+    const identity = { revision: 'abc123', instanceId: 'orders-1', detectors: [detector] };
+    const result = MCPConfigSchema.parse({ ...minimalConfig, identity });
+    expect(result.identity).toEqual(identity);
+    expect(result.identity?.detectors?.[0]).toBe(detector);
+  });
+
+  it('leaves identity unset when not given', () => {
+    expect(MCPConfigSchema.parse(minimalConfig).identity).toBeUndefined();
+  });
+
+  it('rejects an identity that is not an object', () => {
+    expect(MCPConfigSchema.safeParse({ ...minimalConfig, identity: 'orders-1' }).success).toBe(false);
+    expect(MCPConfigSchema.safeParse({ ...minimalConfig, identity: [] }).success).toBe(false);
   });
 });

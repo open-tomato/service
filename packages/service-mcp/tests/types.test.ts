@@ -14,6 +14,33 @@ import { describe, expect, it } from 'vitest';
 // ---------------------------------------------------------------------------
 
 describe('MCPConfig', () => {
+  it('accepts an identity with hand-set fields and detectors (satisfies)', () => {
+    const config = {
+      serviceId: 'id-svc',
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      setup: (_server: unknown, _ctx: unknown) => {},
+      identity: {
+        revision: 'abc123',
+        instanceId: 'orders-1',
+        detectors: [() => ({ deployId: 'deploy-7' })],
+      },
+    } satisfies MCPConfig;
+
+    expect(config.identity.instanceId).toBe('orders-1');
+  });
+
+  it('rejects an identity field of the wrong type', () => {
+    const config: MCPConfig = {
+      serviceId: 'id-svc',
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      setup: (_server: unknown, _ctx: unknown) => {},
+      // @ts-expect-error -- revision must be a string
+      identity: { revision: 42 },
+    };
+
+    expect(config.serviceId).toBe('id-svc');
+  });
+
   it('accepts a minimal config (satisfies)', () => {
     const config = {
       serviceId: 'test-svc',
