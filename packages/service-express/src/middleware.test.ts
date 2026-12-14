@@ -61,6 +61,9 @@ function buildApp(logger: Logger, config: Partial<ResolvedServiceConfig> = {}): 
   app.get(['/orders', '/orders/:id'], (_req, res) => {
     res.json({ ok: true });
   });
+  app.get('/bindings', (req, res) => {
+    res.json(req.log.bindings());
+  });
   return app;
 }
 
@@ -143,7 +146,7 @@ describe('applyMiddleware — request logging', () => {
     expect(res.headers[REQUEST_ID_HEADER]).toBe(given);
   });
 
-  it('binds only traceId on req.log, so a crumb carries no req', async () => {
+  it('binds traceId on req.log, so a crumb carries no req', async () => {
     const res = await request(buildApp(captured.logger)).get('/')
       .set(REQUEST_ID_HEADER, 'trace-abc');
 
@@ -297,6 +300,56 @@ describe('applyMiddleware — the entry line', () => {
     );
     expect(completed?.['req']).toEqual({ method: 'GET', url: '/orders/o-1' });
     expect(completed?.['res']).toEqual({ statusCode: 200 });
+  });
+});
+
+describe('applyMiddleware — entryAt on req.log', () => {
+  let captured: Captured;
+
+  beforeEach(() => {
+    captured = captureLogger();
+  });
+
+  it('writes no entryAt on the entry record or the closing record', async () => {
+    await request(buildApp(captured.logger)).get('/')
+      .set(REQUEST_ID_HEADER, 'trace-no-entry-at');
+
+    const records = captured.records();
+    // Control: the route's crumb carries entryAt, so the key is written and its absence below is real.
+    expect(routeRecord(records)).toHaveProperty('entryAt');
+    const entry = entryRecord(records);
+    const completed = completedRecord(records);
+    expect(entry).toMatchObject({ traceId: 'trace-no-entry-at' });
+    expect(completed).toMatchObject({ traceId: 'trace-no-entry-at' });
+    expect(entry).not.toHaveProperty('entryAt');
+    expect(completed).not.toHaveProperty('entryAt');
+  });
+
+  it('writes a number entryAt no later than its time on a record a route writes through req.log', async () => {
+    await request(buildApp(captured.logger)).get('/')
+      .set(REQUEST_ID_HEADER, 'trace-entry-at');
+
+    const crumb = routeRecord(captured.records());
+    expect(crumb).toMatchObject({ traceId: 'trace-entry-at', msg: 'in route' });
+    const at = crumb?.['entryAt'];
+    const time = crumb?.['time'];
+    expect(typeof at).toBe('number');
+    expect(typeof time).toBe('number');
+    expect(at as number).toBeLessThanOrEqual(time as number);
+  });
+
+  it('binds only traceId and entryAt on req.log, beside the logger\'s own bindings', async () => {
+    const res = await request(buildApp(captured.logger)).get('/bindings')
+      .set(REQUEST_ID_HEADER, 'trace-bindings');
+
+    const own = Object.keys((captured.logger as unknown as PinoLogger).bindings());
+    // Control: the logger's bindings are read, so the comparison below is not against an empty list.
+    expect(own).toContain('service');
+    const bindings = res.body as Record<string, unknown>;
+    expect(Object.keys(bindings).filter((key) => !own.includes(key))
+      .sort()).toEqual(['entryAt', 'traceId']);
+    expect(bindings['traceId']).toBe('trace-bindings');
+    expect(typeof bindings['entryAt']).toBe('number');
   });
 });
 

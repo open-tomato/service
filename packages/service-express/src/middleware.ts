@@ -1,12 +1,12 @@
 import type { ResolvedServiceConfig } from './schema.js';
 import type { Logger } from '@open-tomato/service';
-import type { Application, Request, Response } from 'express';
+import type { Application, NextFunction, Request, Response } from 'express';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Logger as PinoLogger } from 'pino';
 
 import { randomUUID } from 'node:crypto';
 
-import { isTraceId, requestHeaderFilter, TRACE_ID_FIELD } from '@open-tomato/service';
+import { ENTRY_AT_FIELD, isTraceId, requestHeaderFilter, TRACE_ID_FIELD } from '@open-tomato/service';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
@@ -126,14 +126,30 @@ function slimResponse(res: { statusCode?: unknown }): { statusCode: unknown } {
 }
 
 /**
+ * Binds `entryAt` (the core's `ENTRY_AT_FIELD`) to `Date.now()` on `req.log`,
+ * so every record written through `req.log` carries the time the request
+ * reached the stack, and the terminal format draws `+Nms`.
+ * Mounted straight after pino-http, which has already written the entry line
+ * and holds its own logger for the closing line, so neither of those carries it.
+ *
+ * @param req - The incoming request, whose `req.log` pino-http set.
+ * @param _res - The response, unused.
+ * @param next - Passes the request on.
+ */
+export function entryAt(req: Request, _res: Response, next: NextFunction): void {
+  req.log = req.log.child({ [ENTRY_AT_FIELD]: Date.now() });
+  next();
+}
+
+/**
  * Attaches the standard middleware stack to the given Express app.
  *
  * Applied in order:
  * 1. `pino-http` — request logging through the service logger, first so that a
  *    request the later middleware refuses (a malformed body, a rate-limited
  *    caller) still has its lines. Each request gets an id from
- *    {@link genRequestId}, and `req.log` binds only that id, as `traceId`
- *    (`quietReqLogger`), so a crumb carries no `req`. At arrival it writes the
+ *    {@link genRequestId}, and pino-http's `req.log` binds only that id, as
+ *    `traceId` (`quietReqLogger`), so a crumb carries no `req`. At arrival it writes the
  *    entry line, `info` `<METHOD> <path> received`, with `ip`, `ua` (the
  *    `user-agent` header, when present), `headers` through
  *    `requestHeaderFilter(config.requestLog)` (credentials kept as
@@ -143,12 +159,15 @@ function slimResponse(res: { statusCode?: unknown }): { statusCode: unknown } {
  *    `traceId`; a failed request (a 5xx, or an error pino-http saw) closes with
  *    the same `info` line and no `err` ({@link dropClosingError}), since the
  *    error handler writes the request's one `err` line
- * 2. `helmet` — sets secure HTTP headers
- * 3. `cors` — configures allowed origins from `config.cors`; denies all cross-origin when omitted
- * 4. `express.json` — parses JSON bodies up to `config.body.limit` (default `'1mb'`)
- * 5. `express.urlencoded` — parses URL-encoded bodies
- * 6. `cookie-parser` — parses Cookie headers
- * 7. `express-rate-limit` — limits requests per window (default 100 req / 60 s)
+ * 2. {@link entryAt} — binds `entryAt` on `req.log`, straight after pino-http,
+ *    so a record written through `req.log` carries it and pino-http's entry
+ *    and closing lines do not
+ * 3. `helmet` — sets secure HTTP headers
+ * 4. `cors` — configures allowed origins from `config.cors`; denies all cross-origin when omitted
+ * 5. `express.json` — parses JSON bodies up to `config.body.limit` (default `'1mb'`)
+ * 6. `express.urlencoded` — parses URL-encoded bodies
+ * 7. `cookie-parser` — parses Cookie headers
+ * 8. `express-rate-limit` — limits requests per window (default 100 req / 60 s)
  *
  * @param app - The Express application to configure.
  * @param config - Resolved service configuration.
@@ -182,6 +201,7 @@ export function applyMiddleware(
     customErrorObject: dropClosingError,
     customErrorMessage: () => 'request completed',
   }));
+  app.use(entryAt);
   app.use(helmet());
   app.use(cors(config.cors
     ? { origin: config.cors.origins }

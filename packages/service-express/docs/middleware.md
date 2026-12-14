@@ -1,8 +1,9 @@
 # middleware
 
 `applyMiddleware(app, config, logger)` mounts the standard stack on an
-Express app: pino-http for the request log first, then helmet, cors, the
-JSON and URL-encoded body parsers, cookie-parser and the rate limiter.
+Express app: pino-http for the request log first, the `entryAt` middleware
+straight after it, then helmet, cors, the JSON and URL-encoded body parsers,
+cookie-parser and the rate limiter.
 pino-http goes first so that a request the later middleware refuses, a
 malformed JSON body answered `400` or a caller over the rate limit answered
 `429`, still has its entry and closing lines.
@@ -52,12 +53,24 @@ It sets the id it chose on the response's `x-request-id` header, so a caller
 whose id was refused reads the replacement there.
 
 pino-http stores the id as `req.id` and runs with `quietReqLogger: true` and
-`customAttributeKeys: { reqId: TRACE_ID_FIELD }`. So `req.log` binds only
-`traceId` (the core's `TRACE_ID_FIELD`): a crumb a route writes through
-`req.log` carries `traceId` and not the whole request. The entry line is
-written through that same logger. The `request completed` line is written
+`customAttributeKeys: { reqId: TRACE_ID_FIELD }`. So the `req.log` it sets
+binds only `traceId` (the core's `TRACE_ID_FIELD`): a crumb a route writes
+through `req.log` carries `traceId` and not the whole request. The entry line
+is written through that same logger. The `request completed` line is written
 through a child of it, and carries `req`, `res` and `responseTime` with
 `traceId` once.
+
+## entryAt
+
+`entryAt(req, res, next)` is mounted straight after pino-http, with nothing
+between them. It replaces `req.log` with a child binding `entryAt` (the
+core's `ENTRY_AT_FIELD`) to `Date.now()`, so beside the logger's own bindings
+`req.log` binds `traceId` and `entryAt` and nothing else. Every record
+written through `req.log` afterwards, a route's crumbs among them, carries
+the time the request reached the stack, and the terminal format draws it as
+`+Nms`. The entry line was written inside pino-http before `entryAt` ran, and
+the closing line goes through the logger pino-http built for it then, so
+neither of them carries `entryAt`.
 
 ## The closing record
 
@@ -105,6 +118,13 @@ is `info`, `GET /orders/o-1 received`, with `ip`, `ua` and `headers` and no
 `req`; and the closing record's keys are exactly `req`, `res`,
 `responseTime`, pino's own and the logger's bindings, with `req` equal to
 `{ method, url }` and `res` to `{ statusCode }`.
+
+For `entryAt` it reads the failure first: neither the entry record nor the
+closing record holds an `entryAt` key, with the route's crumb holding one as
+the control. Then a record a route writes through `req.log` holds a number
+`entryAt` no later than its `time` and the request's `traceId`, and
+`req.log`'s bindings, beside the logger's own, are exactly `traceId` and
+`entryAt`.
 
 For a route answering 500 it reads that no record carries `err` or the
 message `request errored` (with the logged 500 status as the control), that
