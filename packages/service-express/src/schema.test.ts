@@ -43,3 +43,20 @@ describe('ServiceConfigSchema errors field', () => {
     expect(parsed.errors?.onError).toBe(onError);
   });
 });
+
+describe('ServiceConfigSchema requestLog field', () => {
+  it('refuses a requestLog.headers.allow that is not an array of strings', () => {
+    expect(ServiceConfigSchema.safeParse({ ...base, requestLog: { headers: { allow: 'user-agent' } } }).success).toBe(false);
+    expect(ServiceConfigSchema.safeParse({ ...base, requestLog: { headers: { allow: [1] } } }).success).toBe(false);
+  });
+
+  it('keeps allow, deny and prefixes, lowercased', () => {
+    const parsed = ServiceConfigSchema.parse({
+      ...base,
+      requestLog: { headers: { allow: ['Authorization'], deny: ['X-Internal'], prefixes: ['X-Orders-'] } },
+    });
+    expect(parsed.requestLog).toEqual({
+      headers: { allow: ['authorization'], deny: ['x-internal'], prefixes: ['x-orders-'] },
+    });
+  });
+});
