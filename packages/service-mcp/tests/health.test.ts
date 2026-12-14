@@ -117,6 +117,18 @@ describe('startHealthServer', () => {
     expect(body.serviceId).toBe('svc');
   });
 
+  it('serves the identity it is given on the body, and no identity key without one', async () => {
+    const identity = { version: '1.2.0', instanceId: 'orders-1', revision: 'abc1234' };
+    server = await start({ identity });
+    const withIdentity = await (await fetch(`http://localhost:${server.port}/health`)).json() as Record<string, unknown>;
+    expect(withIdentity['identity']).toEqual(identity);
+    server.stop();
+
+    server = await start();
+    const without = await (await fetch(`http://localhost:${server.port}/health`)).json() as Record<string, unknown>;
+    expect(without).not.toHaveProperty('identity');
+  });
+
   it('responds with 503 when any client is in error state', async () => {
     server = await start({ clients: [makeClient('http-client', 'error')] });
     const res = await fetch(`http://localhost:${server.port}/health`);

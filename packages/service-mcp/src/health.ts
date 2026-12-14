@@ -53,6 +53,8 @@ export interface HealthServerConfig {
   readonly serviceId: string;
   /** Managed clients forwarded to `buildHealthResponse`. */
   readonly clients: TypedClient<unknown>[];
+  /** The service's identity, forwarded to `buildHealthResponse` so the body carries it; absent leaves it off. */
+  readonly identity?: ServiceIdentity;
   /** Receives the fallback warning and any error the server raises once listening. */
   readonly logger: Logger;
   /** The config key a `PortInUseError` names; defaults to `health.port`. */
@@ -107,7 +109,7 @@ function handleRequest(config: HealthServerConfig, req: IncomingMessage, res: Se
     res.end('Not Found');
     return;
   }
-  const payload = buildHealthResponse(config.serviceId, config.clients);
+  const payload = buildHealthResponse(config.serviceId, config.clients, config.identity);
   const httpStatus = payload.status === 'error'
     ? 503
     : 200;
@@ -132,7 +134,7 @@ function handleRequest(config: HealthServerConfig, req: IncomingMessage, res: Se
  * record, unless `config.strict` is set. An error the server raises after it
  * listens is logged at `error` rather than left unhandled.
  *
- * @param config - Health server configuration: port, strict flag, path, service id, clients and logger.
+ * @param config - Health server configuration: port, strict flag, path, service id, clients, identity and logger.
  * @returns A {@link HealthServerHandle} with the bound port, the pick and a `stop()` method.
  * @throws {PortInUseError} If the port is taken under `strict`, or every port of the range is taken.
  * @throws {RangeError} If the port is out of bounds.

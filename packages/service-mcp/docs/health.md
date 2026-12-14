@@ -10,7 +10,9 @@ the MCP transport in HTTP mode.
   without it the body has no `identity` key.
 - `startHealthServer(config)` serves that response as JSON at
   `config.path`, `200` for `ok` and `degraded`, `503` for `error`, and
-  `404` on every other path. It resolves once the server listens, with the
+  `404` on every other path. An `identity` in the config is handed to
+  `buildHealthResponse`, so the body carries it; `createMCP` passes the
+  identity it resolved. It resolves once the server listens, with the
   bound `port`, the `requested` port, `fellBack`, and `stop()`.
 
 ## How it picks its port
@@ -33,6 +35,8 @@ unhandled `error` event.
 with and without an identity (absent key without one; the given identity,
 other fields unchanged, with one), then starts real servers on port `0` so no test names a fixed port. It
 checks the `200`, `503` and `404` responses and the configured path, that
+a served body carries the `identity` the config gives and no `identity`
+key without one, that
 port `0` resolves with the system's port, that a free asked port is used
 with no warning, that a port held by a real `node:net` server falls back to
 a later port that serves the route and logs the one warning with its

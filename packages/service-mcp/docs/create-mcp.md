@@ -4,6 +4,24 @@
 handle at once, then wires the transport and, in HTTP mode, starts the
 health server.
 
+## Identity
+
+`start()` resolves the service's identity once, at its top, before the
+transport is wired: the core's `resolveIdentity` takes `config.identity`
+(hand-set fields and detectors, such as the package's `git`) and the
+identity variables, with `config.version` as the fallback version, so
+`SERVICE_VERSION` or `identity.version` wins over `version`. The logger is
+then replaced by `logger.child({ instanceId })`, so the banner and every
+later line carry the `instanceId`, and `setup` gets that child. A line
+written before identity resolves, such as a detector's `warn`, comes from
+the root logger and carries none.
+
+The one frozen identity then goes to each place that shows it:
+`MCPContext.identity` in `setup`, the health body's `identity`
+(`health.md`), the `started` banner, and `MCPAddress.identity` from
+`ready()`. `identity.version` is the version each `McpServer` reports to
+clients.
+
 ## When `setup` runs
 
 `setup` runs against a fresh `McpServer` each time one is built. In HTTP
@@ -17,9 +35,10 @@ up. In `stdio` mode it runs once, before the transport is wired, and a
 ## What the handle reports
 
 - `ready()` resolves once the transport, and in HTTP mode the health
-  server, listen, with an `MCPAddress`: `transport`, and in HTTP mode the
-  bound `port`, `url`, `healthPort` and `healthUrl`. In `stdio` mode it
-  resolves with `{ transport: 'stdio' }` once the transport is connected.
+  server, listen, with an `MCPAddress`: `transport` and `identity`, and in
+  HTTP mode the bound `port`, `url`, `healthPort` and `healthUrl`. In
+  `stdio` mode it resolves with `{ transport: 'stdio', identity }` once the
+  transport is connected.
   It rejects with the error that stopped the start, such as a
   `PortInUseError` under a strict port.
 - `healthUrl()` names the asked health port until `ready()` resolves, then
@@ -38,16 +57,18 @@ variable set the port, and `port` or `health.port` when the config did.
 ## The startup banner
 
 Once both servers listen in HTTP mode, `createMCP` calls the core's
-`logStarted` once, which writes one `info` record with message `started`:
-`version`, `transport` (`http`), `url`, `features` and `healthUrl`, with
-`fallbackPort` and `healthFallbackPort`, the asked ports, present only for
-a server that fell back. The line's `service` is the logger's own binding,
-written once. `version` (default `unknown`) is also the version `McpServer`
-reports to clients.
+`logStarted` once, with the identity, which writes one `info` record with
+message `started`: the identity's `version`, its `revision`, `deployId` and
+`environment` when each is set, `transport` (`http`), `url`, `features` and
+`healthUrl`, with `fallbackPort` and `healthFallbackPort`, the asked ports,
+present only for a server that fell back. The line's `service` and
+`instanceId` are the logger's own bindings, each written once; the record
+never repeats them. With no identity source set, `version` is the
+configured one, default `unknown`.
 
 In `stdio` mode, once the transport is connected, `logStarted` writes the
-same record with `transport` `stdio`, no `url` and no health fields, since
-no port is bound.
+same record, identity fields included, with `transport` `stdio`, no `url`
+and no health fields, since no port is bound.
 
 ## Where the logs go
 
@@ -73,8 +94,11 @@ unhandled rejection.
 ## How it is tested
 
 `tests/createMCP.test.ts` mocks the transport, the health server, the
-logger and `McpServer`, and has the mocks report chosen picks. It checks
-the `ready()` address in HTTP and `stdio` mode, `healthUrl()` before and
+logger and `McpServer`, and has the mocks report chosen picks. The mocked
+root logger's `child` returns a separate mock, so a case can tell which of
+the two a line reached. The identity variables but `NODE_ENV` are cleared
+before each case, so `identity.environment` is `test`. It checks
+the `ready()` address, identity included, in HTTP and `stdio` mode, `healthUrl()` before and
 after `ready()`, the one `started` record with and without both
 fallbacks, the `stdio` record with no `url` and its absence when the stdio
 transport fails, that the transport is resolved once and before the
@@ -88,16 +112,30 @@ raises no `unhandledRejection`. It also calls the session factory the
 mocked transport received, to check that HTTP mode runs `setup` on a fresh
 server per session and none at startup, that a failing `setup` there
 leaves the server started, and that `stdio` runs `setup` once on the
-server its transport gets. Removing the rejection handler, the
+server its transport gets. For identity it checks that the root logger's
+`child` is called once with the resolved `instanceId` and that the banner,
+the transport and the health server get the child, that identity resolves
+before the transport is wired, that each start takes a fresh `instanceId`
+when `INSTANCE_ID` is unset, that `McpServer` reports `SERVICE_VERSION` or
+`identity.version` over `version` in both modes, that the banner carries
+`revision`, `deployId` and `environment` and never `instanceId` in both
+modes, and that the health server and `setup`, in both modes, get the
+same frozen identity `ready()` resolves. Removing the rejection handler, the
 test-mode guard, the transport close, the configured version,
 `healthFallbackPort`, the bound `healthUrl`, the stderr pick, the config's
 precedence over it, the absence of `url` on the stdio record or the
-`configKey` handed on each fails at least one case.
+`configKey` handed on each fails at least one case, and so does removing
+the `child` binding, handing `McpServer` the configured `version`, or
+leaving `identity` off the health server, the `stdio` address or the
+banner.
 `tests/createMCP.ports.integration.test.ts` catches the logger where
 `createMCP` builds it, holds both ports with real sockets, and checks the
 fallback, the strict rejection, and the message of
 that rejection: `health.port` when the config set the port, `HEALTH_PORT`
 or `PORT` when the variable did.
+
+`tests/http-server.integration.test.ts` starts a real server and checks
+that its health body carries the identity `ready()` resolves.
 
 `tests/createMCP.destination.test.ts` runs the start through the real logger
 and checks which stream the `setup` line, the `started` banner and the
@@ -125,7 +163,8 @@ const handle = createMCP({
   },
 });
 
-const { url, healthUrl } = await handle.ready();
-createConsoleLogger('probe').info({ url, healthUrl }, 'notes is up'); // the bound URLs, after any fallback
+const { url, healthUrl, identity } = await handle.ready();
+// the bound URLs, after any fallback, and the instance that answers on them
+createConsoleLogger('probe').info({ url, healthUrl, instanceId: identity.instanceId }, 'notes is up');
 await handle.stop();
 ```

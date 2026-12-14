@@ -96,11 +96,19 @@ describe('MCPContext', () => {
         fatal: () => {},
         child: () => ({}) as never,
       },
+      identity: { version: '1.0.0', instanceId: 'orders-1' },
       clients: fakeClients,
     } satisfies MCPContext;
 
     expect(ctx.clients).toBe(fakeClients);
+    expect(ctx.identity.instanceId).toBe('orders-1');
     expect(typeof ctx.logger.info).toBe('function');
+  });
+
+  it('requires identity', () => {
+    // @ts-expect-error -- identity is required on MCPContext
+    const ctx: MCPContext = { logger: {} as MCPContext['logger'], clients: {} };
+    expect(ctx).not.toHaveProperty('identity');
   });
 });
 

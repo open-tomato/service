@@ -125,7 +125,13 @@ Once both servers listen in HTTP mode, the server logs one `info` record
 with the message `started`, the startup banner:
 
 - `service`, the `serviceId`;
-- `version`, from the `version` field, or `unknown`;
+- `instanceId`, the identity's, which the server's logger binds on every
+  line it writes after the identity resolves, tool lines included;
+- `version`, the identity's: `identity.version`, `SERVICE_VERSION`, a
+  detector's answer, the config's `version`, or `unknown`; `McpServer`
+  reports the same version to clients;
+- `revision`, `deployId` and `environment`, the identity's, each only when a
+  source answered it;
 - `transport`, which is `http`;
 - `url`, `http://localhost:<port>`;
 - `features`, the object from the config, `{}` by default;
@@ -141,9 +147,9 @@ logger, so with nothing set it lands on stderr, and on stdout only when
 `logger: { destination: 'stdout' }` overrides the pick.
 
 `ready()` resolves with the bound address once the servers listen: the
-`transport`, and in HTTP mode the transport's `port` and `url` and the health
-server's `healthPort` and `healthUrl`. These are the bound ports, which differ
-from the asked ones after a fallback. `healthUrl()` names the asked health
+`transport` and the resolved `identity`, and in HTTP mode the transport's
+`port` and `url` and the health server's `healthPort` and `healthUrl`. These
+are the bound ports, which differ from the asked ones after a fallback. `healthUrl()` names the asked health
 port until `ready()` resolves, then the bound one.
 
 ```ts
@@ -161,8 +167,15 @@ A small HTTP server, separate from the MCP transport, answers `GET` on
 `health.path`:
 
 ```json
-{ "status": "ok", "serviceId": "notes", "clients": { "http-client": { "status": "running" } } }
+{
+  "status": "ok",
+  "serviceId": "notes",
+  "clients": { "http-client": { "status": "running" } },
+  "identity": { "version": "1.2.0", "instanceId": "orders-1", "environment": "production" }
+}
 ```
+
+`identity` is the one `createMCP` resolved at start-up.
 
 It answers `200` while the status is `ok` or `degraded`, and `503` once it
 is `error`. `buildHealthResponse`, `startHealthServer` and
@@ -228,11 +241,12 @@ wrote it.
 | Field | Default | Meaning |
 |---|---|---|
 | `serviceId` | required | names the server in logs and health |
-| `setup(server, ctx)` | required | registers tools, resources and prompts, once per HTTP session; `ctx` has `logger` and `clients` |
+| `setup(server, ctx)` | required | registers tools, resources and prompts, once per HTTP session; `ctx` has `logger`, `identity` and `clients` |
 | `clients` | `[]` | HTTP clients whose state the health response reports |
 | `port` | `PORT`, else `8080` | the HTTP transport's port; a taken one falls back, see [Ports and the banner](#ports-and-the-banner) |
 | `strictPort` | `PORT_STRICT`, else `false` | a taken transport port rejects with `PortInUseError` instead of falling back |
-| `version` | `'unknown'` | the server version, passed to `McpServer` and shown in the `started` banner |
+| `version` | `'unknown'` | the fallback version, taken when `identity.version`, `SERVICE_VERSION` and every detector leave it unset |
+| `identity` | none | identity fields set by hand and the detectors to run, such as `git`; see [Ports and the banner](#ports-and-the-banner) |
 | `features` | `{}` | feature flags or settings, strings, numbers or booleans, shown in the banner |
 | `health.port` | `HEALTH_PORT`, else `3001` | the health server's port |
 | `health.strictPort` | `HEALTH_PORT_STRICT`, else `false` | a taken health port rejects with `PortInUseError` instead of falling back |
