@@ -107,13 +107,13 @@ choice: on a bare app with no pino-http the line still goes through the
 service logger, and under `applyMiddleware` a route throwing a `NotFoundError`
 writes its one `err` record through `req.log`, with the request's `traceId`
 and a number `entryAt`, between that request's entry and closing records.
-Then come the failures: a logger that throws, a formatter that throws, and the 500 with no
-text of the error's own. After them come the answers that should hold: an
-`AppError` with its status, a `ZodError` as 422, a malformed body as 400,
-and the formatter forms. Then the precedence of `errors.format` over
-`formatError`, the `onError` context with the trace id and the identity, and
-the escalation to a host handler, which reads the same error object and one
-`escalating as configured` line.
+Then come the failures: a logger that throws, a formatter that throws, and
+the 500 with no text of the error's own. After them come the answers that
+should hold: an `AppError` with its status, a `ZodError` as 422, a malformed
+body as 400, and the formatter forms. Then the precedence of
+`errors.format` over `formatError`, the `onError` context with the trace id
+and the identity, and the escalation to a host handler, which reads the same
+error object and one `escalating as configured` line.
 
 ## Usage
 
