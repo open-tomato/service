@@ -106,7 +106,8 @@ each serialized link from the live error while it is still an object:
   written to.
 
 The `json` record carries that shape, `text` included, and the terminal
-decorator draws one `<type>: <message>` line per link of it.
+decorator draws one line per link of it, the link's `text` in place of
+`<type>: <message>`.
 
 ## The root filter
 

@@ -85,8 +85,9 @@ off, and the setting is read on every line. `json` never has colour.
 
 An error passed as `err` keeps its `cause` chain. The `json` record carries it
 as nested objects, each with its own `type`, `message`, `stack` and `cause`;
-`terminal` draws one `<type>: <message>` line per link, indented under the
-record, and at most ten links.
+`terminal` draws one line per link, indented under the record, and at most ten
+links: the link's `text`, the error's own `toString()`, when it has one, else
+`<type>: <message>`.
 
 ## Breadcrumbs
 

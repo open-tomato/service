@@ -5,6 +5,7 @@ import process from 'node:process';
 
 import {
   DOMAIN_FIELD,
+  ENTRY_AT_FIELD,
   SCOPE_FIELD,
   STARTED_MESSAGE,
   STEP_FIELD,
@@ -165,9 +166,22 @@ function isSlotted(record: LogRecord, key: string): boolean {
   return SLOT_KEYS.has(key) && stringSlot(record[key]) !== undefined;
 }
 
-/** The keys drawn as fields: neither pino's own nor one with a slot. */
+/** The keys drawn as fields: neither pino's own, nor `entryAt`, nor one with a slot. */
 function fieldKeys(record: LogRecord): string[] {
-  return Object.keys(record).filter(key => !PINO_KEYS.has(key) && !isSlotted(record, key));
+  return Object.keys(record)
+    .filter(key => !PINO_KEYS.has(key) && key !== ENTRY_AT_FIELD && !isSlotted(record, key));
+}
+
+/**
+ * The elapsed slot `+<time - entryAt>ms`, as `+42ms`; `undefined` unless
+ * both `time` and `entryAt` are numbers.
+ */
+function elapsedSlot(record: LogRecord): string | undefined {
+  const { time } = record;
+  const entryAt = record[ENTRY_AT_FIELD];
+  return typeof time === 'number' && typeof entryAt === 'number'
+    ? `+${time - entryAt}ms`
+    : undefined;
 }
 
 function formatFields(record: LogRecord, keys: readonly string[], paint: Paint): string[] {
@@ -257,16 +271,26 @@ function joinLine(record: LogRecord, slots: readonly string[], paint: Paint): st
     .join(HEAD_SEPARATOR);
 }
 
-/** One `<type>: <message>` line per link of the serialised error and its `cause` chain. */
+/** One link of an error chain as text: its `text`, else `<type>: <message>`. */
+function linkText(link: Record<string, unknown>): string {
+  const text = stringSlot(link.text);
+  if (text !== undefined) return text;
+  const type = stringSlot(link.type) ?? stringSlot(link.name) ?? 'Error';
+  const message = typeof link.message === 'string'
+    ? link.message
+    : '';
+  return `${type}: ${message}`;
+}
+
+/**
+ * One line per link of the serialised error and its `cause` chain: the
+ * link's `text` when it is a non-empty string, else `<type>: <message>`.
+ */
 function errorLines(err: unknown, paint: Paint): string[] {
   const lines: string[] = [];
   let link: unknown = err;
   while (isRecord(link) && lines.length < MAX_CAUSE_DEPTH) {
-    const type = stringSlot(link.type) ?? stringSlot(link.name) ?? 'Error';
-    const message = typeof link.message === 'string'
-      ? link.message
-      : '';
-    lines.push(`${INDENT}${paint('red', `${type}: ${message}`)}`);
+    lines.push(`${INDENT}${paint('red', linkText(link))}`);
     link = link.cause;
   }
   return lines;
@@ -313,9 +337,13 @@ function drawLine(record: LogRecord, paint: Paint): string {
   const keys = tail === undefined
     ? fieldKeys(record)
     : fieldKeys(record).filter(key => !REQUEST_KEYS.has(key));
+  const elapsed = elapsedSlot(record);
   const slots = [
     ...bodySlots(record, paint),
     ...formatFields(record, keys, paint),
+    ...(elapsed === undefined
+      ? []
+      : [paint('dim', elapsed)]),
     ...(tail === undefined
       ? []
       : [tail]),
@@ -339,9 +367,11 @@ export const json: Decorator = line => line;
  * then the other fields as `key=value`; a missing slot is dropped. A record
  * whose `req` has a string `method` and `url` ends in the request tail,
  * `POST /users → 201 3ms`, and its `req`, `res` and `responseTime` are not
- * drawn as fields. The serialised `err` and each link of its `cause` chain
- * follow as one `<type>: <message>` line each, and a `started` record is drawn
- * as a short block. Colour is off when `NO_COLOR` is set to a non-empty value.
+ * drawn as fields. A record with a number `entryAt` and a number `time` gets
+ * `+<time - entryAt>ms` right after its fields, and `entryAt` is never drawn
+ * as a field. The serialised `err` and each link of its `cause` chain follow
+ * as one line each, the link's `text` when it has one, else
+ * `<type>: <message>`, and a `started` record is drawn as a short block. Colour is off when `NO_COLOR` is set to a non-empty value.
  *
  * @param line - One pino record line.
  * @returns The drawn text ending in a newline, or the line itself when it is
