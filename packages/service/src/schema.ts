@@ -1,3 +1,4 @@
+import type { IdentityConfig, IdentityDetector } from './identity.js';
 import type { DependencyRecord } from './runtime.js';
 import type { Dependency } from './types.js';
 
@@ -29,6 +30,23 @@ function dependencyRecord(field: 'dependencies' | 'clients') {
 }
 
 /**
+ * The `identity` part of the config: optional fields set by hand, and the detectors to run. Each
+ * detector is checked only for being a function; `resolveIdentity` runs it.
+ */
+const IdentityConfigSchema: z.ZodType<IdentityConfig, IdentityConfig> = z.object({
+  version: z.string().optional(),
+  revision: z.string().optional(),
+  deployId: z.string().optional(),
+  instanceId: z.string().optional(),
+  environment: z.string().optional(),
+  detectors: z.array(z.custom<IdentityDetector>(
+    (value) => typeof value === 'function',
+    { error: 'identity.detectors must hold only detector functions' },
+  )).readonly()
+    .optional(),
+});
+
+/**
  * The control plane's settings: whether it answers at all, and the shared
  * secret a caller sends. The secret must be non-empty while it is enabled.
  */
@@ -57,6 +75,8 @@ export type ControlConfig = z.output<typeof ControlConfigSchema>;
  *   `createRuntime` takes them; default to empty. A 1.x array is rejected.
  * - `control` — optional {@link ControlConfigSchema}
  * - `stopTimeoutMs` — optional, 0 or more; `createRuntime` defaults it
+ * - `identity` — optional `IdentityConfig` for `resolveIdentity`: fields set by hand and the
+ *   detectors to run; a detector that is not a function is rejected
  *
  * @example
  * ```ts
@@ -70,6 +90,7 @@ export const BaseServiceConfigSchema: z.ZodObject<{
   clients: z.ZodDefault<z.ZodCustom<DependencyRecord, DependencyRecord>>;
   control: z.ZodOptional<typeof ControlConfigSchema>;
   stopTimeoutMs: z.ZodOptional<z.ZodNumber>;
+  identity: z.ZodOptional<z.ZodType<IdentityConfig, IdentityConfig>>;
 }, z.core.$strip> = z.object({
   serviceId: z.string().refine((value) => value.trim() !== '', { error: 'serviceId must be a non-empty string' }),
   version: z.string().min(1)
@@ -79,6 +100,7 @@ export const BaseServiceConfigSchema: z.ZodObject<{
   control: ControlConfigSchema.optional(),
   stopTimeoutMs: z.number().nonnegative()
     .optional(),
+  identity: IdentityConfigSchema.optional(),
 });
 
 /** The base config as a caller writes it, defaults optional. */

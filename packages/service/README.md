@@ -246,6 +246,7 @@ console.log(config.port, config.version); // 3000 'unknown'
 | `dependencies`, `clients` | `{}` | records of `Dependency` objects by key, as `createRuntime` takes them; a 1.x array is rejected |
 | `control` | none | `{ enabled, secret }`; the secret must be non-empty while `enabled` is true |
 | `stopTimeoutMs` | none, so `createRuntime` uses 10 000 | milliseconds each dependency gets to stop; 0 or more |
+| `identity` | none | an `IdentityConfig` for `resolveIdentity`: `version`, `revision`, `deployId`, `instanceId` and `environment` set by hand, and `detectors`, which must be functions |
 
 zod is the core's one dependency. It has no Node-only code, so the core
 still runs on the web-standard globals alone.
