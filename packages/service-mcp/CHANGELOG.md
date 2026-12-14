@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.0 — 2026-12-14, Service identity at start-up; Scope filter rules, channels and error text; Errors config, onError and escalation; Tool calls for MCP
+<!-- rafa:fragments rafa-28-spec-service-identity-start-service-mcp rafa-29-spec-scope-filter-rules-service-mcp rafa-30-spec-errors-config-onerror-service-mcp rafa-32-spec-tool-calls-mcp-service-mcp -->
+
+- service-mcp: `createMCP` accepts an optional `identity`, resolves it at start-up, binds `instanceId` on every log line, reports `identity.version` to `McpServer`, and shows the identity on the start-up line, the health body, the setup context and the address `ready()` resolves; the package exports a ready `git` detector and its `gitRunner`.
+- service-mcp: `createMCP` accepts logger `channels` and `filter`, leaves `destination` unset when channels are given, and refuses a `stdout` channel on stdio with a `TypeError`.
+- service-mcp: `createMCP` accepts an `errors` option (`onError`, `format`). It refuses `errors.throwOnError: true` at start-up with a message explaining why, and the docs describe this refusal.
+- service-mcp: Every tool registered in `setup` is now instrumented: each call gets its own trace id (and the session id over HTTP), an entry line and a closing `→ ok`, `→ isError` or `→ error` line with its duration; a tool's throw is reported through `errors.onError` and answered as `<code>: <message>`, with 5xx text hidden; and the new `ctx.logFor(extra)` returns the running call's logger, falling back to `ctx.logger` outside a call.
+
 ## 2.1.0 — 2026-11-09, HTTP mode serves one MCP session per client
 <!-- rafa:fragments mcp-http-sessions -->
 

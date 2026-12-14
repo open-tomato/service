@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.0 — 2026-12-14, Service identity at start-up; Scope filter rules, channels and error text; Errors config, onError and escalation; Environment resolves NODE_ENV after the detectors
+<!-- rafa:fragments rafa-28-spec-service-identity-start-service rafa-29-spec-scope-filter-rules-service rafa-30-spec-errors-config-onerror-service rafa-71-spec-environment-resolves-node-service -->
+
+- service: Add `resolveIdentity`, which resolves a frozen service identity (version, revision, deployId, instanceId, environment) from config, the `SERVICE_*` variables, opt-in detectors run concurrently and merged in list order, and a fallback; `BaseServiceConfigSchema` accepts an optional `identity`, the new `@open-tomato/service/detectors` entry ships `vercel`, `kubernetes` and `gitDetector(run)`, the start-up line and `controlStatus` carry the identity, and integer-like dependency or client keys such as `1` are now refused.
+- service: Logger scopes can carry their own filter rules: `scoped` and `inDomain` take an optional `{ filter }` that hides, redacts, masks or truncates fields and message text, stacked onto children that cannot undo them, with the engine exported as `compileFilter`, `stackFilters`, `applyFilter`, `applyToMessage`, `withFilter`, `explainFilter` and `REDACTED`; `createConsoleLogger` takes a `filter` option; `ENTRY_AT_FIELD` names the `entryAt` field; `requestHeaderFilter` and `RequestLogConfigSchema`, with an optional `requestLog` in `BaseServiceConfigSchema`, keep only allowed request headers and always redact credentials; and `AppError.toString()` returns name, message and code without details.
+- service: Added `reportError`, one rule every adapter uses for an error: it formats the error, calls `errors.onError` once, writes one log line, and absorbs or escalates the error as configured. `BaseServiceConfigSchema` accepts an optional `errors` option (`onError`, `format`, `throwOnError`), validated by the newly exported `ErrorsConfigSchema`. The new `isEscalated(error)` tells whether an error was escalated, and an `AppError` exposes it as its `escalated` property, which is never written to JSON.
+- service: `resolveIdentity` now reads `NODE_ENV` after the identity detectors, so a detected environment such as Vercel's `VERCEL_ENV=preview` wins over `NODE_ENV=production`; `SERVICE_ENV` still overrides every detector.
+
 ## 2.0.0 — 2026-11-07, One core for every adapter
 <!-- rafa:fragments banner-service-once-service breadcrumb-hierarchy-service config-schema-service control-operations-service error-body-service health-rule-service logger-type-service logging-output-service retry-and-client-names-service runtime-service startup-ports-logging-service -->
 
