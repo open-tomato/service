@@ -3,6 +3,7 @@ import type { Logger } from './logger.js';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { vercel } from './detectors/vercel.js';
 import { readEnv } from './env.js';
 import { resolveIdentity } from './identity.js';
 
@@ -246,6 +247,21 @@ describe('resolveIdentity', () => {
       });
 
       expect(identity.environment).toBe('staging');
+    });
+
+    it('takes the vercel detector VERCEL_ENV over NODE_ENV, and SERVICE_ENV over both', async () => {
+      const { logger } = recordingLogger();
+      const base = { VERCEL_ENV: 'preview', NODE_ENV: 'production' };
+
+      const detected = await resolveIdentity({ config: { detectors: [vercel] }, logger, env: envOf(base) });
+      const explicit = await resolveIdentity({
+        config: { detectors: [vercel] },
+        logger,
+        env: envOf({ ...base, SERVICE_ENV: 'staging' }),
+      });
+
+      expect(detected.environment).toBe('preview');
+      expect(explicit.environment).toBe('staging');
     });
 
     it('takes NODE_ENV when it is the only source of environment', async () => {
