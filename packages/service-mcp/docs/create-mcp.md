@@ -90,6 +90,20 @@ before `ready()` exists, because stdout carries the protocol there; a
 `logger` field hands the config through as it is, so `channels` and
 `filter` reach `createLogger` unchanged.
 
+## The `errors` option
+
+`MCPConfig.errors` takes the core's `errors` option: `onError`, called once
+per error, and `format`, which turns an error into its response.
+`MCPConfigSchema` checks each for being a function and hands it through as
+the same function. `throwOnError` is `false` at most, in the type and in
+the schema: `true` makes `createMCP` throw at once, before the logger is
+built, with
+
+    throwOnError is not available in createMCP: the SDK is the only caller of a tool, so an escalated error would reach no team code, and onError already reports every error
+
+No tool call reads `errors` yet; the field is accepted so a service can set
+it ahead of that wiring.
+
 ## When the start fails
 
 A failed start rejects `ready()` and logs `Failed to start MCP server` at
@@ -117,7 +131,8 @@ and on stdio with `logger: { destination: 'stdout' }`, the `version` and
 `NODE_ENV=test` and its absence under it, the `configKey` each server
 receives with and without `PORT` and `HEALTH_PORT` set, that the transport
 is closed when the health server fails, and that an unawaited failure
-raises no `unhandledRejection`. It also calls the session factory the
+raises no `unhandledRejection`, and that `errors: { throwOnError: true }`
+throws the refusal message before the logger is built. It also calls the session factory the
 mocked transport received, to check that HTTP mode runs `setup` on a fresh
 server per session and none at startup, that a failing `setup` there
 leaves the server started, and that `stdio` runs `setup` once on the
@@ -137,6 +152,12 @@ precedence over it, the absence of `url` on the stdio record or the
 the `child` binding, handing `McpServer` the configured `version`, or
 leaving `identity` off the health server, the `stdio` address or the
 banner.
+`tests/schema.test.ts` checks that `MCPConfigSchema` refuses
+`errors.throwOnError: true` with that message and a non-function
+`errors.onError`, and keeps an accepted `onError` as the same function;
+`tests/types.test.ts` checks that `MCPConfig` takes `errors: { onError }`
+and refuses `throwOnError: true` in its type. Widening `throwOnError` back
+to the core's boolean fails both refusal cases.
 `tests/createMCP.ports.integration.test.ts` catches the logger where
 `createMCP` builds it, holds both ports with real sockets, and checks the
 fallback, the strict rejection, and the message of

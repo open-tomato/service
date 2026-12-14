@@ -1,5 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { Logger, ClientsMap, IdentityConfig, ServiceIdentity, TypedClient } from '@open-tomato/service';
+import type { Logger, ClientsMap, ErrorsConfig, IdentityConfig, ServiceIdentity, TypedClient } from '@open-tomato/service';
 import type { LoggerOptions } from '@open-tomato/service-logger';
 
 export type { ClientsMap };
@@ -191,6 +191,14 @@ export interface MCPConfig {
    * falls back to `'info'`).
    */
   logger?: LoggerOptions
+
+  /**
+   * The core's `errors` option: `onError`, called once per error, and
+   * `format`, which turns an error into its response. `throwOnError` is
+   * `false` at most: `true` is refused, since the SDK is the only caller of
+   * a tool. No tool call reads this yet.
+   */
+  errors?: Omit<ErrorsConfig, 'throwOnError'> & { readonly throwOnError?: false }
 }
 
 /**
@@ -228,4 +236,6 @@ export interface ResolvedMCPConfig {
   }
   /** @see MCPConfig.logger */
   logger?: LoggerOptions
+  /** @see MCPConfig.errors */
+  errors?: Omit<ErrorsConfig, 'throwOnError'> & { readonly throwOnError?: false }
 }

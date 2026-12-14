@@ -122,6 +122,13 @@ describe('createMCP', () => {
     expect(() => createMCP({ serviceId: '', setup: mockSetup })).toThrow();
   });
 
+  it('refuses errors.throwOnError: true synchronously, with the spec message', () => {
+    expect(() => createMCP({ serviceId: 'notes', setup() {}, errors: { throwOnError: true } as never })).toThrow(
+      'throwOnError is not available in createMCP: the SDK is the only caller of a tool, so an escalated error would reach no team code, and onError already reports every error',
+    );
+    expect(createLogger).not.toHaveBeenCalled();
+  });
+
   it('rejects ready() when setup rejects in stdio mode, where setup runs at startup', async () => {
     const { wireStdioTransport } = await import('../src/transport.js');
     vi.mocked(resolveTransport).mockReturnValueOnce('stdio');
