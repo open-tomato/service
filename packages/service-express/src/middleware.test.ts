@@ -46,6 +46,9 @@ function buildApp(logger: Logger): express.Application {
     req.log.info({ marker: 'route' }, 'in route');
     res.json({ ok: true });
   });
+  app.get('/fails', (_req, res) => {
+    res.status(500).json({ error: 'failed' });
+  });
   return app;
 }
 
@@ -165,5 +168,54 @@ describe('applyMiddleware — request logging', () => {
     const second = await request(app).get('/');
 
     expect(first.headers[REQUEST_ID_HEADER]).not.toBe(second.headers[REQUEST_ID_HEADER]);
+  });
+});
+
+describe('applyMiddleware — closing record of a failed request', () => {
+  let captured: Captured;
+
+  beforeEach(() => {
+    captured = captureLogger();
+  });
+
+  it('writes no err and no request errored on the closing record of a 500', async () => {
+    const res = await request(buildApp(captured.logger)).get('/fails');
+
+    expect(res.status).toBe(500);
+    const records = captured.records();
+    // Control: the request was logged, so the absences below are real.
+    expect(records.some((r) => (r['res'] as { statusCode?: number } | undefined)?.statusCode === 500)).toBe(true);
+    expect(records.some((r) => 'err' in r)).toBe(false);
+    expect(records.some((r) => r['msg'] === 'request errored')).toBe(false);
+  });
+
+  it('closes a 500 at info as request completed, with the status and responseTime', async () => {
+    await request(buildApp(captured.logger)).get('/fails')
+      .set(REQUEST_ID_HEADER, 'trace-500');
+
+    const completed = completedRecord(captured.records());
+    expect(completed).toMatchObject({
+      level: 30,
+      traceId: 'trace-500',
+      req: { method: 'GET', url: '/fails' },
+      res: { statusCode: 500 },
+    });
+    expect(typeof completed?.['responseTime']).toBe('number');
+  });
+
+  it('leaves the closing record of a 200 as it was', async () => {
+    await request(buildApp(captured.logger)).get('/')
+      .set(REQUEST_ID_HEADER, 'trace-200');
+
+    const completed = completedRecord(captured.records());
+    expect(completed).toMatchObject({
+      level: 30,
+      traceId: 'trace-200',
+      req: { method: 'GET', url: '/' },
+      res: { statusCode: 200 },
+    });
+    expect(Object.keys(completed ?? {}).sort()).toEqual(
+      ['level', 'msg', 'req', 'res', 'responseTime', 'service', 'time', 'traceId'],
+    );
   });
 });

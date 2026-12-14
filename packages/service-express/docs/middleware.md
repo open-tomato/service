@@ -29,6 +29,17 @@ pino-http stores the id as `req.id` and runs with `quietReqLogger: true` and
 line is written through a child of that logger, and carries `req`, `res` and
 `responseTime` with `traceId` once.
 
+## The closing record of a failed request
+
+pino-http treats a request as failed when the response is a 5xx or it saw an
+error, and by default closes it with `request errored` and an `err` key.
+`applyMiddleware` sets `customErrorObject` to drop that `err` and
+`customErrorMessage` to return `request completed`, so a failed request closes
+with the same line a successful one does: `info`, `request completed`, `req`,
+`res` with the status, `responseTime` and `traceId`. The error is logged once,
+by the error handler; its line is the only record of a request that carries
+`err`. A successful request's closing record is unchanged.
+
 ## Tests
 
 `src/middleware.test.ts` runs the stack under supertest over a real pino
@@ -39,6 +50,11 @@ name as the control), that a valid `x-request-id` is echoed and logged as
 a fresh UUID the response echoes, that a crumb through `req.log` holds
 `traceId` and no `req`, and that the `request completed` record holds `req`,
 `res` and `responseTime`, with the `"traceId"` key once in its raw JSON line.
+For a route answering 500 it reads that no record carries `err` or the
+message `request errored` (with the logged 500 status as the control), that
+the closing record is `info`, `request completed`, with the status and
+`responseTime`, and that a 200's closing record holds exactly the keys it
+held before.
 `tests/breadcrumb.integration.test.ts` reads the same through
 `scoped(inDomain(req.log, 'Users'), 'create')`, concurrent requests included.
 `tests/terminal-lines.integration.test.ts` runs the stack under the `terminal`
