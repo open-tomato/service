@@ -25,7 +25,7 @@ This table shows each concern's home today and where it is moving.
 | Retry with exponential backoff | core, `withRetry` exported | core |
 | Circuit breaker | core, `CircuitBreaker` exported | core |
 | Logging | core takes an injected `Logger`, console by default | core |
-| Log filter rules and channels | core engine `packages/service/src/log-filter.ts`, with `service-logger` holding the root filter and channels; Express request logs are not wired yet | core engine; `service-logger` root filter and channels; wiring `requestHeaderFilter` into request logs is left to the request trail spec |
+| Log filter rules and channels | core engine `packages/service/src/log-filter.ts`, with `service-logger` holding the root filter and channels; Express request logs are wired through `requestHeaderFilter` | core engine; `service-logger` root filter and channels; the Express adapter wires `requestHeaderFilter` into its request logs |
 | Errors | core classes, `toErrorResponse` and `reportError`, which absorbs or escalates an error and writes its one line; the Express handler is its reporting layer and answers with them, its control routes still answer `{ error }`; wiring `reportError` into MCP tool calls is left to the tool calls spec | core decides and reports; each adapter maps them onto its transport |
 | Config contracts | core `BaseServiceConfigSchema`; each adapter still has its own schema | the base schema, extended by each adapter |
 | Identity | core `resolveIdentity` and the detectors in `packages/service/src/detectors`; the Node git runners in `packages/service-express/src/git.ts` and `packages/service-mcp/src/git.ts` | core resolves and runs the detectors; each adapter keeps its own git runner, since the core starts no process |
