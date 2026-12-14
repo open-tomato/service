@@ -72,6 +72,7 @@ export type { AggregateHealthOptions, HealthReport, HealthStatus } from './healt
 export {
   createConsoleLogger,
   DOMAIN_FIELD,
+  ENTRY_AT_FIELD,
   inDomain,
   isTraceId,
   SCOPE_FIELD,
@@ -81,4 +82,23 @@ export {
   TRACE_ID_PATTERN,
 } from './logger.js';
 export type { ConsoleLoggerOptions, LogBreadcrumb, Logger, LogLevel, LogSink } from './logger.js';
+
+export {
+  applyFilter,
+  applyToMessage,
+  compileFilter,
+  explainFilter,
+  REDACTED,
+  stackFilters,
+  withFilter,
+} from './log-filter.js';
+export type { CompiledFilter, FilterAction, FilterRule, LogFilter } from './log-filter.js';
+
+export {
+  CREDENTIAL_HEADERS,
+  DEFAULT_REQUEST_HEADER_ALLOW,
+  RequestLogConfigSchema,
+  requestHeaderFilter,
+} from './request-log.js';
+export type { RequestLogConfig } from './request-log.js';
 export type { ServicePlugin } from './types.js';

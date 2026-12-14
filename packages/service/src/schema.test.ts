@@ -108,6 +108,19 @@ describe('BaseServiceConfigSchema', () => {
     expect(parsed.identity?.detectors?.[1]).toBe(custom);
   });
 
+  it('leaves requestLog out when it is not given', () => {
+    expect(BaseServiceConfigSchema.parse({ serviceId: 'orders' })).not.toHaveProperty('requestLog');
+  });
+
+  it('keeps requestLog, its header names lowercased', () => {
+    const parsed = BaseServiceConfigSchema.parse({
+      serviceId: 'orders',
+      requestLog: { headers: { allow: ['User-Agent'] } },
+    });
+
+    expect(parsed.requestLog).toEqual({ headers: { allow: ['user-agent'] } });
+  });
+
   it('leaves identity out when it is not given', () => {
     expect(BaseServiceConfigSchema.parse({ serviceId: 'orders' })).not.toHaveProperty('identity');
   });

@@ -34,6 +34,27 @@ describe('AppError', () => {
     expect(plain).toStrictEqual({ code: 'TEST', message: 'oops' });
     expect(detailed).toStrictEqual({ code: 'BAD', message: 'bad', details: { field: 'email' } });
   });
+
+  it('prints no part of its details in toString', () => {
+    const err = new NotFoundError('order not found', { orderId: 'order-4711', secret: 'fake-token-abcd' });
+    const text = String(err);
+
+    expect(text).not.toContain('order-4711');
+    expect(text).not.toContain('fake-token-abcd');
+    expect(text).not.toContain('orderId');
+    expect(text).toBe('NotFoundError: order not found (NOT_FOUND)');
+  });
+
+  it('lets a subclass override toString again', () => {
+    class QuietError extends AppError {
+      override toString(): string {
+        return `quiet ${this.code}`;
+      }
+    }
+    const err = new QuietError({ message: 'hush', statusCode: 500, code: 'QUIET' });
+
+    expect(`${err}`).toBe('quiet QUIET');
+  });
 });
 
 describe('the error classes', () => {

@@ -78,6 +78,14 @@ export class AppError extends Error {
       ? { code: this.code, message: this.message }
       : { code: this.code, message: this.message, details: this.details };
   }
+
+  /**
+   * The one-line text of the error, `<name>: <message> (<code>)`. Details
+   * are left out, so the text is safe to put on a log line.
+   */
+  override toString(): string {
+    return `${this.name}: ${this.message} (${this.code})`;
+  }
 }
 
 /** A resource that does not exist. Answers 404 `NOT_FOUND`. */

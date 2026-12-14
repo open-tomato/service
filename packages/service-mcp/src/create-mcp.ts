@@ -72,15 +72,26 @@ function logHttpStarted(
 }
 
 /**
- * The logger options for `transport`: `destination` is `'stderr'` on stdio,
- * where stdout carries the protocol, and `'stdout'` on HTTP. A `destination`
- * in `options` wins over the pick.
+ * The logger options for `transport`. Without `channels`, `destination` is
+ * `'stderr'` on stdio, where stdout carries the protocol, and `'stdout'` on
+ * HTTP, and a `destination` in `options` wins over the pick. With `channels`,
+ * `destination` is left unset, since the channels name their own streams.
  *
  * @param transport - The transport the server will wire.
  * @param options - The `logger` config, if any.
  * @returns The options to hand `createLogger`.
+ * @throws {TypeError} When `transport` is `'stdio'` and a channel's `stream`
+ *   is `'stdout'`.
  */
 function loggerOptionsFor(transport: MCPTransport, options: LoggerOptions | undefined): LoggerOptions {
+  if (options?.channels !== undefined) {
+    if (transport === 'stdio' && options.channels.some(channel => channel.stream === 'stdout')) {
+      throw new TypeError(
+        'createMCP: a logger channel cannot write to stdout on stdio, where stdout carries the protocol',
+      );
+    }
+    return options;
+  }
   const picked = transport === 'stdio'
     ? 'stderr'
     : 'stdout';
@@ -97,6 +108,8 @@ function loggerOptionsFor(transport: MCPTransport, options: LoggerOptions | unde
  * The transport is picked once, by `resolveTransport()`, and that pick picks
  * the logger's destination: stderr on stdio, where stdout carries the
  * protocol, and stdout on HTTP; a `destination` in the `logger` config wins.
+ * A `logger` config with `channels` gets no `destination`, and on stdio a
+ * channel whose `stream` is `'stdout'` makes `createMCP` throw a `TypeError`.
  * A scoped logger is created from `serviceId` and the `logger` config.
  * The `clients` array is indexed into a `ClientsMap` keyed by each client's
  * `name` property (set when the client was constructed via `createHttpClient`).
@@ -159,6 +172,7 @@ function loggerOptionsFor(transport: MCPTransport, options: LoggerOptions | unde
  * Use {@link ClientsMap} helpers or store a direct reference to avoid typos.
  *
  * @param config - MCP server configuration. See {@link MCPConfig} for details.
+ * @throws {TypeError} On stdio, when a `logger` channel's `stream` is `'stdout'`.
  * @returns An {@link MCPHandle} with `ready()`, `stop()` and `healthUrl()` methods; `ready()` resolves
  *   an {@link MCPAddress} that carries the resolved `identity`.
  *

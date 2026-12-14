@@ -42,6 +42,37 @@ and keeps the trace id and the scope, and scoping a scoped logger replaces
 the scope and keeps the trace id and the domain. Neither touches the logger
 it was given.
 
+## Filter rules on a scope
+
+`scoped` and `inDomain` take an optional third argument, `{ filter }`, a
+`LogFilter` from `log-filter.ts`. With it, the child is wrapped with
+`withFilter`, so its rules apply to every record it and its children write,
+stacked on any rules its parent applies; a child can only add rules and
+narrow an allow list, never undo one. With two arguments, or with a filter
+that holds no rules and no allow list, they return the plain child, exactly
+as before.
+
+```ts
+import { createConsoleLogger, scoped } from '@open-tomato/service';
+
+const log = scoped(createConsoleLogger('billing'), 'charge', {
+  filter: { rules: [{ path: 'headers.authorization', action: 'redact' }] },
+});
+log.info({ headers: { authorization: 'Bearer abc' } }, 'charged');
+// carries scope: 'charge', headers: { authorization: '[redacted]' }
+```
+
+`createConsoleLogger` takes the same `filter` as an option: its bindings are
+filtered once, and every call and every child pass through the rules.
+`level` and `service` are added after the filter, so no allow list drops
+them. The rules do not reach `err` on the console logger: a live `Error`,
+passed as the object or under `err`, reaches the sink unchanged, so a path
+such as `err.message` or a pattern matching the error's text leaves it as
+thrown.
+
+`ENTRY_AT_FIELD` names the `entryAt` field, which carries when the request
+or tool call being logged began; no allow list drops it.
+
 ## Case convention
 
 The domain is in PascalCase (`Users`); the scope and the step are in
@@ -58,11 +89,19 @@ or `scope` bound on it, that `inDomain` then `scoped` give `domain` and
 `scope` as two fields, that a second `scoped` replaces the scope and keeps
 the domain, that a second `inDomain` replaces only the domain, that a call's
 `step` reaches only its own record and the next record carries none, and
-that the constants name the fields `traceId`, `domain`, `scope` and
-`step`. It checks `isTraceId` too: a UUID, a 55-character `traceparent` and a
+that the constants name the fields `traceId`, `domain`, `scope`, `entryAt` and
+`step`. With a recording `Logger` stub it checks that `scoped` and
+`inDomain` with two arguments, or with an empty filter, return the very child
+`child` returned; through the console logger, that a scope's filter changes
+its own records and not its parent's, and that an allow list on a child
+cannot undo its parent's `redact`. For `createConsoleLogger`'s `filter` it
+checks that a live `err` reaches the sink as the same object whatever the
+rules name, that an empty filter wraps nothing, that the bindings, the
+fields and the message are filtered, and that a malformed filter throws a
+`TypeError`. It checks `isTraceId` too: a UUID, a 55-character `traceparent` and a
 64-character id are admitted; an empty one, a 65-character one, one with a
 space or an escape, and a non-string are refused. `src/index.test.ts` pins
-their exports, `TRACE_ID_PATTERN` and `isTraceId` included.
+their exports, `TRACE_ID_PATTERN`, `isTraceId` and `ENTRY_AT_FIELD` included.
 
 ## Usage
 

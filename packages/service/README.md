@@ -250,6 +250,7 @@ console.log(config.port, config.version); // 3000 'unknown'
 | `control` | none | `{ enabled, secret }`; the secret must be non-empty while `enabled` is true |
 | `stopTimeoutMs` | none, so `createRuntime` uses 10 000 | milliseconds each dependency gets to stop; 0 or more |
 | `identity` | none | an `IdentityConfig` for `resolveIdentity`: `version`, `revision`, `deployId`, `instanceId` and `environment` set by hand, and `detectors`, which must be functions |
+| `requestLog` | none, so the default allow list applies: `user-agent`, `content-type`, `content-length`, `accept` | a `RequestLogConfig` for `requestHeaderFilter`: `headers.allow` replaces the default list, `headers.deny` drops a name and wins over both other lists, `headers.prefixes` keeps any header whose name starts with one; header names lowercased at parse; `authorization`, `cookie`, `set-cookie`, `x-api-key` and `proxy-authorization` are always kept as `'[redacted]'` |
 
 zod is the core's one dependency. It has no Node-only code, so the core
 still runs on the web-standard globals alone.
@@ -442,6 +443,70 @@ The field names are constants, `DOMAIN_FIELD`, `SCOPE_FIELD`, `STEP_FIELD`
 and `TRACE_ID_FIELD`, and `LogBreadcrumb` types the four fields a record may
 carry. Read a record's fields through them, never as string literals.
 
+### Filter rules
+
+A scope can hide, mask or shorten what its records carry. Pass a `filter`
+to `scoped` or `inDomain`, or to `createConsoleLogger`: its rules apply to
+the scope's records and to every child the scope makes.
+
+```ts
+import { createConsoleLogger, scoped } from '@open-tomato/service';
+
+const log = scoped(createConsoleLogger('billing'), 'charge', {
+  filter: { rules: [{ path: 'card.number', action: { mask: 4 } }] },
+});
+log.info({ card: { number: '4111111111111111' } }, 'charged');
+// carries scope: 'charge', card: { number: '…1111' }
+```
+
+A rule is one of two shapes:
+
+- **A path** names keys separated by dots, so `headers.authorization` names
+  the key inside `headers`. `*` stands for exactly one key, array indices
+  included, so `items.*.token` reaches every element's `token`.
+- **A pattern** is a `RegExp` with an action, such as
+  `{ pattern: /Bearer \S+/, action: 'redact' }`. It acts on the matched text
+  inside every string value and in the message.
+
+The action is one of these:
+
+- `'remove'` deletes the key, or the matched text.
+- `'redact'` writes `'[redacted]'` in its place.
+- `{ mask: N }` keeps the last N characters after `'…'`: `tok_1234abcd`
+  becomes `…abcd`. A string of N characters or fewer is redacted, so a mask
+  never shows a whole value.
+- `{ truncate: N }` keeps the first N characters before `'…'`.
+
+A test can match a masked value by its last characters: a `mask: 4` card
+number still ends in `1111`, so a support person can find the charge.
+
+**A child cannot undo its parent's rules.** A child's rules run after its
+parent's, and its allow list can only narrow the parent's. A child that
+allows a key its parent hid still writes the key hidden:
+
+```ts
+import { createConsoleLogger, scoped } from '@open-tomato/service';
+
+const charge = scoped(createConsoleLogger('payments'), 'charge', {
+  filter: { rules: [{ path: 'headers.authorization', action: 'redact' }] },
+});
+const retry = scoped(charge, 'retry', { filter: { allow: ['headers'] } });
+retry.info({ headers: { authorization: 'Bearer abc' } }, 'retrying');
+// headers.authorization is still '[redacted]'
+```
+
+`allow` drops every top-level field it does not list. `traceId`, `domain`,
+`scope`, `step`, `instanceId`, `entryAt` and `err` are never dropped, and
+`traceId` is never changed by a rule.
+
+A malformed rule is refused with a `TypeError` that names its index, when
+the scope is made. To find a path that matches nothing, which hides nothing
+and looks safe, run `explainFilter` over a sample record: it reports each
+rule by index and whether it matched.
+
+A live `Error` passes through a console logger unchanged, so no rule reaches
+`err` there. On `service-logger`, only the root filter reaches `err`.
+
 ## Exports
 
 | Export | What it is |
@@ -468,10 +533,16 @@ carry. Read a record's fields through them, never as string literals.
 | `BaseServiceConfigSchema`, `ControlConfigSchema` | the zod schemas for the shared config and its `control` field |
 | `BaseServiceConfig`, `ResolvedBaseServiceConfig`, `ControlConfig` | the config as written, the config once parsed, and the `control` field |
 | `createConsoleLogger(name, options?)` | a `Logger` that writes through `console`, with no dependency |
-| `inDomain(logger, domain)` | a child logger whose records carry `domain`, in PascalCase, such as `Users` |
-| `scoped(logger, scope)` | a child logger whose records carry `scope`, in camelCase, such as `create` |
-| `TRACE_ID_FIELD`, `DOMAIN_FIELD`, `SCOPE_FIELD`, `STEP_FIELD` | the record field names the breadcrumb uses; read them, never the literal strings |
+| `inDomain(logger, domain, options?)` | a child logger whose records carry `domain`, in PascalCase, such as `Users`; `{ filter }` adds a `LogFilter` for its records and children, and with no filter it is the child it was before |
+| `scoped(logger, scope, options?)` | a child logger whose records carry `scope`, in camelCase, such as `create`; `{ filter }` adds a `LogFilter` the same way |
+| `withFilter(logger, filter)`, `compileFilter(filter)`, `stackFilters(parent, child)` | the filter engine: a logger that applies a `LogFilter`, the compiled form of a filter, and a child's rules stacked on its parent's |
+| `applyFilter(compiled, fields)`, `applyToMessage(compiled, message)` | a compiled filter applied to a record's fields, or to its message |
+| `explainFilter(filter, sample)`, `REDACTED` | the report that finds a rule matching nothing, and the text a redacted value is written as, `'[redacted]'` |
+| `LogFilter`, `FilterRule`, `FilterAction`, `CompiledFilter` | the filter's types: its rules, a rule's action, and the compiled form |
+| `TRACE_ID_FIELD`, `DOMAIN_FIELD`, `SCOPE_FIELD`, `STEP_FIELD`, `ENTRY_AT_FIELD` | the record field names the breadcrumb uses, and `entryAt`, the entry's start time; read them, never the literal strings |
 | `LogBreadcrumb` | the breadcrumb fields a record may carry: trace id, domain, scope and step |
+| `requestHeaderFilter(config?)`, `RequestLogConfigSchema`, `DEFAULT_REQUEST_HEADER_ALLOW`, `CREDENTIAL_HEADERS` | the request log's header filter, its zod schema, its default allow list, and the credential headers it always redacts |
+| `RequestLogConfig` | the `requestLog` config's type |
 | `Logger`, `LogLevel`, `LogSink`, `ConsoleLoggerOptions` | the logger contract the stack writes through |
 | `Dependency`, `TypedDependency<T>`, `DependencyStatus`, `DepsMap`, `TypedClient<T>`, `ServicePlugin` | the shared types the adapters use |
 
