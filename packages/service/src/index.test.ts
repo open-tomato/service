@@ -7,6 +7,7 @@ import type {
 } from './identity.js';
 import type { CircuitState } from './index.js';
 import type { CompiledFilter, FilterAction, FilterRule, LogFilter } from './log-filter.js';
+import type { ErrorContext, ErrorsConfig, ReportOutcome } from './report-error.js';
 import type { RequestLogConfig } from './request-log.js';
 
 import { describe, expect, expectTypeOf, it } from 'vitest';
@@ -31,6 +32,7 @@ import {
 } from './log-filter.js';
 import { DOMAIN_FIELD, ENTRY_AT_FIELD, inDomain, isTraceId, SCOPE_FIELD, scoped, STEP_FIELD, TRACE_ID_FIELD, TRACE_ID_PATTERN } from './logger.js';
 import { pickPort, PORT_FALLBACK_RANGE, PortInUseError } from './ports.js';
+import { reportError } from './report-error.js';
 import {
   CREDENTIAL_HEADERS,
   DEFAULT_REQUEST_HEADER_ALLOW,
@@ -91,6 +93,16 @@ describe('public exports', () => {
 
   it('exports isEscalated', () => {
     expect(core.isEscalated).toBe(isEscalated);
+  });
+
+  it('exports reportError', () => {
+    expect(core.reportError).toBe(reportError);
+  });
+
+  it('exports the error reporting types', () => {
+    expectTypeOf<core.ErrorsConfig>().toEqualTypeOf<ErrorsConfig>();
+    expectTypeOf<core.ErrorContext>().toEqualTypeOf<ErrorContext>();
+    expectTypeOf<core.ReportOutcome>().toEqualTypeOf<ReportOutcome>();
   });
 
   it('exports the port rule and its error', () => {

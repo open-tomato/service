@@ -46,6 +46,8 @@ export type { ErrorBody, FieldError } from './errors.js';
 export { isEscalated } from './escalation.js';
 export { toErrorResponse, zodToValidationError } from './error-response.js';
 export type { ErrorFormatter, ErrorResponse } from './error-response.js';
+export { reportError } from './report-error.js';
+export type { ErrorContext, ErrorsConfig, ReportOutcome } from './report-error.js';
 export { isErrorBody, parseApiError } from './error-client.js';
 export type { ApiError } from './error-client.js';
 

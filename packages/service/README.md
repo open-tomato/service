@@ -531,6 +531,8 @@ A live `Error` passes through a console logger unchanged, so no rule reaches
 | `toErrorResponse(error)`, `zodToValidationError(err)` | the default rule from anything thrown to `{ status, body }`, and a `ZodError` as a `ValidationError` |
 | `isErrorBody(value)`, `parseApiError(response)` | the calling side: whether a value is an error body, and a failed `Response` read into one |
 | `isEscalated(error)` | whether an error was escalated, rethrown unchanged under `errors.throwOnError`; an `AppError` also reads it as `escalated` |
+| `reportError(error, options)` | the one reporting rule for an error a transport answers: formats it, calls `errors.onError` once, writes its one log line, and returns it absorbed or escalated; it never throws |
+| `ErrorsConfig`, `ErrorContext`, `ReportOutcome` | the `errors` option, what `onError` is told, and what `reportError` decided |
 | `ErrorBody`, `FieldError`, `ErrorResponse`, `ErrorFormatter`, `ApiError` | the error types |
 | `BaseServiceConfigSchema`, `ControlConfigSchema` | the zod schemas for the shared config and its `control` field |
 | `BaseServiceConfig`, `ResolvedBaseServiceConfig`, `ControlConfig` | the config as written, the config once parsed, and the `control` field |
