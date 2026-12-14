@@ -27,6 +27,7 @@ This table shows each concern's home today and where it is moving.
 | Logging | core takes an injected `Logger`, console by default | core |
 | Errors | core classes and `toErrorResponse`; the Express handler answers with them, its control routes still answer `{ error }` | core; each adapter maps them onto its transport |
 | Config contracts | core `BaseServiceConfigSchema`; each adapter still has its own schema | the base schema, extended by each adapter |
+| Identity | core `resolveIdentity` and the detectors in `packages/service/src/detectors`; the Node git runners in `packages/service-express/src/git.ts` and `packages/service-mcp/src/git.ts` | core resolves and runs the detectors; each adapter keeps its own git runner, since the core starts no process |
 | OpenAPI | not built | core describes the routes, adapters render the document |
 
 ## Keeping the core portable
