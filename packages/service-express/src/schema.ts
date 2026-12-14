@@ -3,7 +3,7 @@ import type { ServiceContext } from './types.js';
 import type { Dependency, ErrorFormatter, IdentityConfig, ServicePlugin } from '@open-tomato/service';
 import type { Application } from 'express';
 
-import { ErrorsConfigSchema } from '@open-tomato/service';
+import { ErrorsConfigSchema, RequestLogConfigSchema } from '@open-tomato/service';
 import { z } from 'zod';
 
 /**
@@ -49,6 +49,7 @@ export const ServiceConfigSchema: z.ZodObject<{
   errors: z.ZodOptional<typeof ErrorsConfigSchema>;
   formatError: z.ZodOptional<z.ZodCustom<ErrorFormatter, ErrorFormatter>>;
   control: z.ZodOptional<z.ZodType<ControlConfig>>;
+  requestLog: z.ZodOptional<typeof RequestLogConfigSchema>;
 }, z.core.$strip> = z.object({
   /** Unique identifier for this service — used in logs and health endpoints. */
   serviceId: z.string(),
@@ -183,6 +184,12 @@ export const ServiceConfigSchema: z.ZodObject<{
       { message: 'control.secret must be a non-empty string when the control plane is enabled', path: ['secret'] },
     )
     .optional() as z.ZodOptional<z.ZodType<ControlConfig>>,
+  /**
+   * Which request headers the entry log line keeps: `allow`, `deny` and
+   * `prefixes`, validated by the core's `RequestLogConfigSchema`, which
+   * lowercases every name.
+   */
+  requestLog: RequestLogConfigSchema.optional(),
 });
 
 /** Raw (call-time) input shape — all defaulted fields are optional. */

@@ -40,6 +40,19 @@ written for it.
   `createService`; a bare app may have none, and then the context has none.
 - The identity, when `createService` gave one, so `onError` can tag its report
   with the revision.
+- The logger the line goes through: `req.log` when it is a logger, an object
+  with an `error` function, and the service logger otherwise.
+
+## Which logger writes the line
+
+Under `createService`, pino-http sets `req.log`, a child of the service logger
+bound with the request's `traceId`, and the `entryAt` middleware binds
+`entryAt` on it (see `middleware.md`). The handler writes through it, so the
+error's line carries the request's `traceId` and `entryAt`, and the terminal
+draws it with `+Nms`. It falls between the request's entry record and its
+closing record. A bare Express app with no pino-http has no `req.log`, and the
+line goes through the service logger given to `createErrorHandler`, with no
+`traceId` or `entryAt` bound.
 
 ## Absorbed and escalated
 
@@ -89,14 +102,18 @@ still writes its own.
 ## How it is tested
 
 `src/error-handler.test.ts` starts with the late response: once the headers
-are sent, the handler passes the error on and writes nothing. Then come the
-failures: a logger that throws, a formatter that throws, and the 500 with no
-text of the error's own. After them come the answers that should hold: an
-`AppError` with its status, a `ZodError` as 422, a malformed body as 400,
-and the formatter forms. Then the precedence of `errors.format` over
-`formatError`, the `onError` context with the trace id and the identity, and
-the escalation to a host handler, which reads the same error object and one
-`escalating as configured` line.
+are sent, the handler passes the error on and writes nothing. Then the logger
+choice: on a bare app with no pino-http the line still goes through the
+service logger, and under `applyMiddleware` a route throwing a `NotFoundError`
+writes its one `err` record through `req.log`, with the request's `traceId`
+and a number `entryAt`, between that request's entry and closing records.
+Then come the failures: a logger that throws, a formatter that throws, and
+the 500 with no text of the error's own. After them come the answers that
+should hold: an `AppError` with its status, a `ZodError` as 422, a malformed
+body as 400, and the formatter forms. Then the precedence of
+`errors.format` over `formatError`, the `onError` context with the trace id
+and the identity, and the escalation to a host handler, which reads the same
+error object and one `escalating as configured` line.
 
 ## Usage
 

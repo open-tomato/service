@@ -1,14 +1,19 @@
 import type { ErrorHandlerOptions } from './error-handler.js';
+import type { ResolvedServiceConfig } from './schema.js';
 import type { ErrorContext, ErrorFormatter, Logger, ServiceIdentity } from '@open-tomato/service';
 import type { ErrorRequestHandler, Request, Response } from 'express';
 
-import { isEscalated, NotFoundError } from '@open-tomato/service';
+import { Writable } from 'node:stream';
+
+import { ENTRY_AT_FIELD, isEscalated, NotFoundError, TRACE_ID_FIELD } from '@open-tomato/service';
 import express from 'express';
+import pino from 'pino';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { createErrorHandler } from './error-handler.js';
+import { applyMiddleware } from './middleware.js';
 
 /** A logger whose calls a test can read. */
 function spyLogger(): Logger & {
@@ -47,6 +52,19 @@ function formatterAnswering(code: string): ErrorFormatter {
   return () => ({ status: 418, body: { code, message: `answered by ${code}` } });
 }
 
+/** A real pino logger writing into memory, with the records it wrote. */
+function capturePino(): { logger: Logger; records: () => Record<string, unknown>[] } {
+  const lines: string[] = [];
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding, callback) {
+      lines.push(chunk.toString());
+      callback();
+    },
+  });
+  const logger = pino({ level: 'debug', base: { service: 'error-handler-test' } }, stream) as unknown as Logger;
+  return { logger, records: () => lines.map((line) => JSON.parse(line) as Record<string, unknown>) };
+}
+
 describe('createErrorHandler', () => {
   it('hands the error to Express once the response has started, writing no line', () => {
     const logger = spyLogger();
@@ -63,6 +81,56 @@ describe('createErrorHandler', () => {
     expect(logger.info).not.toHaveBeenCalled();
     expect(logger.warn).not.toHaveBeenCalled();
     expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('writes through the service logger on a bare app with no pino-http', async () => {
+    const logger = spyLogger();
+    const notFound = new NotFoundError('order not found');
+    const app = express();
+    app.get('/orders', (req) => {
+      expect((req as { log?: unknown }).log).toBeUndefined();
+      throw notFound;
+    });
+    app.use(createErrorHandler(logger));
+
+    const res = await request(app).get('/orders');
+
+    expect(res.status).toBe(404);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith({ err: notFound, status: 404, code: 'NOT_FOUND' }, 'order not found');
+  });
+
+  it('writes through req.log under applyMiddleware, between the entry and closing records', async () => {
+    const { logger, records } = capturePino();
+    const app = express();
+    applyMiddleware(app, { serviceId: 'error-handler-test' } as ResolvedServiceConfig, logger);
+    app.get('/orders/:id', () => {
+      throw new NotFoundError('order not found');
+    });
+    app.use(createErrorHandler(logger));
+
+    const res = await request(app).get('/orders/o-1');
+
+    expect(res.status).toBe(404);
+    const all = records();
+    const errIndexes = all.flatMap((r, i) => ('err' in r
+      ? [i]
+      : []));
+    expect(errIndexes).toHaveLength(1);
+    const errIndex = errIndexes[0] ?? -1;
+    const errRecord = all[errIndex] ?? {};
+    const traceId = errRecord[TRACE_ID_FIELD];
+    expect(typeof traceId).toBe('string');
+    expect(res.headers['x-request-id']).toBe(traceId);
+    expect(typeof errRecord[ENTRY_AT_FIELD]).toBe('number');
+    expect(errRecord['msg']).toBe('order not found');
+    const ofTrace = all.filter((r) => r[TRACE_ID_FIELD] === traceId);
+    const entryIndex = all.findIndex((r) => r[TRACE_ID_FIELD] === traceId && r['msg'] === 'GET /orders/o-1 received');
+    const closingIndex = all.findIndex((r) => r[TRACE_ID_FIELD] === traceId && r['msg'] === 'request completed');
+    expect(ofTrace).toHaveLength(3);
+    expect(entryIndex).toBeGreaterThanOrEqual(0);
+    expect(entryIndex).toBeLessThan(errIndex);
+    expect(errIndex).toBeLessThan(closingIndex);
   });
 
   it('still answers when the logger throws', async () => {

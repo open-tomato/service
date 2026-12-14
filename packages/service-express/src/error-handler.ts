@@ -3,6 +3,18 @@ import type { ErrorRequestHandler } from 'express';
 
 import { reportError } from '@open-tomato/service';
 
+/**
+ * The request's own logger, `req.log`, when it is one: an object with an
+ * `error` function. pino-http sets it under `createService`, carrying the
+ * trace id and `entryAt`; a bare app has none.
+ */
+function requestLogger(req: unknown): Logger | undefined {
+  const log: unknown = (req as { log?: unknown }).log;
+  return typeof log === 'object' && log !== null && typeof (log as { error?: unknown }).error === 'function'
+    ? log as Logger
+    : undefined;
+}
+
 /** What `createService` hands {@link createErrorHandler}: the service's error settings. */
 export interface ErrorHandlerOptions {
   /** The service's `errors` option: `onError`, `format` and `throwOnError`. */
@@ -21,7 +33,9 @@ export interface ErrorHandlerOptions {
  * through the core's `reportError` with the HTTP context: transport `http`,
  * the request's method and path, its trace id (`req.id`, when a string) and
  * the service's identity. `reportError` formats it, calls `errors.onError`
- * and writes its one line, `{ err, status, code }`, through `logger`.
+ * and writes its one line, `{ err, status, code }`, through `req.log` when it
+ * is a logger (pino-http's, under `createService`), and through `logger`
+ * otherwise.
  *
  * An absorbed error is answered with the formatted status and body. An
  * escalated one (`errors.throwOnError: true`) goes to `next` as the same
@@ -49,7 +63,7 @@ export function createErrorHandler(
     // `req.id` is pino-http's, set by `createService`; a bare app may not have it.
     const traceId: unknown = (req as { id?: unknown }).id;
     const outcome = reportError(err, {
-      logger,
+      logger: requestLogger(req) ?? logger,
       ...(errors === undefined
         ? {}
         : { errors }),
