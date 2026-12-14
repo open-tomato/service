@@ -12,7 +12,7 @@ that cover only that module.
 
 Read `AGENTS.md` before touching anything. Each package lives at
 `packages/<name>/` with `src/<module>.ts`, tests beside it as
-`src/<module>.test.ts` or under `tests/`, and one entry `src/index.ts`. The
+`src/<module>.test.ts` or under `tests/`, and a main entry `src/index.ts`. The
 `package-authoring` skill has the manifest, build and import rules.
 
 ## What this repo expects of an implementation
