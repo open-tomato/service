@@ -247,6 +247,7 @@ wrote it.
 | `strictPort` | `PORT_STRICT`, else `false` | a taken transport port rejects with `PortInUseError` instead of falling back |
 | `version` | `'unknown'` | the fallback version, taken when `identity.version`, `SERVICE_VERSION` and every detector leave it unset |
 | `identity` | none | identity fields set by hand and the detectors to run, such as `git`; see [Ports and the banner](#ports-and-the-banner) |
+| `git` | off | the `git` detector, which reads the commit and `-dirty` from the working tree; list it in `identity.detectors`, it runs `gitRunner` |
 | `features` | `{}` | feature flags or settings, strings, numbers or booleans, shown in the banner |
 | `health.port` | `HEALTH_PORT`, else `3001` | the health server's port |
 | `health.strictPort` | `HEALTH_PORT_STRICT`, else `false` | a taken health port rejects with `PortInUseError` instead of falling back |
