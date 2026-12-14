@@ -18,7 +18,15 @@ import * as errorResponse from './error-response.js';
 import * as errors from './errors.js';
 import { aggregateHealth, HEALTH_HTTP_STATUS } from './health.js';
 import { resolveIdentity } from './identity.js';
-import { applyFilter, applyToMessage, compileFilter, REDACTED, stackFilters } from './log-filter.js';
+import {
+  applyFilter,
+  applyToMessage,
+  compileFilter,
+  explainFilter,
+  REDACTED,
+  stackFilters,
+  withFilter,
+} from './log-filter.js';
 import { DOMAIN_FIELD, inDomain, isTraceId, SCOPE_FIELD, scoped, STEP_FIELD, TRACE_ID_FIELD, TRACE_ID_PATTERN } from './logger.js';
 import { pickPort, PORT_FALLBACK_RANGE, PortInUseError } from './ports.js';
 import { withRetry } from './retry.js';
@@ -113,6 +121,8 @@ describe('public exports', () => {
     expect(core.applyFilter).toBe(applyFilter);
     expect(core.applyToMessage).toBe(applyToMessage);
     expect(core.REDACTED).toBe(REDACTED);
+    expect(core.withFilter).toBe(withFilter);
+    expect(core.explainFilter).toBe(explainFilter);
   });
 
   it('exports the log filter types', () => {

@@ -1,8 +1,17 @@
 import type { FilterRule, LogFilter } from './log-filter.js';
+import type { Logger } from './logger.js';
 
 import { describe, expect, it } from 'vitest';
 
-import { applyFilter, applyToMessage, compileFilter, REDACTED, stackFilters } from './log-filter.js';
+import {
+  applyFilter,
+  applyToMessage,
+  compileFilter,
+  explainFilter,
+  REDACTED,
+  stackFilters,
+  withFilter,
+} from './log-filter.js';
 
 /** Compiles `filter` and applies it to `fields`. */
 function filtered(filter: LogFilter, fields: object): Record<string, unknown> {
@@ -21,6 +30,43 @@ function readNested(value: unknown, levels: number): unknown {
   let current = value;
   for (let level = 1; level <= levels; level += 1) current = (current as Record<string, unknown>)[`l${level}`];
   return current;
+}
+
+/** One call a {@link recordingLogger} received: its level, its arguments and the bindings above it. */
+interface RecordedCall {
+  readonly level: string;
+  readonly args: readonly unknown[];
+  readonly bound: readonly Record<string, unknown>[];
+}
+
+/** What a {@link recordingLogger} and its children received. */
+interface Recording {
+  readonly calls: RecordedCall[];
+  readonly childBindings: Record<string, unknown>[];
+}
+
+/** A `Logger` stub that records each call and each `child` binding it receives into `recording`. */
+function recordingLogger(recording: Recording, bound: readonly Record<string, unknown>[] = []): Logger {
+  const record = (level: string) => (...args: unknown[]) => {
+    recording.calls.push({ level, args, bound });
+  };
+  return {
+    trace: record('trace'),
+    debug: record('debug'),
+    info: record('info'),
+    warn: record('warn'),
+    error: record('error'),
+    fatal: record('fatal'),
+    child: (bindings: Record<string, unknown>) => {
+      recording.childBindings.push(bindings);
+      return recordingLogger(recording, [...bound, bindings]);
+    },
+  } as unknown as Logger;
+}
+
+/** A fresh, empty {@link Recording}. */
+function newRecording(): Recording {
+  return { calls: [], childBindings: [] };
 }
 
 describe('compileFilter refuses a malformed rule', () => {
@@ -391,5 +437,222 @@ describe('applyFilter copying', () => {
     const failure = new Error('boom');
 
     expect(filtered({ rules: [{ path: 'cause', action: 'redact' }] }, { cause: failure }).cause).toBe(failure);
+  });
+});
+
+describe('withFilter', () => {
+  const authRule: FilterRule = { path: 'headers.authorization', action: 'redact' };
+  const bearerRule: FilterRule = { pattern: /Bearer \S+/, action: 'redact' };
+
+  it('refuses a malformed filter with the TypeError compileFilter throws', () => {
+    const logger = recordingLogger(newRecording());
+    const rules = [{ path: '', action: 'redact' }] as unknown as FilterRule[];
+
+    expect(() => withFilter(logger, { rules })).toThrow(TypeError);
+    expect(() => withFilter(logger, { rules })).toThrow(/^filter rule 0: /);
+  });
+
+  it('returns the same logger for a filter with no rules and no allow list', () => {
+    const logger = recordingLogger(newRecording());
+
+    expect(withFilter(logger, {})).toBe(logger);
+    expect(withFilter(logger, { rules: [] })).toBe(logger);
+
+    const filtered = withFilter(logger, { rules: [authRule] });
+
+    expect(withFilter(filtered, {})).toBe(filtered);
+  });
+
+  it('wraps a logger for an empty allow list, which drops every unreserved field', () => {
+    const recording = newRecording();
+    const logger = recordingLogger(recording);
+    const log = withFilter(logger, { allow: [] });
+
+    expect(log).not.toBe(logger);
+
+    log.info({ orderId: 'o-1', traceId: 't-1' });
+
+    expect(recording.calls[0]?.args).toEqual([{ traceId: 't-1' }]);
+  });
+
+  it('filters the call\'s object and message before passing them on', () => {
+    const recording = newRecording();
+    const log = withFilter(recordingLogger(recording), { rules: [authRule, bearerRule] });
+
+    log.info({ headers: { authorization: 'Bearer abc', accept: 'json' } }, 'sent Bearer abc');
+
+    expect(recording.calls).toEqual([{
+      level: 'info',
+      args: [{ headers: { authorization: REDACTED, accept: 'json' } }, `sent ${REDACTED}`],
+      bound: [],
+    }]);
+  });
+
+  it('keeps the call\'s shape: a message alone, or an object with no message, stays one argument', () => {
+    const recording = newRecording();
+    const log = withFilter(recordingLogger(recording), { rules: [bearerRule] });
+
+    log.warn('token Bearer abc');
+    log.error({ note: 'Bearer abc' });
+
+    expect(recording.calls.map(call => call.args)).toEqual([[`token ${REDACTED}`], [{ note: REDACTED }]]);
+  });
+
+  it('writes each level method at its own level', () => {
+    const recording = newRecording();
+    const log = withFilter(recordingLogger(recording), { rules: [bearerRule] });
+
+    log.trace('a');
+    log.debug('b');
+    log.info('c');
+    log.warn('d');
+    log.error('e');
+    log.fatal('f');
+
+    expect(recording.calls.map(call => [call.level, call.args[0]])).toEqual([
+      ['trace', 'a'], ['debug', 'b'], ['info', 'c'], ['warn', 'd'], ['error', 'e'], ['fatal', 'f'],
+    ]);
+  });
+
+  it('leaves the input object unchanged', () => {
+    const recording = newRecording();
+    const log = withFilter(recordingLogger(recording), { rules: [authRule, bearerRule], allow: ['headers'] });
+    const input = { headers: { authorization: 'Bearer abc', accept: 'json' }, orderId: 'o-1', note: 'Bearer abc' };
+    const before = structuredClone(input);
+
+    log.info(input, 'sent');
+
+    expect(input).toEqual(before);
+    expect(recording.calls[0]?.args[0]).not.toBe(input);
+    expect((recording.calls[0]?.args[0] as typeof input).headers).not.toBe(input.headers);
+  });
+
+  it('passes an Error given as the object through by identity', () => {
+    const recording = newRecording();
+    const log = withFilter(recordingLogger(recording), { rules: [bearerRule] });
+    const failure = new Error('auth failed: Bearer abc');
+
+    log.error(failure, 'failed Bearer abc');
+
+    expect(recording.calls[0]?.args[0]).toBe(failure);
+    expect(recording.calls[0]?.args[1]).toBe(`failed ${REDACTED}`);
+  });
+
+  it('filters a child\'s bindings once, freezes them and filters the child\'s calls too', () => {
+    const recording = newRecording();
+    const log = withFilter(recordingLogger(recording), { rules: [bearerRule] });
+    let reads = 0;
+    const bindings = {
+      get token(): string {
+        reads += 1;
+        return 'Bearer abc';
+      },
+      scope: 'charge',
+    };
+
+    const child = log.child(bindings);
+    child.info({ note: 'Bearer xyz' }, 'one');
+    child.info({ n: 2 }, 'two');
+
+    expect(reads).toBe(1);
+    expect(recording.childBindings).toEqual([{ token: REDACTED, scope: 'charge' }]);
+    expect(Object.isFrozen(recording.childBindings[0])).toBe(true);
+    expect(recording.calls.map(call => call.args)).toEqual([[{ note: REDACTED }, 'one'], [{ n: 2 }, 'two']]);
+    expect(recording.calls.every(call => call.bound[0] === recording.childBindings[0])).toBe(true);
+  });
+
+  it('keeps a parent\'s headers.authorization rule when a child\'s own allow lists headers', () => {
+    const recording = newRecording();
+    const parent = withFilter(recordingLogger(recording), { rules: [authRule] });
+    const child = withFilter(parent.child({ scope: 'charge' }), { allow: ['headers'] });
+
+    child.info({ headers: { authorization: 'Bearer abc' }, orderId: 'o-1' }, 'charged');
+
+    expect(recording.calls).toEqual([{
+      level: 'info',
+      args: [{ headers: { authorization: REDACTED } }, 'charged'],
+      bound: [{ scope: 'charge' }],
+    }]);
+  });
+
+  it('stacks on a logger it made, so a child only narrows its parent\'s allow list', () => {
+    const recording = newRecording();
+    const parent = withFilter(recordingLogger(recording), { allow: ['orderId'] });
+    const child = withFilter(parent, { allow: ['orderId', 'headers'] });
+
+    child.info({ orderId: 'o-1', headers: { accept: 'json' } });
+
+    expect(recording.calls[0]?.args).toEqual([{ orderId: 'o-1' }]);
+  });
+
+  it('stacks rather than nests, so the parent\'s rules run before the child\'s', () => {
+    const recording = newRecording();
+    const parent = withFilter(recordingLogger(recording), { rules: [{ path: 'note', action: { truncate: 3 } }] });
+    const child = withFilter(parent, { rules: [{ path: 'note', action: { mask: 2 } }] });
+
+    child.info({ note: 'abcdef' });
+
+    // truncate then mask: 'abc…' then '…c…'; the child's mask first would give '…ef'.
+    expect(recording.calls[0]?.args).toEqual([{ note: '…c…' }]);
+  });
+});
+
+describe('explainFilter', () => {
+  it('refuses a malformed filter with the TypeError compileFilter throws', () => {
+    const rules = [{ path: 'a', action: 'hide' }] as unknown as FilterRule[];
+
+    expect(() => explainFilter({ rules }, {})).toThrow(/^filter rule 0: /);
+  });
+
+  it('reports a misspelled path as unmatched beside a matching rule', () => {
+    const result = explainFilter({
+      rules: [
+        { path: 'headers.authorization', action: 'redact' },
+        { path: 'headers.authorisation', action: 'redact' },
+      ],
+    }, { headers: { authorization: 'Bearer abc' } });
+
+    expect(result).toEqual([{ rule: 0, matched: true }, { rule: 1, matched: false }]);
+  });
+
+  it('does not count what the filter never reaches: a field the allow list drops, or traceId', () => {
+    const result = explainFilter({
+      rules: [
+        { path: 'card.number', action: { mask: 4 } },
+        { path: 'traceId', action: 'redact' },
+        { path: 'orderId', action: 'redact' },
+      ],
+      allow: ['orderId'],
+    }, { card: { number: '4111111111111111' }, traceId: 't-1', orderId: 'o-1' });
+
+    expect(result).toEqual([
+      { rule: 0, matched: false },
+      { rule: 1, matched: false },
+      { rule: 2, matched: true },
+    ]);
+  });
+
+  it('reports a pattern rule by whether it matched text in any string value', () => {
+    const result = explainFilter({
+      rules: [
+        { pattern: /Basic \S+/, action: 'redact' },
+        { pattern: /Bearer \S+/, action: 'redact' },
+        { path: 'items.*.token', action: 'remove' },
+      ],
+    }, { items: [{ token: 't1', note: 'sent Bearer abc' }] });
+
+    expect(result).toEqual([
+      { rule: 0, matched: false },
+      { rule: 1, matched: true },
+      { rule: 2, matched: true },
+    ]);
+  });
+
+  it('leaves the sample unchanged', () => {
+    const sample = { headers: { authorization: 'Bearer abc' } };
+
+    explainFilter({ rules: [{ path: 'headers.authorization', action: 'remove' }] }, sample);
+
+    expect(sample).toEqual({ headers: { authorization: 'Bearer abc' } });
   });
 });

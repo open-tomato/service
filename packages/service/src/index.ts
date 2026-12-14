@@ -82,6 +82,14 @@ export {
 } from './logger.js';
 export type { ConsoleLoggerOptions, LogBreadcrumb, Logger, LogLevel, LogSink } from './logger.js';
 
-export { applyFilter, applyToMessage, compileFilter, REDACTED, stackFilters } from './log-filter.js';
+export {
+  applyFilter,
+  applyToMessage,
+  compileFilter,
+  explainFilter,
+  REDACTED,
+  stackFilters,
+  withFilter,
+} from './log-filter.js';
 export type { CompiledFilter, FilterAction, FilterRule, LogFilter } from './log-filter.js';
 export type { ServicePlugin } from './types.js';

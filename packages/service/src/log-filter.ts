@@ -1,5 +1,7 @@
 /** The filter engine: rules a logger scope applies to what its records carry. */
 
+import type { Logger } from './logger.js';
+
 /**
  * What a rule does to what it matches.
  *
@@ -223,15 +225,18 @@ function transformString(action: Exclude<FilterAction, 'remove'>, value: string)
   return truncate(value, action.truncate);
 }
 
-/** Runs every pattern rule over `value`, in order. */
-function applyPatterns(rules: readonly CompiledRule[], value: string): string {
+/** Runs every pattern rule over `value`, in order, adding each rule that matched to `hits`. */
+function applyPatterns(rules: readonly CompiledRule[], value: string, hits?: Set<CompiledRule>): string {
   let result = value;
   for (const rule of rules) {
     if (rule.kind !== 'pattern') continue;
     const { action } = rule;
-    result = result.replace(rule.pattern, match => action === 'remove'
-      ? ''
-      : transformString(action, match));
+    result = result.replace(rule.pattern, (match) => {
+      hits?.add(rule);
+      return action === 'remove'
+        ? ''
+        : transformString(action, match);
+    });
   }
   return result;
 }
@@ -242,10 +247,12 @@ interface PendingPath {
   readonly at: number;
 }
 
-/** The walk's state: the filter's rules, and the containers on the current path. */
+/** The walk's state: the filter's rules, the containers on the current path, and the rules that matched. */
 interface Walk {
   readonly rules: readonly CompiledRule[];
   readonly ancestors: Set<object>;
+  /** Collects each rule that matched something, when {@link explainFilter} asks. */
+  readonly hits?: Set<CompiledRule>;
 }
 
 /** Marks a key a `remove` rule deleted. */
@@ -271,8 +278,10 @@ function copyEntry(walk: Walk, key: string, value: unknown, pending: readonly Pe
   for (const entry of pending) {
     const segment = entry.rule.segments[entry.at];
     if (segment !== '*' && segment !== key) continue;
-    if (entry.at === entry.rule.segments.length - 1) ending.push(entry.rule);
-    else deeper.push({ rule: entry.rule, at: entry.at + 1 });
+    if (entry.at === entry.rule.segments.length - 1) {
+      ending.push(entry.rule);
+      walk.hits?.add(entry.rule);
+    } else deeper.push({ rule: entry.rule, at: entry.at + 1 });
   }
   return applyPathActions(ending, copyValue(walk, value, deeper, level));
 }
@@ -286,7 +295,7 @@ function defineKey(target: object, key: string, value: unknown): void {
 function copyValue(walk: Walk, value: unknown, pending: readonly PendingPath[], level: number): unknown {
   if (value instanceof Error) return value;
   if (level > MAX_DEPTH) return DEPTH;
-  if (typeof value === 'string') return applyPatterns(walk.rules, value);
+  if (typeof value === 'string') return applyPatterns(walk.rules, value, walk.hits);
   if (!isRecord(value) || value instanceof Date) return value;
   if (walk.ancestors.has(value)) return CIRCULAR;
   walk.ancestors.add(value);
@@ -334,7 +343,12 @@ function copyValue(walk: Walk, value: unknown, pending: readonly PendingPath[], 
  * ```
  */
 export function applyFilter(filter: CompiledFilter, fields: object): Record<string, unknown> {
-  const walk: Walk = { rules: filter.rules, ancestors: new Set([fields]) };
+  return walkFields(filter, fields);
+}
+
+/** Copies `fields` through `filter`, adding each rule that matched to `hits` when given. */
+function walkFields(filter: CompiledFilter, fields: object, hits?: Set<CompiledRule>): Record<string, unknown> {
+  const walk: Walk = { rules: filter.rules, ancestors: new Set([fields]), hits };
   const pending: PendingPath[] = [];
   for (const rule of filter.rules) {
     if (rule.kind === 'path') pending.push({ rule, at: 0 });
@@ -368,4 +382,117 @@ export function applyFilter(filter: CompiledFilter, fields: object): Record<stri
  */
 export function applyToMessage(filter: CompiledFilter, message: string): string {
   return applyPatterns(filter.rules, message);
+}
+
+/** The `Logger` methods that write a record. */
+type LevelMethod = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
+
+const LEVEL_METHODS: readonly LevelMethod[] = ['trace', 'debug', 'info', 'warn', 'error', 'fatal'];
+
+/** What a wrapper made by {@link withFilter} wraps, and the filter it applies. */
+interface FilteredLogger {
+  readonly inner: Logger;
+  readonly filter: CompiledFilter;
+}
+
+/** The wrappers {@link withFilter} made, so a wrapper given to it again stacks rather than nests. */
+const filteredLoggers = new WeakMap<Logger, FilteredLogger>();
+
+/** Wraps `inner` so each call, and each child's bindings, pass through `filter`. */
+function wrapLogger(inner: Logger, filter: CompiledFilter): Logger {
+  const methodFor = (level: LevelMethod) => (objOrMsg: object | string, msg?: string): void => {
+    if (typeof objOrMsg === 'string') {
+      inner[level](applyToMessage(filter, objOrMsg));
+      return;
+    }
+    const fields = objOrMsg instanceof Error
+      ? objOrMsg
+      : applyFilter(filter, objOrMsg);
+    if (msg === undefined) inner[level](fields);
+    else inner[level](fields, applyToMessage(filter, msg));
+  };
+  const wrapper = {
+    ...Object.fromEntries(LEVEL_METHODS.map(level => [level, methodFor(level)])),
+    child: (bindings: Record<string, unknown>) => wrapLogger(
+      inner.child(Object.freeze(applyFilter(filter, bindings))),
+      filter,
+    ),
+  } as unknown as Logger;
+  filteredLoggers.set(wrapper, { inner, filter });
+  return wrapper;
+}
+
+/**
+ * Returns a logger that filters each call's object and message before passing them on.
+ *
+ * Each level method runs {@link applyFilter} on the call's object and {@link applyToMessage} on
+ * its message, and passes the filtered copy to `logger`; the caller's object is never changed. An
+ * `Error` passed as the object passes through as it is, as a live error does at any depth.
+ * `child(bindings)` filters the bindings once, freezes the copy (shallowly, so an error or a date
+ * in it stays the caller's), binds it on `logger`'s child, and returns a wrapper with the same
+ * filter.
+ *
+ * Given a logger this function made, it stacks `filter` on that logger's own with
+ * {@link stackFilters} and wraps the same underlying logger, so the parent's rules apply first
+ * and a child can never undo them. A filter with no rules and no allow list returns `logger`
+ * itself, so a scope without rules costs nothing.
+ *
+ * It uses only the {@link Logger} interface, so it works the same over the console logger and pino.
+ * Fields `logger` bound before it was wrapped are not filtered by it.
+ *
+ * @param logger - The logger to write through.
+ * @param filter - The rules and the allow list.
+ * @returns The filtering logger, or `logger` when `filter` holds nothing.
+ * @throws {TypeError} When `filter` is malformed, as {@link compileFilter} throws.
+ *
+ * @example
+ * ```ts
+ * const log = withFilter(createConsoleLogger('orders'), {
+ *   rules: [{ path: 'headers.authorization', action: 'redact' }],
+ * });
+ * log.info({ headers: { authorization: 'Bearer abc' } }, 'charged');
+ * // console.info('charged', { level: 'info', service: 'orders', headers: { authorization: '[redacted]' } })
+ * ```
+ */
+export function withFilter(logger: Logger, filter: LogFilter): Logger {
+  const compiled = compileFilter(filter);
+  if (compiled.rules.length === 0 && compiled.allow === undefined) return logger;
+  const parent = filteredLoggers.get(logger);
+  if (parent === undefined) return wrapLogger(logger, compiled);
+  return wrapLogger(parent.inner, stackFilters(parent.filter, compiled));
+}
+
+/**
+ * Runs a filter over a sample record and says which of its rules matched anything.
+ *
+ * A path rule matched when the sample holds a key at its path; a pattern rule matched when its
+ * pattern matched text in a string value. Only what the filter reaches counts: a field its allow
+ * list drops, `traceId`, a value below 8 levels and the inside of a live `Error` are not
+ * searched. The allow list is not a rule and is not reported. It is the helper that finds a typo
+ * in a path, which hides nothing and looks safe.
+ *
+ * @param filter - The rules and the allow list.
+ * @param sample - A record such as the scope logs.
+ * @returns One entry per rule, in order: its index in `filter.rules`, and whether it matched.
+ * @throws {TypeError} When `filter` is malformed, as {@link compileFilter} throws.
+ *
+ * @example
+ * ```ts
+ * explainFilter({
+ *   rules: [
+ *     { path: 'headers.authorization', action: 'redact' },
+ *     { path: 'headers.authorisation', action: 'redact' },
+ *   ],
+ * }, { headers: { authorization: 'Bearer abc' } });
+ * // [{ rule: 0, matched: true }, { rule: 1, matched: false }]
+ * ```
+ */
+export function explainFilter(
+  filter: LogFilter,
+  sample: object,
+): ReadonlyArray<{ readonly rule: number; readonly matched: boolean }> {
+  const compiled = compileFilter(filter);
+  const hits = new Set<CompiledRule>();
+  walkFields(compiled, sample, hits);
+  return Object.freeze(compiled.rules.map((rule, index) => Object.freeze({ rule: index, matched: hits.has(rule) })));
 }
