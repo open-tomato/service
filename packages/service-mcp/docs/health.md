@@ -5,7 +5,9 @@ the MCP transport in HTTP mode.
 
 - `buildHealthResponse(serviceId, clients)` reads each client's `status`:
   any `error` makes the whole response `error`, else any `starting` or
-  `degraded` makes it `degraded`, else it is `ok`.
+  `degraded` makes it `degraded`, else it is `ok`. An optional third
+  argument, a `ServiceIdentity`, is carried on the body as `identity`;
+  without it the body has no `identity` key.
 - `startHealthServer(config)` serves that response as JSON at
   `config.path`, `200` for `ok` and `degraded`, `503` for `error`, and
   `404` on every other path. It resolves once the server listens, with the
@@ -28,7 +30,8 @@ unhandled `error` event.
 ## How it is tested
 
 `tests/health.test.ts` covers `buildHealthResponse` for each status mix,
-then starts real servers on port `0` so no test names a fixed port. It
+with and without an identity (absent key without one; the given identity,
+other fields unchanged, with one), then starts real servers on port `0` so no test names a fixed port. It
 checks the `200`, `503` and `404` responses and the configured path, that
 port `0` resolves with the system's port, that a free asked port is used
 with no warning, that a port held by a real `node:net` server falls back to

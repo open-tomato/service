@@ -1,4 +1,4 @@
-import type { Logger, TypedClient } from '@open-tomato/service';
+import type { Logger, ServiceIdentity, TypedClient } from '@open-tomato/service';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import { createServer } from 'node:http';
@@ -16,6 +16,8 @@ export interface HealthResponse {
   serviceId: string;
   /** Per-client status, keyed by client name. */
   clients: Record<string, { status: string }>;
+  /** The service's identity, present only when one was passed to `buildHealthResponse`. */
+  identity?: ServiceIdentity;
 }
 
 /** The config key that sets the health port, named by a `PortInUseError`. */
@@ -67,6 +69,7 @@ export interface HealthServerConfig {
  *
  * @param serviceId - The unique identifier of the MCP service.
  * @param clients   - The array of managed `TypedClient` instances to inspect.
+ * @param identity  - Optional service identity; when given, the response carries it as `identity`.
  * @returns A `HealthResponse` object describing the aggregate and per-client health.
  *
  * @example
@@ -78,6 +81,7 @@ export interface HealthServerConfig {
 export function buildHealthResponse(
   serviceId: string,
   clients: TypedClient<unknown>[],
+  identity?: ServiceIdentity,
 ): HealthResponse {
   const clientStatuses = Object.fromEntries(
     clients.map(c => [c.name, { status: c.status as string }]),
@@ -90,7 +94,9 @@ export function buildHealthResponse(
     overallStatus = 'degraded';
   }
 
-  return { status: overallStatus, serviceId, clients: clientStatuses };
+  const response: HealthResponse = { status: overallStatus, serviceId, clients: clientStatuses };
+  if (identity !== undefined) response.identity = identity;
+  return response;
 }
 
 /** Answers one request: the health payload at `path`, `404` elsewhere. */

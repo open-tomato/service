@@ -1,5 +1,5 @@
 import type { HealthServerConfig, HealthServerHandle } from '../src/health.js';
-import type { TypedClient } from '@open-tomato/service';
+import type { ServiceIdentity, TypedClient } from '@open-tomato/service';
 import type { AddressInfo } from 'node:net';
 
 import { EventEmitter } from 'node:events';
@@ -48,6 +48,26 @@ describe('buildHealthResponse', () => {
     const result = buildHealthResponse('my-service', []);
     expect(result.status).toBe('ok');
     expect(result.clients).toEqual({});
+  });
+
+  it('carries no identity key when none is given', () => {
+    const result = buildHealthResponse('my-service', []);
+    expect('identity' in result).toBe(false);
+  });
+
+  it('carries the given identity and leaves the other fields unchanged', () => {
+    const identity: ServiceIdentity = {
+      version: '1.2.3',
+      revision: 'abc1234',
+      deployId: 'deploy-7',
+      instanceId: 'orders-1',
+      environment: 'test',
+    };
+    const clients = [makeClient('a', 'starting')];
+    const withIdentity = buildHealthResponse('my-service', clients, identity);
+    const without = buildHealthResponse('my-service', clients);
+    expect(withIdentity.identity).toEqual(identity);
+    expect({ ...withIdentity, identity: undefined }).toEqual(without);
   });
 });
 
