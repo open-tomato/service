@@ -364,8 +364,8 @@ console.log(toErrorResponse(new Error('db at db-primary.internal refused')));
 
 A server error never sends the error's own message, code or details, which
 can carry internal context, so the handler logs the error for those. To
-change what callers see, give the adapter your own `ErrorFormatter`, a
-function from the thrown value to `{ status, body }`.
+change what callers see, set `errors.format` in the config: a function from
+the thrown value to `{ status, body }`, the `ErrorFormatter` type.
 
 On the calling side, `parseApiError(response)` reads a failed `Response`
 into `{ code, message, details?, statusCode }`. It also reads a 1.x
@@ -382,6 +382,83 @@ status.
 | `ValidationError` | 422 | `VALIDATION_ERROR` |
 | `InternalError` | 500 | `INTERNAL_ERROR`; its details are dropped when `NODE_ENV` is `production` |
 | `AppError` | any | any, for a code of your own |
+
+### Reporting errors
+
+The `errors` config says what a service does with an error it answers. Every
+part is optional. With no `errors` config, the client gets the default body
+and one line is written per error.
+
+- **One developer, running locally.** No config. Errors are absorbed, the
+  client gets the default body, and one line is written per error.
+- **A team in staging and production.** `onError` sends only server errors
+  to the tracker, tagged with the trace id and the identity's revision as the
+  release.
+- **Many services of one group sharing a half-built server package.** Each
+  sets `throwOnError: true`. The wrapping code reports what the team wants,
+  reads `isEscalated` (or `escalated` on an `AppError`), and writes no second
+  line of its own.
+
+The config, smallest first:
+
+```ts
+import { toErrorResponse } from '@open-tomato/service';
+
+const tracker = {
+  capture(error: unknown, tags: Record<string, string>): void {
+    console.error('tracker', tags, error);
+  },
+};
+
+// 1. No config: absorbed errors and the default body.
+export const plain = { serviceId: 'orders' };
+
+// 2. Only server errors reach the tracker, tagged with the trace id and the release.
+export const tracked = {
+  serviceId: 'orders',
+  errors: {
+    onError: (error: unknown, ctx: { status: number; traceId?: string; identity?: { revision: string } }) => {
+      if (ctx.status < 500) return;
+      tracker.capture(error, {
+        traceId: ctx.traceId ?? 'none',
+        release: ctx.identity?.revision ?? 'unknown',
+      });
+    },
+  },
+};
+
+// 3. The team's own body: `errors.format` replaces the default one.
+export const formatted = {
+  serviceId: 'orders',
+  errors: {
+    format: (error: unknown) => {
+      const response = toErrorResponse(error);
+      if (response.status < 500) return response;
+      return { status: 500, body: { code: 'OOPS', message: 'Try again later.' } };
+    },
+  },
+};
+
+// 4. A wrapping package: the error is rethrown unchanged, marked as escalated.
+export const wrapped = { serviceId: 'orders', errors: { throwOnError: true } };
+```
+
+- **`onError` is called once per error**, after the error is formatted. A
+  promise it returns is not awaited, so a slow tracker never slows a
+  response. A throw or a rejection writes one `onError failed` line, and the
+  client still gets its answer.
+- **One line per error.** An absorbed 5xx is written at `error`, with the
+  body's message and the error under `err`. An absorbed 4xx is written at
+  `warn`. An escalated error is written at `warn`, with the message
+  `escalating as configured`.
+- **Escalated means rethrown unchanged.** The wrapping code gets back the
+  error the route threw, the same object. `isEscalated` reads `true` for an
+  object. A library's `TypeError` has no `escalated` field in its JSON, so
+  read `isEscalated` for it.
+- **A thrown string** escalates unmarked: `isEscalated` reads `false` for it,
+  since a string cannot be marked.
+- **A recovery that fails** writes two error lines, because they are two
+  faults.
 
 ## Logging
 
