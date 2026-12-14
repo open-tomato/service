@@ -43,6 +43,11 @@ and its own summary line; never grep the capture for `fail`, which appears
 in test fixtures. `check-types` includes test files, so an
 `@ts-expect-error` in a test is a real type assertion.
 
+A fixture's IP address comes from `192.0.2.0/24`, `198.51.100.0/24` or
+`203.0.113.0/24`, and its host name from under `example.com`, even where the
+real value is private: the pre-commit privacy hook refuses a private address,
+and the task blocks. `context/privacy.md` has the rule.
+
 ## Boundaries
 
 - `.rafa/plans/` and `.rafa/specs/` are gitignored on purpose and never
