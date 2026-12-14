@@ -157,7 +157,7 @@ export async function createService(config: ServiceConfig): Promise<ServiceHandl
   await resolved.register(app, ctx);
 
   // 5. Error handler — always last
-  app.use(createErrorHandler(logger, resolved.formatError));
+  app.use(createErrorHandler(logger, { errors: resolved.errors, formatError: resolved.formatError, identity }));
 
   // 6. Listen on the picked port, warn on a fallback, then log the banner
   const server = createServer(app);

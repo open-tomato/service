@@ -234,9 +234,10 @@ await createService({
 Anything else thrown goes through the core's `toErrorResponse`, which
 uses what the error carries and falls back to a generic message and code;
 the core's README has the full rule. Each error writes one log line
-through the service logger: a warning with the code for a `4xx`, and an
-error with the hidden name, code and stack for a `5xx`. To send a body of
-your own, set `formatError`; if it throws, the default rule answers
+through the service logger, with the error under `err` and the `status`
+and `code` it answered with: a warning for a `4xx`, and an error for a
+`5xx`, whose hidden name, message and stack stay in `err`. To send a body
+of your own, set `formatError`; if it throws, the default rule answers
 instead.
 
 ## The control plane
