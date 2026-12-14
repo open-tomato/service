@@ -1,3 +1,5 @@
+import type { ServiceIdentity } from '@open-tomato/service';
+
 /**
  * Configuration for the operator control plane.
  *
@@ -130,8 +132,10 @@ export type ControlStatusResponse = {
   status: string
   /** Service uptime in seconds since the HTTP server started accepting requests. */
   uptime: number
-  /** Service version read from `package.json` at startup. */
+  /** The identity's version: config `identity` or `version`, else the `package.json` version. */
   version: string
+  /** The service's identity, resolved once at start-up. */
+  identity: ServiceIdentity
   /** Per-dependency runtime status keyed by dependency name. */
   dependencies: Record<string, DependencyControlStatus>
   /** Per-client runtime status keyed by client name. */

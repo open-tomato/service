@@ -247,7 +247,7 @@ constant time.
 
 | Route | What it does |
 |---|---|
-| `GET /_control/status` | the service, its dependencies and clients |
+| `GET /_control/status` | the service, its identity, its dependencies and clients |
 | `GET /_control/dependencies` | each dependency's status and health detail |
 | `POST /_control/dependencies/:name/pause` | pauses a dependency that supports it |
 | `POST /_control/dependencies/:name/resume` | resumes it |

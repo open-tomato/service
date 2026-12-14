@@ -1,5 +1,5 @@
 import type { ControlConfig, ControlStatusResponse } from './types.js';
-import type { Dependency } from '@open-tomato/service';
+import type { Dependency, ServiceIdentity } from '@open-tomato/service';
 import type { Router as ExpressRouter } from 'express';
 
 import { Router } from 'express';
@@ -12,7 +12,6 @@ import {
   isRestartableDependency,
 } from './types.js';
 import { aggregateStatus, circuitBreakerState, errorMessage } from './utils.js';
-import { readServiceVersion } from './version.js';
 
 /**
  * Zod schema for the `:name` route parameter in dependency and client routes.
@@ -35,6 +34,8 @@ const nameParamSchema = z.string().min(1);
  * @param clients - Array of managed HTTP client `Dependency` instances.
  * @param config - Control plane configuration (`enabled`, `secret`).
  * @param serviceId - Unique identifier for this service, included in the status response.
+ * @param identity - The identity `createService` resolved at start-up; the status
+ *   response takes its `version` from it and returns it whole as `identity`.
  * @returns A configured Express `Router` that must be mounted at `/_control` in the
  *   host application.
  */
@@ -43,10 +44,10 @@ export function createControlRouter(
   clients: Dependency[],
   config: ControlConfig,
   serviceId: string,
+  identity: ServiceIdentity,
 ): ExpressRouter {
   const router = Router();
   const startTime = Date.now();
-  const version = readServiceVersion();
 
   router.use(controlEnabled(config.enabled));
   router.use(controlAuth(config.secret));
@@ -59,7 +60,8 @@ export function createControlRouter(
    *
    * `detail` is included per dependency when the dependency implements
    * `HealthDetailProvider`. `uptime` is measured in seconds from router
-   * creation time.
+   * creation time. `version` is the identity's version, and `identity` is the
+   * identity resolved at start-up.
    */
   router.get('/status', (_req, res) => {
     const dependenciesStatus: ControlStatusResponse['dependencies'] = {};
@@ -87,7 +89,8 @@ export function createControlRouter(
       serviceId,
       status: aggregateStatus(deps, clients),
       uptime: Math.floor((Date.now() - startTime) / 1000),
-      version,
+      version: identity.version,
+      identity,
       dependencies: dependenciesStatus,
       clients: clientsStatus,
     };
