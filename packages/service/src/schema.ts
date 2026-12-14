@@ -1,9 +1,11 @@
 import type { IdentityConfig, IdentityDetector } from './identity.js';
+import type { RequestLogConfig } from './request-log.js';
 import type { DependencyRecord } from './runtime.js';
 import type { Dependency } from './types.js';
 
 import { z } from 'zod';
 
+import { RequestLogConfigSchema } from './request-log.js';
 import { integerLikeKeyError } from './runtime.js';
 
 /** Whether `value` has the `Dependency` surface the runtime calls. */
@@ -87,6 +89,8 @@ export type ControlConfig = z.output<typeof ControlConfigSchema>;
  * - `stopTimeoutMs` — optional, 0 or more; `createRuntime` defaults it
  * - `identity` — optional `IdentityConfig` for `resolveIdentity`: fields set by hand and the
  *   detectors to run; a detector that is not a function is rejected
+ * - `requestLog` — optional `RequestLogConfig` for `requestHeaderFilter`: the headers a request's
+ *   log line keeps; header names are lowercased at parse
  *
  * @example
  * ```ts
@@ -101,6 +105,7 @@ export const BaseServiceConfigSchema: z.ZodObject<{
   control: z.ZodOptional<typeof ControlConfigSchema>;
   stopTimeoutMs: z.ZodOptional<z.ZodNumber>;
   identity: z.ZodOptional<z.ZodType<IdentityConfig, IdentityConfig>>;
+  requestLog: z.ZodOptional<z.ZodType<RequestLogConfig, RequestLogConfig>>;
 }, z.core.$strip> = z.object({
   serviceId: z.string().refine((value) => value.trim() !== '', { error: 'serviceId must be a non-empty string' }),
   version: z.string().min(1)
@@ -111,6 +116,7 @@ export const BaseServiceConfigSchema: z.ZodObject<{
   stopTimeoutMs: z.number().nonnegative()
     .optional(),
   identity: IdentityConfigSchema.optional(),
+  requestLog: RequestLogConfigSchema.optional(),
 });
 
 /** The base config as a caller writes it, defaults optional. */

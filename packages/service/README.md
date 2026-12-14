@@ -250,6 +250,7 @@ console.log(config.port, config.version); // 3000 'unknown'
 | `control` | none | `{ enabled, secret }`; the secret must be non-empty while `enabled` is true |
 | `stopTimeoutMs` | none, so `createRuntime` uses 10 000 | milliseconds each dependency gets to stop; 0 or more |
 | `identity` | none | an `IdentityConfig` for `resolveIdentity`: `version`, `revision`, `deployId`, `instanceId` and `environment` set by hand, and `detectors`, which must be functions |
+| `requestLog` | none | a `RequestLogConfig` for `requestHeaderFilter`: `headers.allow`, `headers.deny` and `headers.prefixes`, header names lowercased at parse |
 
 zod is the core's one dependency. It has no Node-only code, so the core
 still runs on the web-standard globals alone.

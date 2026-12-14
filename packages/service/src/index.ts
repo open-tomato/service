@@ -93,4 +93,12 @@ export {
   withFilter,
 } from './log-filter.js';
 export type { CompiledFilter, FilterAction, FilterRule, LogFilter } from './log-filter.js';
+
+export {
+  CREDENTIAL_HEADERS,
+  DEFAULT_REQUEST_HEADER_ALLOW,
+  RequestLogConfigSchema,
+  requestHeaderFilter,
+} from './request-log.js';
+export type { RequestLogConfig } from './request-log.js';
 export type { ServicePlugin } from './types.js';

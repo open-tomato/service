@@ -7,6 +7,7 @@ import type {
 } from './identity.js';
 import type { CircuitState } from './index.js';
 import type { CompiledFilter, FilterAction, FilterRule, LogFilter } from './log-filter.js';
+import type { RequestLogConfig } from './request-log.js';
 
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
@@ -29,6 +30,12 @@ import {
 } from './log-filter.js';
 import { DOMAIN_FIELD, ENTRY_AT_FIELD, inDomain, isTraceId, SCOPE_FIELD, scoped, STEP_FIELD, TRACE_ID_FIELD, TRACE_ID_PATTERN } from './logger.js';
 import { pickPort, PORT_FALLBACK_RANGE, PortInUseError } from './ports.js';
+import {
+  CREDENTIAL_HEADERS,
+  DEFAULT_REQUEST_HEADER_ALLOW,
+  requestHeaderFilter,
+  RequestLogConfigSchema,
+} from './request-log.js';
 import { withRetry } from './retry.js';
 import { createRuntime } from './runtime.js';
 import { BaseServiceConfigSchema, ControlConfigSchema } from './schema.js';
@@ -131,6 +138,17 @@ describe('public exports', () => {
     expectTypeOf<core.FilterRule>().toEqualTypeOf<FilterRule>();
     expectTypeOf<core.LogFilter>().toEqualTypeOf<LogFilter>();
     expectTypeOf<core.CompiledFilter>().toEqualTypeOf<CompiledFilter>();
+  });
+
+  it('exports the request log config and header filter', () => {
+    expect(core.RequestLogConfigSchema).toBe(RequestLogConfigSchema);
+    expect(core.requestHeaderFilter).toBe(requestHeaderFilter);
+    expect(core.DEFAULT_REQUEST_HEADER_ALLOW).toBe(DEFAULT_REQUEST_HEADER_ALLOW);
+    expect(core.CREDENTIAL_HEADERS).toBe(CREDENTIAL_HEADERS);
+  });
+
+  it('exports the RequestLogConfig type', () => {
+    expectTypeOf<core.RequestLogConfig>().toEqualTypeOf<RequestLogConfig>();
   });
 
   it('exports the CircuitState type', () => {
