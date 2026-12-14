@@ -3,6 +3,7 @@ import type { ServiceContext } from './types.js';
 import type { Dependency, ErrorFormatter, IdentityConfig, ServicePlugin } from '@open-tomato/service';
 import type { Application } from 'express';
 
+import { ErrorsConfigSchema } from '@open-tomato/service';
 import { z } from 'zod';
 
 /**
@@ -45,6 +46,7 @@ export const ServiceConfigSchema: z.ZodObject<{
     ServicePlugin<{ app: Application } & ServiceContext>[],
     ServicePlugin<{ app: Application } & ServiceContext>[]
   >>;
+  errors: z.ZodOptional<typeof ErrorsConfigSchema>;
   formatError: z.ZodOptional<z.ZodCustom<ErrorFormatter, ErrorFormatter>>;
   control: z.ZodOptional<z.ZodType<ControlConfig>>;
 }, z.core.$strip> = z.object({
@@ -155,9 +157,17 @@ export const ServiceConfigSchema: z.ZodObject<{
    */
   plugins: z.custom<ServicePlugin<{ app: Application } & ServiceContext>[]>().default(() => []),
   /**
+   * How errors are reported: the `onError` hook, the `format` formatter and
+   * `throwOnError`, validated by the core's `ErrorsConfigSchema`.
+   */
+  errors: ErrorsConfigSchema.optional(),
+  /**
    * Turns anything a route throws into the status and body the error
    * handler answers with. When omitted, the core's `toErrorResponse` is
    * used, which answers `{ code, message, details? }`.
+   *
+   * The alias of `errors.format`, which wins when both are set; this field
+   * goes in the next major.
    */
   formatError: z.custom<ErrorFormatter>((value) => typeof value === 'function', {
     error: 'formatError must be a function',
