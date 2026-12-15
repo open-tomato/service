@@ -81,6 +81,22 @@ export interface Dependency {
   healthDetail?(): Record<string, unknown>;
 
   /**
+   * Optional probe of whether the dependency still works after its start.
+   * Resolves when it works and rejects when it does not. A health runner
+   * holds the verdict: a check never changes `status`.
+   *
+   * @param signal - Aborts when the check outlasts its timeout; a check that
+   *   honours it gives back what it holds, such as a pool connection.
+   */
+  check?(signal: AbortSignal): Promise<void>;
+
+  /**
+   * Whether this dependency counts towards readiness. Unset means it counts
+   * for a dependency and does not for an HTTP client.
+   */
+  readonly required?: boolean;
+
+  /**
    * Arbitrary key/value metadata attached to this dependency instance.
    * Useful for surfacing connection targets, version strings, or other
    * diagnostic information without coupling consumers to implementation details.
@@ -365,4 +381,19 @@ export interface HttpClientOpts {
    * Omit to use the default threshold-5 / 30 s-timeout policy.
    */
   circuitBreaker?: CircuitBreakerConfig;
+
+  /**
+   * Optional probe of the peer, such as a `fetch` of its ready route that
+   * rejects on any answer but a 2xx. It runs outside the retry and the
+   * circuit breaker, so it runs in every breaker state.
+   *
+   * @param signal - Aborts when the check outlasts its timeout.
+   */
+  check?(signal: AbortSignal): Promise<void>;
+
+  /**
+   * Whether this client counts towards readiness. Unset means it does not:
+   * mark only an essential peer `true`.
+   */
+  required?: boolean;
 }

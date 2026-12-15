@@ -20,6 +20,27 @@ function requireName(opts: HttpClientOpts | undefined): string {
 }
 
 /**
+ * The optional `check` and `required` members of the client's `Dependency`
+ * surface, each present only when `opts` sets it, so a client given neither
+ * forwards those names to the wrapped client exactly as before. `check` is
+ * served as given, outside the retry and the circuit breaker, so it runs in
+ * every breaker state. Both are read through the Proxy, which serves the
+ * `Dependency` surface first, so an assignment to `required` on the client
+ * never changes what it reads.
+ */
+function dependencyOptions(opts: HttpClientOpts): Pick<Dependency, 'check' | 'required'> {
+  const { check, required } = opts;
+  return {
+    ...(check !== undefined && {
+      check(signal: AbortSignal): Promise<void> {
+        return check(signal);
+      },
+    }),
+    ...(required !== undefined && { required }),
+  };
+}
+
+/**
  * Wraps an HTTP client (or any SDK instance) of type `T` in a `Proxy` that
  * transparently applies retry logic and circuit-breaker protection to every
  * method call, and exposes the standard {@link Dependency} lifecycle surface
@@ -111,6 +132,8 @@ export function createHttpClient<T extends object>(
     async stop(): Promise<void> {
       stopped = true;
     },
+
+    ...dependencyOptions(opts),
   };
 
   return new Proxy(client, {
@@ -118,7 +141,8 @@ export function createHttpClient<T extends object>(
      * Intercepts property access on the wrapped client.
      *
      * - Properties that exist on the `Dependency` surface (`name`, `status`,
-     *   `start`, `stop`, `healthCheck`, `metadata`) are served from the
+     *   `start`, `stop`, and `check` and `required` when `opts` sets them)
+     *   are served from the
      *   internal `dependency` object so the lifecycle contract is always
      *   available regardless of whether the underlying client defines the
      *   same properties.

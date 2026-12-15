@@ -51,6 +51,21 @@ export interface CreateDependencyOpts {
   healthDetail?(): Record<string, unknown>;
 
   /**
+   * Optional probe of whether the dependency still works after its start,
+   * such as a database's `select 1`. Resolve when it works; reject when it
+   * does not, with the driver's fault code only, never its message. The
+   * check never changes `status`.
+   *
+   * @param signal - Aborts when the check outlasts its timeout.
+   */
+  check?(signal: AbortSignal): Promise<void>;
+
+  /**
+   * Whether the dependency counts towards readiness. Unset means it counts.
+   */
+  required?: boolean;
+
+  /**
    * Arbitrary diagnostic metadata attached to the dependency instance.
    */
   metadata?: Record<string, unknown>;
@@ -187,6 +202,10 @@ export function createDependency<T = void>(
       return opts.metadata;
     },
 
+    get required(): boolean | undefined {
+      return opts.required;
+    },
+
     async start(): Promise<void> {
       transition('starting');
       try {
@@ -244,6 +263,12 @@ export function createDependency<T = void>(
     ...(opts.healthDetail !== undefined && {
       healthDetail(): Record<string, unknown> {
         return opts.healthDetail!();
+      },
+    }),
+
+    ...(opts.check !== undefined && {
+      check(signal: AbortSignal): Promise<void> {
+        return opts.check!(signal);
       },
     }),
 
