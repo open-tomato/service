@@ -10,7 +10,7 @@ import { ConfigError } from '../src/config.js';
 import { greetings } from '../src/db/schema.js';
 import { createServiceLogger } from '../src/service/logger.js';
 
-import { faultCode, MIGRATIONS_FOLDER, readDatabaseUrl, runMigrate, UNKNOWN_FAULT } from './migrate.js';
+import { MIGRATIONS_FOLDER, readDatabaseUrl, runMigrate } from './migrate.js';
 
 const DATABASE_URL = 'postgres://fake-user:fake-password-abcd@example.com:5432/hello';
 
@@ -29,27 +29,6 @@ describe('readDatabaseUrl', () => {
     expect(() => readDatabaseUrl({})).toThrow(ConfigError);
     const bad = 'mysql://fake-user:fake-password-abcd@example.com/hello';
     expect(() => readDatabaseUrl({ DATABASE_URL: bad })).toThrow('invalid env: DATABASE_URL');
-  });
-});
-
-describe('faultCode', () => {
-  it('reads the driver code on the error itself', () => {
-    expect(faultCode(Object.assign(new Error('connect'), { code: 'ECONNREFUSED' }))).toBe('ECONNREFUSED');
-  });
-
-  it('follows the cause of a wrapping error that has no code', () => {
-    const driver = Object.assign(new Error('password authentication failed'), { code: '28P01' });
-    expect(faultCode(new Error('Failed query', { cause: driver }))).toBe('28P01');
-  });
-
-  it('answers unknown for a codeless error, a non-object and a cause cycle', () => {
-    const cyclic: { cause?: unknown } = {};
-    cyclic.cause = cyclic;
-
-    expect(faultCode(new Error('no code'))).toBe(UNKNOWN_FAULT);
-    expect(faultCode('a string')).toBe(UNKNOWN_FAULT);
-    expect(faultCode({ code: '' })).toBe(UNKNOWN_FAULT);
-    expect(faultCode(cyclic)).toBe(UNKNOWN_FAULT);
   });
 });
 

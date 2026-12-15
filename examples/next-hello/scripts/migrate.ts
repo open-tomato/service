@@ -9,12 +9,10 @@ import postgres from 'postgres';
 
 import { ConfigError, ServiceConfigSchema } from '../src/config.js';
 import { createServiceLogger, workflowLogger } from '../src/service/logger.js';
+import { faultCode } from '../src/service/postgres.js';
 
 /** The drizzle-kit output this script applies, beside `scripts/`. */
 export const MIGRATIONS_FOLDER = join(import.meta.dirname, '..', 'drizzle');
-
-/** The code logged for a failure that carries none of its own. */
-export const UNKNOWN_FAULT = 'unknown';
 
 /** Applies the migrations in `migrationsFolder` to the database at `databaseUrl`. */
 export type ApplyMigrations = (databaseUrl: string, migrationsFolder: string, logger: Logger) => Promise<void>;
@@ -41,35 +39,6 @@ export function readDatabaseUrl(env: ConfigEnv): string {
     throw new ConfigError(['DATABASE_URL']);
   }
   return result.data;
-}
-
-/** How many `cause` links {@link faultCode} follows before it gives up. */
-const MAX_CAUSE_DEPTH = 5;
-
-/**
- * The fault code of a failure: postgres.js's `code` (a SQLSTATE, or a
- * socket's code such as `ECONNREFUSED`), or {@link UNKNOWN_FAULT}. drizzle
- * wraps a driver error in its own, which has no code, so the code is read
- * from the first error along the `cause` chain that has one. A driver's
- * message can carry the connection's address, so only the code is logged.
- */
-export function faultCode(error: unknown): string {
-  let current = error;
-  for (let depth = 0; depth <= MAX_CAUSE_DEPTH; depth += 1) {
-    if (typeof current !== 'object' || current === null) {
-      return UNKNOWN_FAULT;
-    }
-    const code = 'code' in current
-      ? current.code
-      : undefined;
-    if (typeof code === 'string' && code !== '') {
-      return code;
-    }
-    current = 'cause' in current
-      ? current.cause
-      : undefined;
-  }
-  return UNKNOWN_FAULT;
 }
 
 /**
