@@ -35,11 +35,12 @@ module copy finds the same runtime.
 1. **One Next.js app calling one HTTP API, with retry and a breaker.** Use
    the core and a lazy start. The quotes client in
    `src/service/quotes-client.ts` is this case: `createHttpClient` wraps a
-   plain client, each call retries three times with exponential backoff and
-   jitter, and a breaker opens after five failed calls. Set `START_MODE=lazy`
-   and nothing starts until the first request. An app with no database can
-   drop `instrumentation.ts` and the Postgres dependency; this example keeps
-   both, so one recipe covers every case below.
+   plain client, each call makes up to three attempts with exponential
+   backoff and jitter between them, and a breaker opens after five failed
+   calls. Set `START_MODE=lazy` and nothing starts until the first request.
+   An app with no database can drop `instrumentation.ts` and the Postgres
+   dependency; this example keeps both, so one recipe covers every case
+   below.
 2. **A database pool started at boot.** Use an eager start: `register()` in
    `instrumentation.ts` awaits `ensureStarted()`, so the pool is up before
    the first request. This is the default, `START_MODE=eager`.
