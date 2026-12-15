@@ -125,4 +125,17 @@ export default [
       'import/no-unresolved': ['error', { ignore: ['^bun:', '^@open-tomato/service', ...NEXT_EXAMPLE_PACKAGES] }],
     },
   },
+  {
+    // The `/next` skill's fences hold verbatim copies of the example's files
+    // and templates of them. Their relative imports point into the app the
+    // skill writes, not at this directory, so `import/no-unresolved` cannot
+    // judge them; and `import/order` classifies `@open-tomato/service` as
+    // internal in a fence and crashes ESLint 10's plugin on the fix. The
+    // example's own lint and `check-types` cover the files they copy.
+    files: [`${NEXT_EXAMPLE}/.claude/**/*.md/*.ts`, `${NEXT_EXAMPLE}/.claude/**/*.md/*.js`],
+    rules: {
+      'import/no-unresolved': 'off',
+      'import/order': 'off',
+    },
+  },
 ];
