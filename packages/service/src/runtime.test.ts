@@ -274,11 +274,11 @@ describe('createRuntime — health', () => {
   it('follows the runtime through start and stop', async () => {
     const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db: tracked('db', []) } });
 
-    expect(runtime.health()).toEqual({ status: 'degraded', dependencies: { db: 'stopped' } });
+    expect(runtime.health()).toEqual({ status: 'degraded', ready: true, dependencies: { db: 'stopped' } });
     await runtime.ensureStarted();
-    expect(runtime.health()).toEqual({ status: 'ok', dependencies: { db: 'running' } });
+    expect(runtime.health()).toEqual({ status: 'ok', ready: true, dependencies: { db: 'running' } });
     await runtime.stop();
-    expect(runtime.health()).toEqual({ status: 'error', dependencies: { db: 'stopped' } });
+    expect(runtime.health()).toEqual({ status: 'error', ready: false, dependencies: { db: 'stopped' } });
   });
 });
 

@@ -166,7 +166,7 @@ const report = aggregateHealth([
   { name: 'db', status: 'running' },
   { name: 'inventory', status: 'degraded' },
 ], { started: true });
-// { status: 'degraded', dependencies: { db: 'running', inventory: 'degraded' } }
+// { status: 'degraded', ready: true, dependencies: { db: 'running', inventory: 'degraded' } }
 
 console.log(HEALTH_HTTP_STATUS[report.status]); // 200
 ```
