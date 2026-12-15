@@ -12,9 +12,11 @@ import { spawn } from 'node:child_process';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { DEBUG_MESSAGE, INFO_MESSAGE, TOOL_NAME, TOOL_RESULT } from './fixtures/stdio-constants.js';
+import { CALL_MESSAGE, CALL_TOOL_NAME, DEBUG_MESSAGE, INFO_MESSAGE, TOOL_NAME, TOOL_RESULT } from './fixtures/stdio-constants.js';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/stdio-server.ts', import.meta.url));
 const REGISTER_HOOK = fileURLToPath(new URL('./fixtures/register-ts-resolve.mjs', import.meta.url));
@@ -138,5 +140,74 @@ describe('createMCP over stdio — log output', () => {
   it('keeps the debug and info lines out of stdout', () => {
     expect(stdout).not.toContain(DEBUG_MESSAGE);
     expect(stdout).not.toContain(INFO_MESSAGE);
+  });
+});
+
+describe('createMCP over stdio — tool call records', () => {
+  const records: Record<string, unknown>[] = [];
+  const streamErrors: Error[] = [];
+  let stderrText = '';
+  let client: Client;
+
+  beforeAll(async () => {
+    const env: Record<string, string> = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (value !== undefined) env[key] = value;
+    }
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [...STRIP_TYPES_FLAGS, '--import', REGISTER_HOOK, FIXTURE],
+      env: { ...env, MCP_TRANSPORT: 'stdio', LOG_LEVEL: 'debug', LOG_FORMAT: 'json', NODE_ENV: 'test' },
+      stderr: 'pipe',
+    });
+    transport.stderr?.on('data', (chunk: Buffer | string) => {
+      stderrText += chunk.toString();
+    });
+    client = new Client({ name: 'stdio-calls-test', version: '1.0.0' });
+    client.onerror = (error) => {
+      streamErrors.push(error);
+    };
+    await client.connect(transport);
+    await client.callTool({ name: CALL_TOOL_NAME, arguments: {} });
+    const deadline = Date.now() + EXCHANGE_TIMEOUT_MS;
+    while (!stderrText.includes(`tool ${CALL_TOOL_NAME} \u2192 ok`) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    for (const line of stderrText.split('\n')) {
+      if (!line.trim().startsWith('{')) continue;
+      records.push(JSON.parse(line) as Record<string, unknown>);
+    }
+  }, EXCHANGE_TIMEOUT_MS * 2);
+
+  afterAll(async () => {
+    await client.close();
+  });
+
+  function callRecords(): Record<string, unknown>[] {
+    const entry = records.find(r => r['msg'] === `tool ${CALL_TOOL_NAME} called`);
+    return records.filter(r => r['traceId'] !== undefined && r['traceId'] === entry?.['traceId']);
+  }
+
+  it('carries no log record on stdout', () => {
+    // The client transport reports every stdout line it cannot parse as JSON-RPC.
+    expect(streamErrors).toEqual([]);
+  });
+
+  it('writes no sessionId on any record of the call', () => {
+    const own = callRecords();
+
+    expect(own.length).toBe(3);
+    for (const record of own) {
+      expect(record).not.toHaveProperty('sessionId');
+    }
+  });
+
+  it('writes the entry, the tool and the closing record under one traceId', () => {
+    const messages = callRecords().map(r => r['msg']);
+
+    expect(messages).toHaveLength(3);
+    expect(messages[0]).toBe(`tool ${CALL_TOOL_NAME} called`);
+    expect(messages[1]).toBe(CALL_MESSAGE);
+    expect(messages[2]).toMatch(new RegExp(`^tool ${CALL_TOOL_NAME} \u2192 ok \\d+ms$`));
   });
 });

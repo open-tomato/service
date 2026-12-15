@@ -15,15 +15,13 @@ import { createControlRouter } from './control/routes.js';
  * @param app - Express application instance
  * @param config - Resolved service configuration
  * @param _logger - Service logger instance
- * @param _ctx - Service context containing deps and other runtime handles
+ * @param ctx - Service context; its `identity` feeds the `/_control/status` response
  */
 export function mountBuiltinRoutes(
   app: Application,
   config: ResolvedServiceConfig,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   _logger: Logger,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  _ctx: ServiceContext,
+  ctx: ServiceContext,
 ): void {
   app.get('/health', (_req, res) => {
     const allDeps = [...config.dependencies, ...config.clients];
@@ -41,6 +39,7 @@ export function mountBuiltinRoutes(
       config.clients,
       config.control,
       config.serviceId,
+      ctx.identity,
     ));
   }
 }

@@ -4,7 +4,7 @@ import type { PickedPort, Logger, TypedClient } from '@open-tomato/service';
 
 import { createServer } from 'node:http';
 
-import { logStarted } from '@open-tomato/service';
+import { logStarted, resolveIdentity } from '@open-tomato/service';
 import { createLogger } from '@open-tomato/service-logger';
 import express from 'express';
 
@@ -58,25 +58,30 @@ function warnOnFallback(logger: Logger, pick: PickedPort): void {
  *
  * **Startup sequence:**
  * 1. Parse and validate `config` with Zod — throws on invalid input.
- * 2. Start each dependency in array order. If any `start()` rejects,
+ * 2. Resolve the service's identity once with the core's `resolveIdentity`,
+ *    from `config.identity`, with `config.version`, else the `package.json`
+ *    version, as the fallback version. The service logger is then a child
+ *    binding `instanceId`, so every later line carries it.
+ * 3. Start each dependency in array order. If any `start()` rejects,
  *    the factory aborts: in test mode (`NODE_ENV=test`) the error is
  *    re-thrown; in production `process.exit(1)` is called.
- * 3. Apply the standard middleware stack (helmet, cors, body parser, rate-limit, pino-http).
- * 4. Build the {@link ServiceContext} (logger, auth middleware, dep/client accessors).
- * 5. Mount built-in routes (`GET /health`).
- * 6. Apply plugins in array order.
- * 7. Call `config.register(app, ctx)` to mount service-specific routes.
- * 8. Attach the error handler as the last middleware.
- * 9. Settle the port: `config.port`, else `PORT`, else 3000, and the
+ * 4. Apply the standard middleware stack (helmet, cors, body parser, rate-limit, pino-http).
+ * 5. Build the {@link ServiceContext} (logger, identity, auth middleware, dep/client accessors).
+ * 6. Mount built-in routes (`GET /health`).
+ * 7. Apply plugins in array order.
+ * 8. Call `config.register(app, ctx)` to mount service-specific routes.
+ * 9. Attach the error handler as the last middleware.
+ * 10. Settle the port: `config.port`, else `PORT`, else 3000, and the
  *    strict flag: `config.strictPort`, else `PORT_STRICT`, else `false`.
- * 10. Probe the port and listen on it. A taken port under the strict flag
+ * 11. Probe the port and listen on it. A taken port under the strict flag
  *    rejects with `PortInUseError`; otherwise the first free port of the
  *    next 20 is used, and a `warn` record naming the taken port, the port
  *    used and `strictPort` is logged before listening.
- * 11. Once listening, log the `started` banner: `service`, `version`,
+ * 12. Once listening, log the `started` banner: `service`, the identity's
+ *    `version`, `revision`, `deployId` and `environment` (each when set),
  *    `transport: 'http'`, the bound `url`, `features`, and `fallbackPort`
  *    (the taken port) when the port fell back.
- * 12. Register SIGTERM/SIGINT shutdown handlers (skipped in test mode).
+ * 13. Register SIGTERM/SIGINT shutdown handlers (skipped in test mode).
  *
  * **Test-mode behaviour:**
  * When `NODE_ENV=test` and neither `config.port` nor `PORT` names a port,
@@ -86,7 +91,7 @@ function warnOnFallback(logger: Logger, pick: PickedPort): void {
  *
  * @param config - Service configuration. See {@link ServiceConfig} for all options.
  * @returns A {@link ServiceHandle} containing the Express `app`, the bound `port`
- *   and `url`, and a `stop()` method that gracefully shuts down the server and
+ *   and `url`, the resolved `identity`, and a `stop()` method that gracefully shuts down the server and
  *   stops all dependencies in reverse order.
  * @throws {PortInUseError} If the port is taken under the strict flag, or every
  *   port of the fallback range is taken.
@@ -103,7 +108,13 @@ function warnOnFallback(logger: Logger, pick: PickedPort): void {
  */
 export async function createService(config: ServiceConfig): Promise<ServiceHandle> {
   const resolved = ServiceConfigSchema.parse(config);
-  const logger = createLogger(resolved.serviceId);
+  const rootLogger = createLogger(resolved.serviceId);
+  const identity = await resolveIdentity({
+    config: resolved.identity,
+    fallbackVersion: resolved.version ?? readServiceVersion(),
+    logger: rootLogger,
+  });
+  const logger = rootLogger.child({ instanceId: identity.instanceId });
 
   // 1. Start dependencies — abort on first failure
   for (const dep of resolved.dependencies) {
@@ -122,6 +133,7 @@ export async function createService(config: ServiceConfig): Promise<ServiceHandl
 
   const ctx: ServiceContext = {
     logger,
+    identity,
     requireAuth: resolved.auth
       ? buildRequireAuth(resolved.auth.introspectUrl, logger, resolved.auth.introspectSecret)
       : passthroughMiddleware,
@@ -145,7 +157,7 @@ export async function createService(config: ServiceConfig): Promise<ServiceHandl
   await resolved.register(app, ctx);
 
   // 5. Error handler — always last
-  app.use(createErrorHandler(logger, resolved.formatError));
+  app.use(createErrorHandler(logger, { errors: resolved.errors, formatError: resolved.formatError, identity }));
 
   // 6. Listen on the picked port, warn on a fallback, then log the banner
   const server = createServer(app);
@@ -155,7 +167,8 @@ export async function createService(config: ServiceConfig): Promise<ServiceHandl
   });
   const url = `http://localhost:${picked.port}`;
   logStarted(logger, {
-    version: readServiceVersion(),
+    version: identity.version,
+    identity,
     transport: 'http',
     url,
     features: resolved.features,
@@ -173,6 +186,7 @@ export async function createService(config: ServiceConfig): Promise<ServiceHandl
     app,
     port: picked.port,
     url,
+    identity,
     stop: () => gracefulStop(server, resolved.dependencies, logger, resolved.shutdown?.drainTimeout ?? 10_000),
   };
 }

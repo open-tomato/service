@@ -149,13 +149,35 @@ async function startAll(entries: readonly Dependency[], timeoutMs: number, logge
   }
 }
 
+/** A key JavaScript treats as an array index, and so orders before every other key. */
+const INTEGER_LIKE_KEY = /^(0|[1-9][0-9]*)$/;
+
+/**
+ * The refusal of an integer-like key in a dependency or client record, or `undefined` when it
+ * has none. JavaScript orders such keys before every other key, so the start order would not be
+ * the order they were written in.
+ *
+ * @param field - The record's name, as the message gives it: `"dependencies"` or `"clients"`.
+ * @param record - The record whose keys are checked.
+ * @returns The message naming the first integer-like key, or `undefined`.
+ */
+export function integerLikeKeyError(field: 'dependencies' | 'clients', record: object): string | undefined {
+  const key = Object.keys(record).find((candidate) => INTEGER_LIKE_KEY.test(candidate));
+  if (key === undefined) return undefined;
+  return `${field} key "${key}" is integer-like, and JavaScript would start it before every other key; use a key that is not a whole number`;
+}
+
 /** Checks the options that would make a runtime misbehave later. */
-function validate(serviceId: string, entries: readonly Dependency[], stopTimeoutMs: number): void {
+function validate(serviceId: string, records: { dependencies: object; clients: object }, entries: readonly Dependency[], stopTimeoutMs: number): void {
   if (typeof serviceId !== 'string' || serviceId.trim() === '') {
     throw new TypeError('createRuntime: serviceId must be a non-empty string');
   }
   if (!Number.isFinite(stopTimeoutMs) || stopTimeoutMs < 0) {
     throw new TypeError('createRuntime: stopTimeoutMs must be a finite number, 0 or more');
+  }
+  for (const field of ['dependencies', 'clients'] as const) {
+    const message = integerLikeKeyError(field, records[field]);
+    if (message !== undefined) throw new TypeError(`createRuntime: ${message}`);
   }
   const names = new Set<string>();
   for (const { name } of entries) {
@@ -179,7 +201,9 @@ function validate(serviceId: string, entries: readonly Dependency[], stopTimeout
  *   and the per-dependency stop timeout.
  * @returns The runtime, in state `"idle"`.
  * @throws {TypeError} When `serviceId` is blank, `stopTimeoutMs` is negative
- *   or not finite, or two dependencies or clients share a name.
+ *   or not finite, a dependency or client key is integer-like (`"1"`), which
+ *   JavaScript would start before every other key, or two dependencies or
+ *   clients share a name.
  *
  * @example
  * ```ts
@@ -201,7 +225,7 @@ export function createRuntime<
   const clients = Object.freeze({ ...options.clients }) as C;
   const entries: readonly Dependency[] = [...Object.values(deps), ...Object.values(clients)];
   const stopTimeoutMs = options.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
-  validate(options.serviceId, entries, stopTimeoutMs);
+  validate(options.serviceId, { dependencies: deps, clients }, entries, stopTimeoutMs);
   const logger = options.logger ?? createConsoleLogger(options.serviceId);
 
   let state: RuntimeState = 'idle';

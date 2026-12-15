@@ -43,12 +43,15 @@ export {
   ValidationError,
 } from './errors.js';
 export type { ErrorBody, FieldError } from './errors.js';
+export { isEscalated } from './escalation.js';
 export { toErrorResponse, zodToValidationError } from './error-response.js';
 export type { ErrorFormatter, ErrorResponse } from './error-response.js';
+export { reportError } from './report-error.js';
+export type { ErrorContext, ErrorsConfig, ReportOutcome } from './report-error.js';
 export { isErrorBody, parseApiError } from './error-client.js';
 export type { ApiError } from './error-client.js';
 
-export { BaseServiceConfigSchema, ControlConfigSchema } from './schema.js';
+export { BaseServiceConfigSchema, ControlConfigSchema, ErrorsConfigSchema } from './schema.js';
 export type { BaseServiceConfig, ControlConfig, ResolvedBaseServiceConfig } from './schema.js';
 
 export { pickPort, PORT_FALLBACK_RANGE, PortInUseError } from './ports.js';
@@ -57,12 +60,22 @@ export type { PickedPort, PickPortOptions, PortRange } from './ports.js';
 export { logStarted, STARTED_MESSAGE } from './banner.js';
 export type { BannerFeatureValue, StartupBanner } from './banner.js';
 
+export { resolveIdentity } from './identity.js';
+export type {
+  IdentityConfig,
+  IdentityDetector,
+  IdentityFields,
+  ResolveIdentityOptions,
+  ServiceIdentity,
+} from './identity.js';
+
 export { aggregateHealth, HEALTH_HTTP_STATUS } from './health.js';
 export type { AggregateHealthOptions, HealthReport, HealthStatus } from './health.js';
 
 export {
   createConsoleLogger,
   DOMAIN_FIELD,
+  ENTRY_AT_FIELD,
   inDomain,
   isTraceId,
   SCOPE_FIELD,
@@ -72,4 +85,23 @@ export {
   TRACE_ID_PATTERN,
 } from './logger.js';
 export type { ConsoleLoggerOptions, LogBreadcrumb, Logger, LogLevel, LogSink } from './logger.js';
+
+export {
+  applyFilter,
+  applyToMessage,
+  compileFilter,
+  explainFilter,
+  REDACTED,
+  stackFilters,
+  withFilter,
+} from './log-filter.js';
+export type { CompiledFilter, FilterAction, FilterRule, LogFilter } from './log-filter.js';
+
+export {
+  CREDENTIAL_HEADERS,
+  DEFAULT_REQUEST_HEADER_ALLOW,
+  RequestLogConfigSchema,
+  requestHeaderFilter,
+} from './request-log.js';
+export type { RequestLogConfig } from './request-log.js';
 export type { ServicePlugin } from './types.js';

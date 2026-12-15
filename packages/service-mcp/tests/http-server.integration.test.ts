@@ -2,7 +2,7 @@
  * Integration tests for createMCP HTTP server.
  *
  * Covers:
- * - Health endpoint returns ok status with no clients
+ * - Health endpoint returns ok status with no clients, and the resolved identity
  * - Health server stops accepting connections after handle.stop()
  */
 import type { MCPHandle } from '../src/types.js';
@@ -73,8 +73,9 @@ describe('createMCP — HTTP server integration', () => {
 
     const res = await fetch(`http://localhost:${HEALTH_PORT}${HEALTH_PATH}`);
     const body = await res.json() as unknown;
+    const { identity } = await handle.ready();
 
-    expect(body).toEqual({ status: 'ok', serviceId: SERVICE_ID, clients: {} });
+    expect(body).toEqual({ status: 'ok', serviceId: SERVICE_ID, clients: {}, identity });
   });
 
   it('stops accepting connections after handle.stop()', async () => {

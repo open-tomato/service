@@ -8,7 +8,7 @@
  * us verify state transitions across multiple sequential requests.
  */
 
-import type { Dependency } from '@open-tomato/service';
+import type { Dependency, ServiceIdentity } from '@open-tomato/service';
 
 import express from 'express';
 import request from 'supertest';
@@ -17,6 +17,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { createControlRouter } from './routes.js';
 
 const SECRET = 'int-secret';
+
+const IDENTITY: ServiceIdentity = Object.freeze({
+  version: '3.2.1',
+  revision: 'feedbeef',
+  instanceId: 'int-instance',
+});
 
 /**
  * Creates a stateful dependency stub whose `status` property reflects live
@@ -51,7 +57,7 @@ function makeApp(deps: Dependency[], clients: Dependency[] = []) {
   const app = express();
   app.use(
     '/_control',
-    createControlRouter(deps, clients, { enabled: true, secret: SECRET }, 'int-service'),
+    createControlRouter(deps, clients, { enabled: true, secret: SECRET }, 'int-service', IDENTITY),
   );
   return app;
 }
@@ -75,7 +81,8 @@ describe('GET /_control/status — integration', () => {
     expect(res.headers['content-type']).toMatch(/application\/json/);
     expect(res.body).toMatchObject({
       serviceId: 'int-service',
-      version: expect.stringMatching(/^\d+\.\d+\.\d+/),
+      version: '3.2.1',
+      identity: { version: '3.2.1', revision: 'feedbeef', instanceId: 'int-instance' },
       status: 'degraded',
       dependencies: {
         db: { status: 'running' },

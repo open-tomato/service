@@ -12,7 +12,7 @@ that cover only that module.
 
 Read `AGENTS.md` before touching anything. Each package lives at
 `packages/<name>/` with `src/<module>.ts`, tests beside it as
-`src/<module>.test.ts` or under `tests/`, and one entry `src/index.ts`. The
+`src/<module>.test.ts` or under `tests/`, and a main entry `src/index.ts`. The
 `package-authoring` skill has the manifest, build and import rules.
 
 ## What this repo expects of an implementation
@@ -42,6 +42,15 @@ Run `bun run gates` before reporting done and read each gate's exit code
 and its own summary line; never grep the capture for `fail`, which appears
 in test fixtures. `check-types` includes test files, so an
 `@ts-expect-error` in a test is a real type assertion.
+
+A fixture's IP address comes from `192.0.2.0/24`, `198.51.100.0/24` or
+`203.0.113.0/24`, and its host name from under `example.com`, even where the
+real value is private: the pre-commit privacy hook refuses a private address,
+and the task blocks. A fixture's token, key, password, cookie or
+`Authorization` value is plainly fake and low in entropy, such as
+`fake-token-abcd`, never a random-looking one, even when the spec's sample
+reads `tok_1234abcd`: gitleaks reads that as a secret and the commit is
+refused. `context/privacy.md` has the rule.
 
 ## Boundaries
 

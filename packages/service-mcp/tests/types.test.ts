@@ -6,6 +6,9 @@
  * accidental regressions in the schema defaults that back these types.
  */
 import type { ClientsMap, HealthConfig, MCPConfig, MCPContext } from '../src/types.js';
+import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import type { ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
+import type { Logger } from '@open-tomato/service';
 
 import { describe, expect, it } from 'vitest';
 
@@ -14,6 +17,57 @@ import { describe, expect, it } from 'vitest';
 // ---------------------------------------------------------------------------
 
 describe('MCPConfig', () => {
+  it('accepts an identity with hand-set fields and detectors (satisfies)', () => {
+    const config = {
+      serviceId: 'id-svc',
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      setup: (_server: unknown, _ctx: unknown) => {},
+      identity: {
+        revision: 'abc123',
+        instanceId: 'orders-1',
+        detectors: [() => ({ deployId: 'deploy-7' })],
+      },
+    } satisfies MCPConfig;
+
+    expect(config.identity.instanceId).toBe('orders-1');
+  });
+
+  it('rejects an identity field of the wrong type', () => {
+    const config: MCPConfig = {
+      serviceId: 'id-svc',
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      setup: (_server: unknown, _ctx: unknown) => {},
+      // @ts-expect-error -- revision must be a string
+      identity: { revision: 42 },
+    };
+
+    expect(config.serviceId).toBe('id-svc');
+  });
+
+  it('accepts errors with an onError (satisfies)', () => {
+    const onError = () => {};
+    const config = {
+      serviceId: 'errors-svc',
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      setup: (_server: unknown, _ctx: unknown) => {},
+      errors: { onError },
+    } satisfies MCPConfig;
+
+    expect(config.errors.onError).toBe(onError);
+  });
+
+  it('refuses errors.throwOnError: true in its type', () => {
+    const config: MCPConfig = {
+      serviceId: 'errors-svc',
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      setup: (_server: unknown, _ctx: unknown) => {},
+      // @ts-expect-error -- throwOnError is false at most
+      errors: { throwOnError: true },
+    };
+
+    expect(config.serviceId).toBe('errors-svc');
+  });
+
   it('accepts a minimal config (satisfies)', () => {
     const config = {
       serviceId: 'test-svc',
@@ -69,11 +123,38 @@ describe('MCPContext', () => {
         fatal: () => {},
         child: () => ({}) as never,
       },
+      identity: { version: '1.0.0', instanceId: 'orders-1' },
       clients: fakeClients,
+      logFor: () => ({}) as Logger,
     } satisfies MCPContext;
 
     expect(ctx.clients).toBe(fakeClients);
+    expect(ctx.identity.instanceId).toBe('orders-1');
     expect(typeof ctx.logger.info).toBe('function');
+  });
+
+  it('requires identity', () => {
+    // @ts-expect-error -- identity is required on MCPContext
+    const ctx: MCPContext = { logger: {} as MCPContext['logger'], clients: {}, logFor: () => ({}) as Logger };
+    expect(ctx).not.toHaveProperty('identity');
+  });
+
+  it('refuses a logFor that returns something other than a Logger', () => {
+    const ctx: Pick<MCPContext, 'logFor'> = {
+      // @ts-expect-error -- logFor returns a Logger
+      logFor: () => 'not a logger',
+    };
+    expect(typeof ctx.logFor).toBe('function');
+  });
+
+  it('types logFor as taking the SDK\'s RequestHandlerExtra and returning a Logger', () => {
+    const logger = {} as Logger;
+    const logFor: MCPContext['logFor'] = () => logger;
+    const extra = {} as RequestHandlerExtra<ServerRequest, ServerNotification>;
+
+    const result: Logger = logFor(extra);
+
+    expect(result).toBe(logger);
   });
 });
 

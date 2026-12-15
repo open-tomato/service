@@ -1,4 +1,4 @@
-import type { Logger, TypedClient } from '@open-tomato/service';
+import type { Logger, ServiceIdentity, TypedClient } from '@open-tomato/service';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import { createServer } from 'node:http';
@@ -16,6 +16,8 @@ export interface HealthResponse {
   serviceId: string;
   /** Per-client status, keyed by client name. */
   clients: Record<string, { status: string }>;
+  /** The service's identity, present only when one was passed to `buildHealthResponse`. */
+  identity?: ServiceIdentity;
 }
 
 /** The config key that sets the health port, named by a `PortInUseError`. */
@@ -51,6 +53,8 @@ export interface HealthServerConfig {
   readonly serviceId: string;
   /** Managed clients forwarded to `buildHealthResponse`. */
   readonly clients: TypedClient<unknown>[];
+  /** The service's identity, forwarded to `buildHealthResponse` so the body carries it; absent leaves it off. */
+  readonly identity?: ServiceIdentity;
   /** Receives the fallback warning and any error the server raises once listening. */
   readonly logger: Logger;
   /** The config key a `PortInUseError` names; defaults to `health.port`. */
@@ -67,6 +71,7 @@ export interface HealthServerConfig {
  *
  * @param serviceId - The unique identifier of the MCP service.
  * @param clients   - The array of managed `TypedClient` instances to inspect.
+ * @param identity  - Optional service identity; when given, the response carries it as `identity`.
  * @returns A `HealthResponse` object describing the aggregate and per-client health.
  *
  * @example
@@ -78,6 +83,7 @@ export interface HealthServerConfig {
 export function buildHealthResponse(
   serviceId: string,
   clients: TypedClient<unknown>[],
+  identity?: ServiceIdentity,
 ): HealthResponse {
   const clientStatuses = Object.fromEntries(
     clients.map(c => [c.name, { status: c.status as string }]),
@@ -90,7 +96,9 @@ export function buildHealthResponse(
     overallStatus = 'degraded';
   }
 
-  return { status: overallStatus, serviceId, clients: clientStatuses };
+  const response: HealthResponse = { status: overallStatus, serviceId, clients: clientStatuses };
+  if (identity !== undefined) response.identity = identity;
+  return response;
 }
 
 /** Answers one request: the health payload at `path`, `404` elsewhere. */
@@ -101,7 +109,7 @@ function handleRequest(config: HealthServerConfig, req: IncomingMessage, res: Se
     res.end('Not Found');
     return;
   }
-  const payload = buildHealthResponse(config.serviceId, config.clients);
+  const payload = buildHealthResponse(config.serviceId, config.clients, config.identity);
   const httpStatus = payload.status === 'error'
     ? 503
     : 200;
@@ -126,7 +134,7 @@ function handleRequest(config: HealthServerConfig, req: IncomingMessage, res: Se
  * record, unless `config.strict` is set. An error the server raises after it
  * listens is logged at `error` rather than left unhandled.
  *
- * @param config - Health server configuration: port, strict flag, path, service id, clients and logger.
+ * @param config - Health server configuration: port, strict flag, path, service id, clients, identity and logger.
  * @returns A {@link HealthServerHandle} with the bound port, the pick and a `stop()` method.
  * @throws {PortInUseError} If the port is taken under `strict`, or every port of the range is taken.
  * @throws {RangeError} If the port is out of bounds.

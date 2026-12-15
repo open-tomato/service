@@ -1,4 +1,14 @@
+import type {
+  IdentityConfig,
+  IdentityDetector,
+  IdentityFields,
+  ResolveIdentityOptions,
+  ServiceIdentity,
+} from './identity.js';
 import type { CircuitState } from './index.js';
+import type { CompiledFilter, FilterAction, FilterRule, LogFilter } from './log-filter.js';
+import type { ErrorContext, ErrorsConfig, ReportOutcome } from './report-error.js';
+import type { RequestLogConfig } from './request-log.js';
 
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
@@ -8,12 +18,30 @@ import * as control from './control.js';
 import * as errorClient from './error-client.js';
 import * as errorResponse from './error-response.js';
 import * as errors from './errors.js';
+import { isEscalated } from './escalation.js';
 import { aggregateHealth, HEALTH_HTTP_STATUS } from './health.js';
-import { DOMAIN_FIELD, inDomain, isTraceId, SCOPE_FIELD, scoped, STEP_FIELD, TRACE_ID_FIELD, TRACE_ID_PATTERN } from './logger.js';
+import { resolveIdentity } from './identity.js';
+import {
+  applyFilter,
+  applyToMessage,
+  compileFilter,
+  explainFilter,
+  REDACTED,
+  stackFilters,
+  withFilter,
+} from './log-filter.js';
+import { DOMAIN_FIELD, ENTRY_AT_FIELD, inDomain, isTraceId, SCOPE_FIELD, scoped, STEP_FIELD, TRACE_ID_FIELD, TRACE_ID_PATTERN } from './logger.js';
 import { pickPort, PORT_FALLBACK_RANGE, PortInUseError } from './ports.js';
+import { reportError } from './report-error.js';
+import {
+  CREDENTIAL_HEADERS,
+  DEFAULT_REQUEST_HEADER_ALLOW,
+  requestHeaderFilter,
+  RequestLogConfigSchema,
+} from './request-log.js';
 import { withRetry } from './retry.js';
 import { createRuntime } from './runtime.js';
-import { BaseServiceConfigSchema, ControlConfigSchema } from './schema.js';
+import { BaseServiceConfigSchema, ControlConfigSchema, ErrorsConfigSchema } from './schema.js';
 
 import * as core from './index.js';
 
@@ -50,6 +78,10 @@ describe('public exports', () => {
     expect(core.ControlConfigSchema).toBe(ControlConfigSchema);
   });
 
+  it('exports the errors config schema', () => {
+    expect(core.ErrorsConfigSchema).toBe(ErrorsConfigSchema);
+  });
+
   it('exports the error classes, the default formatter and the client helpers', () => {
     const coreExports: Record<string, unknown> = core;
     const classes = Object.entries(errors);
@@ -63,6 +95,20 @@ describe('public exports', () => {
     expect(core.parseApiError).toBe(errorClient.parseApiError);
   });
 
+  it('exports isEscalated', () => {
+    expect(core.isEscalated).toBe(isEscalated);
+  });
+
+  it('exports reportError', () => {
+    expect(core.reportError).toBe(reportError);
+  });
+
+  it('exports the error reporting types', () => {
+    expectTypeOf<core.ErrorsConfig>().toEqualTypeOf<ErrorsConfig>();
+    expectTypeOf<core.ErrorContext>().toEqualTypeOf<ErrorContext>();
+    expectTypeOf<core.ReportOutcome>().toEqualTypeOf<ReportOutcome>();
+  });
+
   it('exports the port rule and its error', () => {
     expect(core.pickPort).toBe(pickPort);
     expect(core.PORT_FALLBACK_RANGE).toBe(PORT_FALLBACK_RANGE);
@@ -74,6 +120,18 @@ describe('public exports', () => {
     expect(core.STARTED_MESSAGE).toBe(STARTED_MESSAGE);
   });
 
+  it('exports resolveIdentity', () => {
+    expect(core.resolveIdentity).toBe(resolveIdentity);
+  });
+
+  it('exports the identity types', () => {
+    expectTypeOf<core.ServiceIdentity>().toEqualTypeOf<ServiceIdentity>();
+    expectTypeOf<core.IdentityFields>().toEqualTypeOf<IdentityFields>();
+    expectTypeOf<core.IdentityConfig>().toEqualTypeOf<IdentityConfig>();
+    expectTypeOf<core.IdentityDetector>().toEqualTypeOf<IdentityDetector>();
+    expectTypeOf<core.ResolveIdentityOptions>().toEqualTypeOf<ResolveIdentityOptions>();
+  });
+
   it('exports the log breadcrumbs', () => {
     expect(core.scoped).toBe(scoped);
     expect(core.SCOPE_FIELD).toBe(SCOPE_FIELD);
@@ -81,8 +139,37 @@ describe('public exports', () => {
     expect(core.inDomain).toBe(inDomain);
     expect(core.DOMAIN_FIELD).toBe(DOMAIN_FIELD);
     expect(core.STEP_FIELD).toBe(STEP_FIELD);
+    expect(core.ENTRY_AT_FIELD).toBe(ENTRY_AT_FIELD);
     expect(core.TRACE_ID_PATTERN).toBe(TRACE_ID_PATTERN);
     expect(core.isTraceId).toBe(isTraceId);
+  });
+
+  it('exports the log filter engine', () => {
+    expect(core.compileFilter).toBe(compileFilter);
+    expect(core.stackFilters).toBe(stackFilters);
+    expect(core.applyFilter).toBe(applyFilter);
+    expect(core.applyToMessage).toBe(applyToMessage);
+    expect(core.REDACTED).toBe(REDACTED);
+    expect(core.withFilter).toBe(withFilter);
+    expect(core.explainFilter).toBe(explainFilter);
+  });
+
+  it('exports the log filter types', () => {
+    expectTypeOf<core.FilterAction>().toEqualTypeOf<FilterAction>();
+    expectTypeOf<core.FilterRule>().toEqualTypeOf<FilterRule>();
+    expectTypeOf<core.LogFilter>().toEqualTypeOf<LogFilter>();
+    expectTypeOf<core.CompiledFilter>().toEqualTypeOf<CompiledFilter>();
+  });
+
+  it('exports the request log config and header filter', () => {
+    expect(core.RequestLogConfigSchema).toBe(RequestLogConfigSchema);
+    expect(core.requestHeaderFilter).toBe(requestHeaderFilter);
+    expect(core.DEFAULT_REQUEST_HEADER_ALLOW).toBe(DEFAULT_REQUEST_HEADER_ALLOW);
+    expect(core.CREDENTIAL_HEADERS).toBe(CREDENTIAL_HEADERS);
+  });
+
+  it('exports the RequestLogConfig type', () => {
+    expectTypeOf<core.RequestLogConfig>().toEqualTypeOf<RequestLogConfig>();
   });
 
   it('exports the CircuitState type', () => {

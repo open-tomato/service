@@ -6,14 +6,18 @@
  */
 import { createMCP } from '../../src/create-mcp.js';
 
-import { DEBUG_MESSAGE, INFO_MESSAGE, TOOL_NAME, TOOL_RESULT } from './stdio-constants.js';
+import { CALL_MESSAGE, CALL_TOOL_NAME, DEBUG_MESSAGE, INFO_MESSAGE, TOOL_NAME, TOOL_RESULT } from './stdio-constants.js';
 
 createMCP({
   serviceId: 'stdio-fixture',
-  setup: (server, { logger }) => {
+  setup: (server, { logger, logFor }) => {
     server.registerTool(TOOL_NAME, { description: 'Logs a debug and an info line' }, async () => {
       logger.debug(DEBUG_MESSAGE);
       logger.info(INFO_MESSAGE);
+      return { content: [{ type: 'text', text: TOOL_RESULT }] };
+    });
+    server.registerTool(CALL_TOOL_NAME, { description: 'Logs one line through the call logger' }, async (extra) => {
+      logFor(extra).info(CALL_MESSAGE);
       return { content: [{ type: 'text', text: TOOL_RESULT }] };
     });
   },

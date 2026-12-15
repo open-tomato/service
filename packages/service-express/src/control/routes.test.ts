@@ -1,4 +1,4 @@
-import type { Dependency } from '@open-tomato/service';
+import type { Dependency, ServiceIdentity } from '@open-tomato/service';
 
 import express from 'express';
 import request from 'supertest';
@@ -8,15 +8,24 @@ import { createControlRouter } from './routes.js';
 
 const SECRET = 'test-secret';
 
+const IDENTITY: ServiceIdentity = Object.freeze({
+  version: '9.8.7',
+  revision: 'abc1234',
+  deployId: 'deploy-42',
+  instanceId: 'instance-1',
+  environment: 'staging',
+});
+
 function makeApp(
   deps: Dependency[],
   clients: Dependency[],
   enabled = true,
+  identity: ServiceIdentity = IDENTITY,
 ) {
   const app = express();
   app.use(
     '/_control',
-    createControlRouter(deps, clients, { enabled, secret: SECRET }, 'my-service'),
+    createControlRouter(deps, clients, { enabled, secret: SECRET }, 'my-service', identity),
   );
   return app;
 }
@@ -49,9 +58,8 @@ describe('GET /_control/status', () => {
     expect(res.body).toMatchObject({
       serviceId: 'my-service',
       status: 'running',
-      // Status reports the live package version (readServiceVersion); assert the
-      // shape, not a frozen literal, so release bumps don't break this test.
-      version: expect.stringMatching(/^\d+\.\d+\.\d+/),
+      version: '9.8.7',
+      identity: IDENTITY,
       dependencies: {
         db: { status: 'running' },
       },
@@ -61,6 +69,22 @@ describe('GET /_control/status', () => {
     });
     expect(typeof res.body.uptime).toBe('number');
     expect(res.body.uptime).toBeGreaterThanOrEqual(0);
+  });
+
+  it('takes version from the identity and returns the identity whole', async () => {
+    const identity: ServiceIdentity = Object.freeze({
+      version: '0.0.1-test',
+      instanceId: 'only-instance',
+    });
+    const app = makeApp([], [], true, identity);
+
+    const res = await request(app)
+      .get('/_control/status')
+      .set('x-control-token', SECRET);
+
+    expect(res.status).toBe(200);
+    expect(res.body.version).toBe('0.0.1-test');
+    expect(res.body.identity).toEqual({ version: '0.0.1-test', instanceId: 'only-instance' });
   });
 
   it('omits detail when dependency does not implement healthDetail', async () => {

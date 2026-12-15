@@ -125,7 +125,13 @@ Once both servers listen in HTTP mode, the server logs one `info` record
 with the message `started`, the startup banner:
 
 - `service`, the `serviceId`;
-- `version`, from the `version` field, or `unknown`;
+- `instanceId`, the identity's, which the server's logger binds on every
+  line it writes after the identity resolves, tool lines included;
+- `version`, the identity's: `identity.version`, `SERVICE_VERSION`, a
+  detector's answer, the config's `version`, or `unknown`; `McpServer`
+  reports the same version to clients;
+- `revision`, `deployId` and `environment`, the identity's, each only when a
+  source answered it;
 - `transport`, which is `http`;
 - `url`, `http://localhost:<port>`;
 - `features`, the object from the config, `{}` by default;
@@ -141,10 +147,11 @@ logger, so with nothing set it lands on stderr, and on stdout only when
 `logger: { destination: 'stdout' }` overrides the pick.
 
 `ready()` resolves with the bound address once the servers listen: the
-`transport`, and in HTTP mode the transport's `port` and `url` and the health
-server's `healthPort` and `healthUrl`. These are the bound ports, which differ
-from the asked ones after a fallback. `healthUrl()` names the asked health
-port until `ready()` resolves, then the bound one.
+`transport` and the resolved `identity`, and in HTTP mode the transport's
+`port` and `url` and the health server's `healthPort` and `healthUrl`. These
+are the bound ports, which differ from the asked ones after a fallback.
+`healthUrl()` names the asked health port until `ready()` resolves, then the
+bound one.
 
 ```ts
 import { createMCP } from '@open-tomato/service-mcp';
@@ -161,8 +168,15 @@ A small HTTP server, separate from the MCP transport, answers `GET` on
 `health.path`:
 
 ```json
-{ "status": "ok", "serviceId": "notes", "clients": { "http-client": { "status": "running" } } }
+{
+  "status": "ok",
+  "serviceId": "notes",
+  "clients": { "http-client": { "status": "running" } },
+  "identity": { "version": "1.2.0", "instanceId": "orders-1", "environment": "production" }
+}
 ```
+
+`identity` is the one `createMCP` resolved at start-up.
 
 It answers `200` while the status is `ok` or `degraded`, and `503` once it
 is `error`. `buildHealthResponse`, `startHealthServer` and
@@ -189,14 +203,18 @@ Spawned by an MCP client, stderr is a pipe, so the client gets JSON records.
 follows stdout's TTY. Over HTTP the logs stay on stdout, so the same rule
 picks the format there.
 
-A tool handler's logger comes from `ctx.logger`, which `setup` receives. Chain
-`scoped(inDomain(logger, 'Notes'), 'search')` on it, with both helpers imported
-from `@open-tomato/service` (this package does not re-export them), and each
-record names the domain and the scope it was written under. A step goes in the
-context object of its call, `{ step: 'fetch' }`, and is never bound: a step
-bound on a child would stick to every later record. The `debug` step below
-follows the level rule of the service logger's README: routine steps are
-`trace` or `debug`, and only the key steps of the critical path are `info`.
+A tool's own lines come from `ctx.logFor(extra)`, which `setup` receives on
+`ctx`. Called with the `extra` the SDK hands the tool callback, it returns the
+logger of the call the tool runs in, so its lines join that call's entry and
+closing lines; outside a call it returns `ctx.logger`, the server's logger. See
+[Tool calls](#tool-calls). Chain `scoped(inDomain(ctx.logFor(extra), 'Notes'),
+'search')` in the handler, with both helpers imported from
+`@open-tomato/service` (this package does not re-export them), and each record
+names the domain and the scope it was written under. A step goes in the context
+object of its call, `{ step: 'fetch' }`, and is never bound: a step bound on a
+child would stick to every later record. The `debug` step below follows the
+level rule of the service logger's README: routine steps are `trace` or
+`debug`, and only the key steps of the critical path are `info`.
 
 ```ts
 import { z } from 'zod';
@@ -206,12 +224,12 @@ import { createMCP } from '@open-tomato/service-mcp';
 
 createMCP({
   serviceId: 'notes',
-  setup(server, { logger }) {
-    const log = scoped(inDomain(logger, 'Notes'), 'search');
+  setup(server, ctx) {
     server.registerTool(
       'search_notes',
       { description: 'Search the notes', inputSchema: { query: z.string() } },
-      async ({ query }) => {
+      async ({ query }, extra) => {
+        const log = scoped(inDomain(ctx.logFor(extra), 'Notes'), 'search');
         log.debug({ step: 'fetch', query }, 'notes requested');
         return { content: [{ type: 'text', text: '' }] };
       },
@@ -221,23 +239,126 @@ createMCP({
 ```
 
 The `fetch` record draws `Notes:search:fetch`, so the line says which call
-wrote it.
+wrote it, and its trace id ties it to that call's entry and closing lines.
+
+## Tool calls
+
+Each tool call gets its own trace id. The server wraps every tool that `setup`
+registers through `registerTool` or `tool`, so a tool needs no change to get
+these lines. A call writes through the server's logger:
+
+- the entry line at `info`, `tool <name> called`;
+- the tool's own lines, when it writes them through `ctx.logFor(extra)`;
+- the closing line at `info`: `tool <name> → ok <n>ms`, `→ isError <n>ms` when
+  the tool's result has `isError: true`, or `→ error <n>ms` when the tool threw.
+
+Every record of the call holds its `traceId`. Over HTTP it also holds the
+`sessionId` of the client that made the call, so the session id says which
+client and when, and the trace id says which call. Over stdio, and in memory,
+there is no session, and the records hold no `sessionId` key. A tool's own
+lines also hold `entryAt`, which the terminal format draws as `+<n>ms`, the
+time since the call began. The entry and closing lines hold none, since the
+closing line already says its time.
+
+A call over HTTP in the terminal format, with the session id and the trace id
+shortened:
+
+```text
+12:10:00.001 INFO  notes  4c1d9e02  tool search called  sessionId=5f0a…
+12:10:00.019 DEBUG notes  4c1d9e02  index hit  hits=3  +18ms
+12:10:00.020 INFO  notes  4c1d9e02  tool search → ok 19ms
+```
+
+To read one call, filter the records on its `traceId`; the entry line holds
+it, and so do the other two.
+
+A tool's own lines go through `ctx.logFor(extra)`, the `extra` the SDK passes
+as the callback's last argument:
+
+```ts
+import { z } from 'zod';
+
+import { createMCP } from '@open-tomato/service-mcp';
+
+createMCP({
+  serviceId: 'notes',
+  setup(server, ctx) {
+    server.registerTool('search', { inputSchema: { q: z.string() } }, async ({ q }, extra) => {
+      const log = ctx.logFor(extra);
+      log.debug({ q, hits: 3 }, 'index hit');
+      return { content: [{ type: 'text', text: 'ok' }] };
+    });
+  },
+});
+```
+
+A tool that throws, or rejects, is reported through the core's `reportError`
+with the `errors` config. `errors.onError` runs once for the error, with the
+context `transport: 'mcp'`, `entry: { tool }`, the call's `traceId` and the
+service's identity, so a team's tracker gets one report per failing call that
+matches the call's lines:
+
+```ts
+import { createMCP } from '@open-tomato/service-mcp';
+
+createMCP({
+  serviceId: 'notes',
+  errors: {
+    onError: (error, ctx) => tracker.report(error, ctx), // the team's own tracker
+  },
+  setup() {
+    // register the tools here
+  },
+});
+```
+
+The client gets an `isError` result, not the raw error. Its text is
+`<code>: <message>` from the core's formatted response. An error with a 4xx
+status keeps its message, so a not-found error answers `NOT_FOUND: <message>`.
+An error with a 5xx status, or with no status, answers `INTERNAL_ERROR` with the
+generic message, so the text of a `TypeError` never reaches the client, while
+`onError` still receives the error itself.
+
+The SDK raises some errors itself, outside the tool's callback: an unknown tool
+name, arguments that fail the input schema, and output that fails the tool's
+`outputSchema`. Those come back as the SDK's own `isError` results, and never
+reach `onError`. Each has its own line, or none:
+
+- an unknown tool name answers `MCP error -32602: Tool <name> not found`, and
+  writes no line from the wrapper;
+- arguments that fail the input schema write no line;
+- output that fails the `outputSchema` closes `tool <name> → ok <n>ms`, since
+  the tool itself returned, while the client gets the SDK's `isError` result
+  naming the validation error.
+
+A tool that returns `isError: true` on its own closes `→ isError` and does not
+reach `onError`; the result passes on as the tool returned it. A callback
+replaced later with `update({ callback })` is wrapped the same way, so its
+lines and its throws behave as above.
+
+The long-running tool calls spec is
+[issue 25](https://github.com/open-tomato/service/issues/25). It fits this
+wrapper once its `ctx.logger` is `ctx.logFor(extra)` and its `registerTools`
+registers through the wrapped `registerTool`. Whichever of the two lands second
+builds on the first.
 
 ## Configuration
 
 | Field | Default | Meaning |
 |---|---|---|
 | `serviceId` | required | names the server in logs and health |
-| `setup(server, ctx)` | required | registers tools, resources and prompts, once per HTTP session; `ctx` has `logger` and `clients` |
+| `setup(server, ctx)` | required | registers tools, resources and prompts, once per HTTP session; `ctx` has `logger`, `identity` and `clients` |
 | `clients` | `[]` | HTTP clients whose state the health response reports |
 | `port` | `PORT`, else `8080` | the HTTP transport's port; a taken one falls back, see [Ports and the banner](#ports-and-the-banner) |
 | `strictPort` | `PORT_STRICT`, else `false` | a taken transport port rejects with `PortInUseError` instead of falling back |
-| `version` | `'unknown'` | the server version, passed to `McpServer` and shown in the `started` banner |
+| `version` | `'unknown'` | the fallback version, taken when `identity.version`, `SERVICE_VERSION` and every detector leave it unset |
+| `identity` | none | identity fields set by hand and the detectors to run, such as `git` from this package in `identity.detectors`; see [Ports and the banner](#ports-and-the-banner) |
 | `features` | `{}` | feature flags or settings, strings, numbers or booleans, shown in the banner |
 | `health.port` | `HEALTH_PORT`, else `3001` | the health server's port |
 | `health.strictPort` | `HEALTH_PORT_STRICT`, else `false` | a taken health port rejects with `PortInUseError` instead of falling back |
 | `health.path` | `'/health'` | the health route |
 | `logger` | defaults | `LoggerOptions` for the server's logger, `format` included |
+| `errors` | none | the core's `errors` option: `onError` and `format`, which a failing tool call reads (see [Tool calls](#tool-calls)); `throwOnError: true` is refused, as the paragraph below the variables table says |
 
 | Environment variable | Default | Meaning |
 |---|---|---|
@@ -248,6 +369,14 @@ wrote it.
 | `HEALTH_PORT_STRICT` | `false` | `true` or `1` makes a taken health port an error, read when `health.strictPort` is unset |
 | `LOG_LEVEL` | `info` | the logger's level |
 | `LOG_FORMAT` | by TTY | `terminal` or `json` picks the logger's format; see [Logging](#logging) |
+
+`errors.throwOnError: true` is refused: `createMCP` throws at once, before
+the logger is built, with the message `throwOnError is not available in
+createMCP: the SDK is the only caller of a tool, so an escalated error would
+reach no team code, and onError already reports every error`. An escalated
+error exists to reach a team's code, and an MCP tool is called by the SDK
+alone. `errors.onError` and `errors.format` are read by tool calls; see
+[Tool calls](#tool-calls).
 
 `createMCP` returns `{ ready(), stop(), healthUrl() }`. `ready()` resolves
 with the bound address, see [Ports and the banner](#ports-and-the-banner),

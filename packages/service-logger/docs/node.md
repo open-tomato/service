@@ -5,16 +5,17 @@ wraps pino-http around one.
 
 ## The destination
 
-The `destination` option, `'stdout'` (the default) or `'stderr'`, names the
-process stream every record goes to, in both formats. It is read once when
+Without `channels`, the `destination` option, `'stdout'` (the default) or
+`'stderr'`, names the process stream every record goes to, in both
+formats. It is read once when
 the logger is built and also decides the last rung of the format pick. A
 stdio MCP server uses `'stderr'`, because its stdout carries the protocol.
 The browser entry ignores the option.
 
 ## The format pick
 
-`createLogger` writes every record through one of two channels, picked once
-when the logger is built. The first rung that gives an answer wins:
+Without `channels`, `createLogger` writes every record through one of two
+channels, picked once when the logger is built. The first rung that gives an answer wins:
 
 1. the `format` option, `'terminal'` or `'json'`;
 2. `LOG_FORMAT`, when it is exactly `terminal` or `json`. Any other value,
@@ -31,9 +32,9 @@ channel.
 
 ## The channels
 
-Both formats hand pino one synchronous stream over the destination. Each
-line pino writes goes to the destination's `write` before the log call
-returns:
+Without the `channels` option, both formats hand pino one synchronous
+stream over the destination. Each line pino writes goes to the
+destination's `write` before the log call returns:
 
 - `json` passes pino's record through unchanged, one JSON object per line.
 - `terminal` passes it through the `terminal` decorator
@@ -46,12 +47,102 @@ on every write rather than capturing them when the logger is built, so a
 Colour on the terminal channel is the decorator's: off when `NO_COLOR` is
 set to a non-empty value.
 
+## Several channels
+
+The `channels` option writes every record to several places at once, each
+`LogChannel` naming its own `stream`, `format` and optional `level`:
+
+- `stream` is `'stdout'` or `'stderr'`, looked up on every write as above,
+  or any object with a `write(line)`, called once per record it receives.
+- `format` is `'terminal'`, `'json'`, or a `Decorator` function, which gets
+  pino's JSON line and returns the text written.
+- `level` is the least level the channel writes.
+
+pino's `multistream` carries them. Each entry's level is set explicitly,
+the channel's `level` or else the logger's, because `multistream` would
+put a level-less entry at `info` and a `debug` logger's level-less channel
+would lose its `debug` records. The logger itself runs at the least of
+those levels, so a `level: 'debug'` channel on an `info` logger receives
+`debug` while a level-less one stays at `info`, and `logger.level` reads
+`debug`. An empty list writes nothing.
+
+`channels` describes every channel the logger has, so `channels` with
+`destination` or `format` throws a `TypeError` saying to pass one or the
+other. With `channels`, neither `LOG_FORMAT` nor `pretty` is read. The
+browser entry ignores the option.
+
+```ts
+import { createLogger } from '@open-tomato/service-logger';
+
+const lines: string[] = [];
+const logger = createLogger('orders', {
+  channels: [
+    { stream: 'stderr', format: 'terminal', level: 'warn' },
+    { stream: { write: (line: string) => lines.push(line) }, format: 'json' },
+  ],
+});
+logger.info('kept in memory only');
+```
+
 ## Errors
 
-`createLogger` sets pino's `errWithCause` serializer for `err`, so an error's
-`cause` chain survives as nested objects, each with its own `type`, `message`,
-`stack` and `cause`. The `json` record carries that shape, and the terminal
-decorator draws one `<type>: <message>` line per link of it.
+`createLogger` sets `serializeError` as the `err` serializer. It runs
+pino's `errWithCause`, so an error's `cause` chain survives as nested
+objects, each with its own `type`, `message`, `stack` and `cause`, and then
+walks the live error's chain beside the serialized one, setting `text` on
+each serialized link from the live error while it is still an object:
+
+- `text` is the error's own `toString()`. When that throws or returns
+  something other than a string, `Error.prototype.toString` gives
+  `<name>: <message>` instead. `text` is cut to 1000 characters.
+- An `AppError` from `@open-tomato/service` prints its code and leaves its
+  details out, so a `NotFoundError` with details carries `text`
+  `NotFoundError: order not found (NOT_FOUND)` while `details` stays a
+  field of its own.
+- A thrown value that is not an object, such as a string, becomes
+  `{ message, text }`, both `String(value)`.
+- An object pino does not treat as an error, one without a string
+  `message`, is copied before `text` is set, so the logged object is never
+  written to.
+
+The `json` record carries that shape, `text` included, and the terminal
+decorator draws one line per link of it, the link's `text` in place of
+`<type>: <message>`.
+
+## The root filter
+
+The `filter` option takes a `LogFilter` from `@open-tomato/service`. With a
+rule or an allow list in it, `createLogger` wraps the pino logger with the
+core's `withFilter`, so every call's fields and message, and every child's
+bindings, pass through it, and a scope's own filter from `scoped` or
+`inDomain` stacks on it rather than replacing it. Without `filter`, or with
+one holding neither a rule nor an allow list, `createLogger` returns pino's
+own logger, unwrapped. A malformed filter throws the `TypeError`
+`compileFilter` throws.
+
+The wrapper's `level` reads and writes pino's own, and its `child` binds
+the filtered bindings on pino's child and wraps that child the same way, so
+a child keeps a settable `level` of its own. A child made by a scope with
+its own filter is the core's wrapper, which has no `level`.
+
+`withFilter` passes a live `Error` through untouched, so the root filter's
+rules also run inside the `err` serializer: after `serializeError` has set
+`text`, they act on `{ err: <serialized> }`. A pattern such as
+`/Bearer \S+/` thus reaches `err.message`, `err.stack` and `err.text`, on
+every link of the cause chain, and a path such as `err.details.token`
+reaches the key it names. The allow list is skipped there, as `err` is
+never dropped by one. A scope's own rules do not reach `err`, since the
+serializer is pino's and is set once, for the root.
+
+```ts
+import { createLogger } from '@open-tomato/service-logger';
+
+const logger = createLogger('orders', {
+  filter: { rules: [{ pattern: /Bearer \S+/, action: 'redact' }] },
+});
+logger.error({ err: new Error('auth failed: Bearer abc') }, 'failed');
+// err.message: 'auth failed: [redacted]', and the same in err.stack and err.text
+```
 
 ## The request logger
 
@@ -92,10 +183,45 @@ for the default; that `LOG_FORMAT` and the `format` option still outrank
 that rung; and that a `process.stderr.write` assigned after `createLogger`
 ran still receives the line.
 
+`src/__tests__/node-channels.test.ts` checks first that `channels` with
+`destination` and with `format` each throw a `TypeError`, then that a
+logger with neither `channels` nor `destination` writes one JSON record to
+stdout. Against in-memory streams it checks that a `Decorator` function as
+a channel's format draws the line, that a `level: 'warn'` channel receives
+no `info` record while a level-less channel beside it does, that a `debug`
+logger's level-less channel receives `debug`, that a `level: 'debug'`
+channel lowers a `warn` logger's level, and that a `terminal` and a `json`
+channel each draw the same record their own way. A `process.stderr.write`
+swapped after `createLogger` ran still receives a `'stderr'` channel's line.
+
 Inside a vitest worker `process.stdout.isTTY` is `undefined` whether or not
 the run sits in a terminal, so a test that reads stdout as JSON pins
 `format: 'json'` rather than relying on the worker's stdout; the tests in
 `src/__tests__/node.test.ts` do.
+
+`src/__tests__/node-serializer.test.ts` logs through one in-memory `json`
+channel and reads `err` back. It checks first the fallbacks: a `toString()`
+that throws and one returning a number both give `<name>: <message>`; then
+that a 5000-character `toString()` is cut to 1000, that a thrown string
+gets `text` and `message` from `String`, that a plain object logged as
+`err` is not written to, that both links of a two-link cause chain carry
+`text`, and that a `NotFoundError` with details carries
+`NotFoundError: order not found (NOT_FOUND)` beside its `details`.
+
+`src/__tests__/node-filter.test.ts` logs through one in-memory `json`
+channel. It checks first that a logger with no filter, or one holding
+nothing, is pino's own (it carries pino's stream symbol, which the
+filtered wrapper does not), that no filter leaves `err` as it is, and that a
+malformed filter throws; then that a root `/Bearer \S+/` redact rule leaves
+`[redacted]` and no `abc` in `err.message`, `err.stack` and `err.text`,
+that an `err.details.token` path rule redacts that key, that the allow
+list drops a field and not `err`, that a field rule masks a call's field
+without changing the caller's object, that a child's bindings, fields and
+message are filtered, and that a scope's own pattern hides a field but not
+the text of `err`. The `level` case writes to a spied `process.stdout`,
+since a channel's level is fixed when the logger is built: lowering the
+wrapper's `level` from `warn` to `info` lets an `info` record through, and
+a child's `level` is set apart from its parent's.
 
 `src/__tests__/node-piped.test.ts` fakes `process.stdout.isTTY` both ways. A
 piped stdout gets JSON with `traceId`, `domain` and `scope` as plain fields,
@@ -108,3 +234,9 @@ request and a response that emits `finish`. It checks that a valid
 65 characters or empty is replaced by a UUID; that a crumb through `req.log`
 has `traceId` and no `req` or `requestId`; and that the raw completion line
 holds the `"traceId"` key once, with `req`, `res` and `responseTime`.
+
+## Exports
+
+Besides `createLogger` and `createHttpLogger`, the entry re-exports the
+`terminal` and `json` decorators with their `Decorator` type, and the
+`LogChannel` type, so a channel's format can wrap a built-in one.

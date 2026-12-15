@@ -85,9 +85,9 @@ describe('Express breadcrumbs (integration)', () => {
 
     const [completed, ...rest] = completedRecords(records());
     expect(rest).toHaveLength(0);
-    expect(completed).toMatchObject({
-      traceId: 'trace-abc', req: { method: 'POST', url: '/users' }, res: { statusCode: 201 },
-    });
+    expect(completed).toMatchObject({ traceId: 'trace-abc' });
+    expect(completed?.['req']).toEqual({ method: 'POST', url: '/users' });
+    expect(completed?.['res']).toEqual({ statusCode: 201 });
     expect(typeof completed?.['responseTime']).toBe('number');
     const line = lines.find((l) => l.includes('"request completed"'));
     expect(line?.split('"traceId"')).toHaveLength(2);

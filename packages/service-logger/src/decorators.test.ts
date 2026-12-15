@@ -35,6 +35,12 @@ describe('json', () => {
     expect(json(input)).toBe(input);
   });
 
+  it('returns a record unchanged, err.text and entryAt included', () => {
+    const input = line({ entryAt: TIME - 42, msg: 'failed', err: { type: 'Error', message: 'm', text: 'Error: m (E_M)' } });
+
+    expect(json(input)).toBe(input);
+  });
+
   it('returns a completion record unchanged, req and res included', () => {
     const input = line({ req: { method: 'POST', url: '/users' }, res: { statusCode: 201 }, responseTime: 3, msg: 'request completed' });
 
@@ -140,6 +146,45 @@ describe('terminal', () => {
     ]);
   });
 
+  it('draws no elapsed slot and no entryAt= field when entryAt is not a number', () => {
+    const drawn = terminal(line({ service: 'orders', entryAt: String(TIME - 42), msg: 'm', userId: 42 }));
+
+    expect(drawn).toBe(`${CLOCK} INFO  orders  m  userId=42\n`);
+    expect(drawn).not.toMatch(/\+\d+ms/);
+  });
+
+  it('draws <type>: <message> for a link with no string text', () => {
+    const input = line({
+      msg: 'failed',
+      err: { type: 'Error', message: 'outer', text: 7, cause: { type: 'TypeError', message: 'inner' } },
+    });
+
+    expect(terminal(input).split('\n')
+      .slice(1)).toEqual(['  Error: outer', '  TypeError: inner', '']);
+  });
+
+  it('draws a link\'s text in place of <type>: <message>', () => {
+    const input = line({
+      msg: 'failed',
+      err: {
+        type: 'NotFoundError',
+        message: 'order not found',
+        text: 'NotFoundError: order not found (NOT_FOUND)',
+        cause: { type: 'TypeError', message: 'inner', text: 'TypeError: inner text' },
+      },
+    });
+
+    expect(terminal(input).split('\n')
+      .slice(1)).toEqual(['  NotFoundError: order not found (NOT_FOUND)', '  TypeError: inner text', '']);
+  });
+
+  it('ends a record with entryAt 42 ms before its time in +42ms with no entryAt= field', () => {
+    const drawn = terminal(line({ service: 'orders', entryAt: TIME - 42, msg: 'm', userId: 42 }));
+
+    expect(drawn).toBe(`${CLOCK} INFO  orders  m  userId=42  +42ms\n`);
+    expect(drawn).not.toContain('entryAt=');
+  });
+
   it('writes no colour under NO_COLOR, and colour when NO_COLOR is unset or empty', () => {
     const input = line({ service: 'orders', traceId: '3f2a9c1e5d', domain: 'Users', scope: 'create', msg: 'm' });
 
@@ -188,6 +233,29 @@ describe('terminal', () => {
       '  features   none',
       '',
     ].join('\n'));
+  });
+
+  it('draws a start-up record\'s identity rows right under its version row', () => {
+    const input = line({
+      service: 'orders',
+      msg: 'started',
+      transport: 'http',
+      environment: 'production',
+      instanceId: 'i-1',
+      deployId: 'd-7',
+      revision: 'abc1234',
+      version: '1.2.3',
+      features: {},
+    });
+
+    expect(terminal(input).split('\n')
+      .slice(1, 6)).toEqual([
+      '  version      1.2.3',
+      '  revision     abc1234',
+      '  deployId     d-7',
+      '  instanceId   i-1',
+      '  environment  production',
+    ]);
   });
 
   it('draws a stdio started record with no url as a banner with no url row', () => {

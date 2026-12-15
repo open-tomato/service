@@ -1,9 +1,33 @@
 import type { MCPContext } from './types.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { TypedClient } from '@open-tomato/service';
+import type { ErrorFormatter, ErrorsConfig, IdentityConfig, TypedClient } from '@open-tomato/service';
 import type { LoggerOptions } from '@open-tomato/service-logger';
 
+import { ErrorsConfigSchema } from '@open-tomato/service';
 import { z } from 'zod';
+
+/** Why `createMCP` refuses `errors.throwOnError: true`. */
+export const THROW_ON_ERROR_REFUSAL = 'throwOnError is not available in createMCP: the SDK is the only caller of a tool, so an escalated error would reach no team code, and onError already reports every error';
+
+/**
+ * The `errors` part of `MCPConfig`: the core's `ErrorsConfigSchema` with
+ * `throwOnError` narrowed to absent or `false`. `true` is refused with
+ * {@link THROW_ON_ERROR_REFUSAL}; any other non-`false` value with
+ * `errors.throwOnError must be false`.
+ */
+export const MCPErrorsConfigSchema: z.ZodObject<{
+  onError: z.ZodOptional<z.ZodCustom<NonNullable<ErrorsConfig['onError']>, NonNullable<ErrorsConfig['onError']>>>;
+  format: z.ZodOptional<z.ZodCustom<ErrorFormatter, ErrorFormatter>>;
+  throwOnError: z.ZodOptional<z.ZodLiteral<false>>;
+}, z.core.$strip> = ErrorsConfigSchema.extend({
+  throwOnError: z.literal(false, {
+    error: (issue) => (
+      issue.input === true
+        ? THROW_ON_ERROR_REFUSAL
+        : 'errors.throwOnError must be false'
+    ),
+  }).optional(),
+});
 
 /**
  * Zod schema for validating and defaulting `MCPConfig` input.
@@ -14,12 +38,14 @@ import { z } from 'zod';
  * - `setup` — required callback that registers tools/resources/prompts against the `McpServer`
  * - `port` — optional port for the HTTP transport; left unset so `resolvePortConfig` can read `PORT`, then `8080`
  * - `strictPort` — optional; left unset so `resolvePortConfig` can read `PORT_STRICT`, then `false`
- * - `version` — the server version passed to `McpServer` and shown in the banner; defaults to `'unknown'`
+ * - `version` — the fallback version `resolveIdentity` takes when no identity source answers one; defaults to `'unknown'`
+ * - `identity` — optional `IdentityConfig` (hand-set fields and detectors) passed to the core's `resolveIdentity`
  * - `features` — flags or settings shown in the startup banner; defaults to `{}`
  * - `health.port` — optional port for the health server; left unset so `resolvePortConfig` can read `HEALTH_PORT`, then `3001`
  * - `health.strictPort` — optional; left unset so `resolvePortConfig` can read `HEALTH_PORT_STRICT`, then `false`
  * - `health.path` — URL path for the health check route; defaults to `'/health'`
  * - `logger` — optional `LoggerOptions` forwarded to `@open-tomato/service-logger`; sensible defaults applied when omitted
+ * - `errors` — optional {@link MCPErrorsConfigSchema}: `onError` and `format` as functions, `throwOnError` absent or `false`
  */
 export const MCPConfigSchema: z.ZodObject<{
   serviceId: z.ZodString;
@@ -31,6 +57,7 @@ export const MCPConfigSchema: z.ZodObject<{
   port: z.ZodOptional<z.ZodNumber>;
   strictPort: z.ZodOptional<z.ZodBoolean>;
   version: z.ZodDefault<z.ZodString>;
+  identity: z.ZodOptional<z.ZodCustom<IdentityConfig, IdentityConfig>>;
   features: z.ZodDefault<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean]>>>;
   health: z.ZodPrefault<z.ZodObject<{
     port: z.ZodOptional<z.ZodNumber>;
@@ -38,6 +65,7 @@ export const MCPConfigSchema: z.ZodObject<{
     path: z.ZodDefault<z.ZodString>;
   }, z.core.$strip>>;
   logger: z.ZodOptional<z.ZodCustom<LoggerOptions, LoggerOptions>>;
+  errors: z.ZodOptional<typeof MCPErrorsConfigSchema>;
 }, z.core.$strip> = z.object({
   serviceId: z.string().min(1),
   clients: z.array(z.custom<TypedClient<unknown>>()).default([]),
@@ -49,6 +77,10 @@ export const MCPConfigSchema: z.ZodObject<{
   strictPort: z.boolean().optional(),
   version: z.string().min(1)
     .default('unknown'),
+  identity: z.custom<IdentityConfig>(
+    (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
+    { error: 'identity must be an object' },
+  ).optional(),
   features: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).default(() => ({})),
   health: z.object({
     port: z.number().int()
@@ -57,4 +89,5 @@ export const MCPConfigSchema: z.ZodObject<{
     path: z.string().default('/health'),
   }).prefault({}),
   logger: z.custom<LoggerOptions>().optional(),
+  errors: MCPErrorsConfigSchema.optional(),
 });

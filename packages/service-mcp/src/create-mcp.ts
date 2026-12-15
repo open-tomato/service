@@ -1,18 +1,19 @@
 import type { HealthServerHandle } from './health.js';
 import type { HttpTransportHandle } from './transport.js';
-import type { MCPAddress, MCPConfig, MCPHandle, MCPTransport, ResolvedMCPConfig } from './types.js';
-import type { ClientsMap, Logger, TypedClient } from '@open-tomato/service';
+import type { MCPAddress, MCPConfig, MCPContext, MCPHandle, MCPTransport, ResolvedMCPConfig } from './types.js';
+import type { ClientsMap, Logger, ServiceIdentity, TypedClient } from '@open-tomato/service';
 import type { LoggerOptions } from '@open-tomato/service-logger';
 
 import process from 'node:process';
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { logStarted } from '@open-tomato/service';
+import { logStarted, resolveIdentity } from '@open-tomato/service';
 import { createLogger } from '@open-tomato/service-logger';
 
 import { startHealthServer } from './health.js';
 import { resolvePortConfig } from './listen.js';
 import { MCPConfigSchema } from './schema.js';
+import { instrumentServer, logFor } from './tool-calls.js';
 import { resolveTransport, wireHttpTransport, wireStdioTransport } from './transport.js';
 
 /**
@@ -41,18 +42,21 @@ function localUrl(port: number, path = ''): string {
  * bound health URL, and the asked port of each server that fell back.
  *
  * @param logger - The server's logger.
- * @param config - The resolved config, for the service id, version and features.
+ * @param config - The resolved config, for the health path and features.
+ * @param identity - The resolved identity, for the version, revision, deploy id and environment.
  * @param http - The listening HTTP transport.
  * @param health - The listening health server.
  */
 function logHttpStarted(
   logger: Logger,
   config: ResolvedMCPConfig,
+  identity: ServiceIdentity,
   http: HttpTransportHandle,
   health: HealthServerHandle,
 ): void {
   logStarted(logger, {
-    version: config.version,
+    version: identity.version,
+    identity,
     transport: 'http',
     url: localUrl(http.port),
     features: config.features,
@@ -69,15 +73,26 @@ function logHttpStarted(
 }
 
 /**
- * The logger options for `transport`: `destination` is `'stderr'` on stdio,
- * where stdout carries the protocol, and `'stdout'` on HTTP. A `destination`
- * in `options` wins over the pick.
+ * The logger options for `transport`. Without `channels`, `destination` is
+ * `'stderr'` on stdio, where stdout carries the protocol, and `'stdout'` on
+ * HTTP, and a `destination` in `options` wins over the pick. With `channels`,
+ * `destination` is left unset, since the channels name their own streams.
  *
  * @param transport - The transport the server will wire.
  * @param options - The `logger` config, if any.
  * @returns The options to hand `createLogger`.
+ * @throws {TypeError} When `transport` is `'stdio'` and a channel's `stream`
+ *   is `'stdout'`.
  */
 function loggerOptionsFor(transport: MCPTransport, options: LoggerOptions | undefined): LoggerOptions {
+  if (options?.channels !== undefined) {
+    if (transport === 'stdio' && options.channels.some(channel => channel.stream === 'stdout')) {
+      throw new TypeError(
+        'createMCP: a logger channel cannot write to stdout on stdio, where stdout carries the protocol',
+      );
+    }
+    return options;
+  }
   const picked = transport === 'stdio'
     ? 'stderr'
     : 'stdout';
@@ -88,24 +103,39 @@ function loggerOptionsFor(transport: MCPTransport, options: LoggerOptions | unde
  * Creates and auto-starts an MCP server from the provided configuration.
  *
  * The server starts immediately upon calling this function — no explicit
- * `start()` call is needed. It progresses through six lifecycle phases:
+ * `start()` call is needed. It progresses through seven lifecycle phases:
  *
  * **1. Init** — `config` is validated and defaulted via `MCPConfigSchema`.
  * The transport is picked once, by `resolveTransport()`, and that pick picks
  * the logger's destination: stderr on stdio, where stdout carries the
  * protocol, and stdout on HTTP; a `destination` in the `logger` config wins.
+ * A `logger` config with `channels` gets no `destination`, and on stdio a
+ * channel whose `stream` is `'stdout'` makes `createMCP` throw a `TypeError`.
  * A scoped logger is created from `serviceId` and the `logger` config.
  * The `clients` array is indexed into a `ClientsMap` keyed by each client's
  * `name` property (set when the client was constructed via `createHttpClient`).
  *
- * **2. Setup** — `config.setup(server, ctx)` is awaited against each new
- * `McpServer`. Register all tools, resources, and prompts here. In HTTP mode
+ * **2. Identity** — at the top of `start()`, before the transport is wired,
+ * the core's `resolveIdentity` resolves the service's identity once from
+ * `config.identity`, with `config.version` as the fallback version. The
+ * logger is then replaced by a child binding `instanceId`, so every later
+ * line carries it. `identity.version` is the version each `McpServer`
+ * reports, and the identity is on `MCPContext`, the health body, the
+ * started banner and the `MCPAddress` `ready()` resolves.
+ *
+ * **3. Setup** — each new `McpServer` is first passed to `instrumentServer`
+ * with the logger binding `instanceId`, `config.errors` and the identity, so
+ * every tool registered through its `registerTool` or `tool` gets a trace id,
+ * an entry and a closing line per call, and a throw reported through the
+ * core's `reportError`; `ctx.logFor(extra)` is that call's logger. Then
+ * `config.setup(server, ctx)` is awaited against it. Register all tools,
+ * resources, and prompts here. In HTTP mode
  * it runs once per client session, when that client's `initialize` arrives;
  * a throw or rejection answers that client `500`, is logged, and leaves the
  * server up. In stdio mode it runs once before the transport is wired, and a
  * throw or rejection fails the start.
  *
- * **3. Transport** — the transport picked at Init is wired; the pick follows
+ * **4. Transport** — the transport picked at Init is wired; the pick follows
  * the `MCP_TRANSPORT` environment variable:
  * - _(default)_ `MCP_TRANSPORT` unset or any value other than `'stdio'`: a
  *   Node HTTP server on `port`, else `PORT`, else `8080`, that serves one
@@ -117,14 +147,16 @@ function loggerOptionsFor(transport: MCPTransport, options: LoggerOptions | unde
  * - `MCP_TRANSPORT=stdio`: `StdioServerTransport` for local dev and Claude
  *   Desktop integration. The health server is **not** started in this mode.
  *
- * **4. Health** _(HTTP mode only)_ — a lightweight `node:http` server starts on
+ * **5. Health** _(HTTP mode only)_ — a lightweight `node:http` server starts on
  * `health.port`, else `HEALTH_PORT`, else `3001`, at `health.path` (default `'/health'`).
  * The response aggregates circuit-breaker states from all registered clients:
  * `"ok"` when all circuits are closed, `"degraded"` when any circuit is open or
- * half-open, `"error"` when the MCP transport itself has failed.
+ * half-open, `"error"` when the MCP transport itself has failed; the body
+ * also carries the resolved `identity`.
  *
- * **5. Started** — once both servers listen in HTTP mode, `logStarted` writes
- * the `started` banner with the bound URLs, the `version` and `features`, and
+ * **6. Started** — once both servers listen in HTTP mode, `logStarted` writes
+ * the `started` banner with the bound URLs, the identity's `version` and its
+ * `revision`, `deployId` and `environment` when set, the `features`, and
  * `fallbackPort` and `healthFallbackPort` for a server that fell back, and
  * `ready()` resolves with the bound address. In `stdio` mode, once the
  * transport is connected, `logStarted` writes the `started` banner with
@@ -133,7 +165,7 @@ function loggerOptionsFor(transport: MCPTransport, options: LoggerOptions | unde
  * outside `NODE_ENV=test`, exits the process with code 1; a health server that
  * cannot listen closes the transport first.
  *
- * **6. SIGTERM** — a one-time `SIGTERM` handler is registered _before_
+ * **7. SIGTERM** — a one-time `SIGTERM` handler is registered _before_
  * `start()` is invoked so that signals received during the async setup phase
  * are still caught. On signal: the MCP transport is closed (draining in-flight
  * requests, and in HTTP mode ending every session), then the health server is
@@ -146,7 +178,9 @@ function loggerOptionsFor(transport: MCPTransport, options: LoggerOptions | unde
  * Use {@link ClientsMap} helpers or store a direct reference to avoid typos.
  *
  * @param config - MCP server configuration. See {@link MCPConfig} for details.
- * @returns An {@link MCPHandle} with `ready()`, `stop()` and `healthUrl()` methods.
+ * @throws {TypeError} On stdio, when a `logger` channel's `stream` is `'stdout'`.
+ * @returns An {@link MCPHandle} with `ready()`, `stop()` and `healthUrl()` methods; `ready()` resolves
+ *   an {@link MCPAddress} that carries the resolved `identity`.
  *
  * @example Minimal — no clients
  * ```ts
@@ -157,7 +191,7 @@ function loggerOptionsFor(transport: MCPTransport, options: LoggerOptions | unde
  *   },
  * });
  *
- * const { url, healthUrl } = await handle.ready();
+ * const { url, healthUrl, identity } = await handle.ready();
  *
  * // In tests or on SIGTERM:
  * await handle.stop();
@@ -185,8 +219,10 @@ export function createMCP(config: MCPConfig): MCPHandle {
   const resolved = MCPConfigSchema.parse(config);
   const ports = resolvePortConfig(resolved);
   const transport = resolveTransport();
-  const logger = createLogger(resolved.serviceId, loggerOptionsFor(transport, resolved.logger));
+  const rootLogger = createLogger(resolved.serviceId, loggerOptionsFor(transport, resolved.logger));
   const clientsMap = buildClientsMap(resolved.clients);
+  // The root logger until start() resolves identity, then its child binding `instanceId`.
+  let logger: Logger = rootLogger;
 
   let transportInstance:
     | Awaited<ReturnType<typeof wireHttpTransport>>
@@ -199,7 +235,7 @@ export function createMCP(config: MCPConfig): MCPHandle {
    * Starts the health server beside the listening `http` transport, closing
    * the transport when the health server cannot listen.
    */
-  async function startHealth(http: HttpTransportHandle): Promise<HealthServerHandle> {
+  async function startHealth(http: HttpTransportHandle, identity: ServiceIdentity): Promise<HealthServerHandle> {
     try {
       return await startHealthServer({
         port: ports.health.port,
@@ -209,6 +245,7 @@ export function createMCP(config: MCPConfig): MCPHandle {
         path: resolved.health.path,
         serviceId: resolved.serviceId,
         clients: resolved.clients,
+        identity,
       });
     } catch (err) {
       transportInstance = null;
@@ -220,26 +257,50 @@ export function createMCP(config: MCPConfig): MCPHandle {
   }
 
   /**
-   * Builds one `McpServer` and runs `setup` against it. HTTP mode calls this
-   * once per client session; stdio mode calls it once at startup.
+   * Builds one `McpServer` reporting `ctx.identity.version`, instruments its
+   * tools with `instrumentServer`, and runs `setup` against it with `ctx`.
+   * HTTP mode calls this once per client session; stdio mode calls it once
+   * at startup.
    */
-  async function createSessionServer(): Promise<McpServer> {
-    const server = new McpServer({ name: resolved.serviceId, version: resolved.version });
-    await resolved.setup(server, { logger, clients: clientsMap });
+  async function createSessionServer(ctx: MCPContext): Promise<McpServer> {
+    const server = new McpServer({ name: resolved.serviceId, version: ctx.identity.version });
+    instrumentServer(server, {
+      logger: ctx.logger,
+      identity: ctx.identity,
+      ...(resolved.errors === undefined
+        ? {}
+        : { errors: resolved.errors }),
+    });
+    await resolved.setup(server, ctx);
     return server;
   }
 
   /**
-   * Initialises the server: wires the transport, starts the health server
-   * (HTTP mode only) and writes the banner. In stdio mode `setup` runs here,
-   * once; in HTTP mode it runs per session.
+   * Initialises the server: resolves identity and binds its `instanceId` on
+   * the logger, wires the transport, starts the health server (HTTP mode
+   * only) and writes the banner. In stdio mode `setup` runs here, once; in
+   * HTTP mode it runs per session.
    */
   async function start(): Promise<MCPAddress> {
+    const identity = await resolveIdentity({
+      config: resolved.identity,
+      fallbackVersion: resolved.version,
+      logger: rootLogger,
+    });
+    logger = rootLogger.child({ instanceId: identity.instanceId });
+    const ctx: MCPContext = {
+      logger,
+      identity,
+      clients: clientsMap,
+      logFor: extra => logFor(extra, ctx.logger),
+    };
+
     if (transport === 'stdio') {
-      transportInstance = await wireStdioTransport(await createSessionServer());
-      address = { transport: 'stdio' };
+      transportInstance = await wireStdioTransport(await createSessionServer(ctx));
+      address = { transport: 'stdio', identity };
       logStarted(logger, {
-        version: resolved.version,
+        version: identity.version,
+        identity,
         transport: 'stdio',
         features: resolved.features,
       });
@@ -247,14 +308,14 @@ export function createMCP(config: MCPConfig): MCPHandle {
     }
 
     const http = await wireHttpTransport({
-      createSessionServer,
+      createSessionServer: () => createSessionServer(ctx),
       port: ports.port,
       strict: ports.strict,
       configKey: ports.configKey,
       logger,
     });
     transportInstance = http;
-    const health = await startHealth(http);
+    const health = await startHealth(http, identity);
     healthServer = health;
     address = {
       transport: 'http',
@@ -262,8 +323,9 @@ export function createMCP(config: MCPConfig): MCPHandle {
       url: localUrl(http.port),
       healthPort: health.port,
       healthUrl: localUrl(health.port, resolved.health.path),
+      identity,
     };
-    logHttpStarted(logger, resolved, http, health);
+    logHttpStarted(logger, resolved, identity, http, health);
     return address;
   }
 

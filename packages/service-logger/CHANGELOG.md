@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0 — 2026-12-14, Service identity at start-up; Scope filter rules, channels and error text
+<!-- rafa:fragments rafa-28-spec-service-identity-start-service-logger rafa-29-spec-scope-filter-rules-service-logger -->
+
+- service-logger: The start-up banner draws revision, deployId, instanceId and environment right after version.
+- service-logger: `createLogger` accepts `channels` to write each record to several streams at once, each with its own format and level, and a root `filter` whose rules reach every record and child, `err` included; logged errors carry their own `toString()` text on every link of the cause chain; terminal lines draw that text and end with `+Nms` measured from `entryAt`; and the Node entry exports the `terminal` and `json` decorators and the `Decorator` and `LogChannel` types.
+
 ## 2.0.0 — 2026-11-07, Where log lines go and what they carry
 <!-- rafa:fragments breadcrumb-hierarchy-service-logger logging-output-service-logger startup-ports-logging-service-logger -->
 

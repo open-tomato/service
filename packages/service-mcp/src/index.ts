@@ -6,6 +6,8 @@ export type { HealthResponse, HealthServerConfig, HealthServerHandle } from './h
 
 export { resolveTransport } from './transport.js';
 
+export { git, gitRunner } from './git.js';
+
 export { createHttpSessions } from './http-sessions.js';
 export type { HttpSessions, HttpSessionsOptions, SessionServerFactory } from './http-sessions.js';
 

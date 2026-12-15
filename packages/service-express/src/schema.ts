@@ -1,8 +1,9 @@
 import type { ControlConfig } from './control/types.js';
 import type { ServiceContext } from './types.js';
-import type { Dependency, ErrorFormatter, ServicePlugin } from '@open-tomato/service';
+import type { Dependency, ErrorFormatter, IdentityConfig, ServicePlugin } from '@open-tomato/service';
 import type { Application } from 'express';
 
+import { ErrorsConfigSchema, RequestLogConfigSchema } from '@open-tomato/service';
 import { z } from 'zod';
 
 /**
@@ -13,6 +14,8 @@ import { z } from 'zod';
  */
 export const ServiceConfigSchema: z.ZodObject<{
   serviceId: z.ZodString;
+  version: z.ZodOptional<z.ZodString>;
+  identity: z.ZodOptional<z.ZodCustom<IdentityConfig, IdentityConfig>>;
   register: z.ZodCustom<
     (app: Application, ctx: ServiceContext) => void | Promise<void>,
     (app: Application, ctx: ServiceContext) => void | Promise<void>
@@ -43,11 +46,26 @@ export const ServiceConfigSchema: z.ZodObject<{
     ServicePlugin<{ app: Application } & ServiceContext>[],
     ServicePlugin<{ app: Application } & ServiceContext>[]
   >>;
+  errors: z.ZodOptional<typeof ErrorsConfigSchema>;
   formatError: z.ZodOptional<z.ZodCustom<ErrorFormatter, ErrorFormatter>>;
   control: z.ZodOptional<z.ZodType<ControlConfig>>;
+  requestLog: z.ZodOptional<typeof RequestLogConfigSchema>;
 }, z.core.$strip> = z.object({
   /** Unique identifier for this service — used in logs and health endpoints. */
   serviceId: z.string(),
+  /**
+   * The service version, taken for the identity's `version` when no identity
+   * source answers one. When omitted, the `package.json` version is read.
+   */
+  version: z.string().optional(),
+  /**
+   * Identity fields set by hand and the detectors to run, passed to the
+   * core's `resolveIdentity`. See {@link IdentityConfig}.
+   */
+  identity: z.custom<IdentityConfig>(
+    (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
+    { error: 'identity must be an object' },
+  ).optional(),
   /**
    * Route/middleware registration callback.
    * Receives the Express app and a fully-constructed {@link ServiceContext}.
@@ -140,9 +158,17 @@ export const ServiceConfigSchema: z.ZodObject<{
    */
   plugins: z.custom<ServicePlugin<{ app: Application } & ServiceContext>[]>().default(() => []),
   /**
+   * How errors are reported: the `onError` hook, the `format` formatter and
+   * `throwOnError`, validated by the core's `ErrorsConfigSchema`.
+   */
+  errors: ErrorsConfigSchema.optional(),
+  /**
    * Turns anything a route throws into the status and body the error
    * handler answers with. When omitted, the core's `toErrorResponse` is
    * used, which answers `{ code, message, details? }`.
+   *
+   * The alias of `errors.format`, which wins when both are set; this field
+   * goes in the next major.
    */
   formatError: z.custom<ErrorFormatter>((value) => typeof value === 'function', {
     error: 'formatError must be a function',
@@ -158,6 +184,12 @@ export const ServiceConfigSchema: z.ZodObject<{
       { message: 'control.secret must be a non-empty string when the control plane is enabled', path: ['secret'] },
     )
     .optional() as z.ZodOptional<z.ZodType<ControlConfig>>,
+  /**
+   * Which request headers the entry log line keeps: `allow`, `deny` and
+   * `prefixes`, validated by the core's `RequestLogConfigSchema`, which
+   * lowercases every name.
+   */
+  requestLog: RequestLogConfigSchema.optional(),
 });
 
 /** Raw (call-time) input shape — all defaulted fields are optional. */

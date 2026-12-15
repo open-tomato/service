@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0 — 2026-12-14, Service identity at start-up; Errors config, onError and escalation; Request trail for Express
+<!-- rafa:fragments rafa-28-spec-service-identity-start-service-express rafa-30-spec-errors-config-onerror-service-express rafa-31-spec-request-trail-express-service-express -->
+
+- service-express: `createService` accepts optional `version` and `identity`, resolves the identity at start-up, binds `instanceId` on every log line, exposes it on `ctx.identity` and the returned handle, and returns it from `GET /_control/status`; the package exports a ready `git` detector and its `gitRunner`.
+- service-express: `createService` accepts an `errors` option. The error handler now reports through the core's `reportError`: it calls `errors.onError` with the HTTP context, logs `{ err, status, code }`, and with `throwOnError: true` passes the same error object to the next error middleware. `formatError` is now an alias of `errors.format`, which wins when both are set. A request that answers 5xx now closes with an `info` `request completed` record without `err`, so the handler's line is the only one carrying the error.
+- service-express: Every request now leaves a readable trail. An entry line, `<METHOD> <path> received`, is logged at `info` the moment it arrives, with the IP, user agent, the headers kept by the new `requestLog` config (`allow`, `deny`, `prefixes`; credentials always `[redacted]`) and the query string's keys only. Route and error-handler lines carry the request's `traceId` and `entryAt`, drawn as `+Nms` in the terminal. The closing `request completed` line is slimmed to `req { method, url }`, `res { statusCode }` and `responseTime`, and malformed bodies and rate-limited (429) requests are now logged.
+
 ## 2.0.0 — 2026-11-07, Express on the shared core
 <!-- rafa:fragments banner-service-once-service-express breadcrumb-hierarchy-service-express error-handler-service-express logger-type-service-express logging-output-service-express retry-and-client-names-service-express startup-ports-logging-service-express -->
 
