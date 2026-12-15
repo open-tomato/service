@@ -41,6 +41,11 @@ The project layer holds:
 - `loop.worktreeSetup`: each loop worktree runs
   `bun install --frozen-lockfile` before its first session, so it never
   resolves the workspace packages through the main checkout.
+- `prerequisites.required`: `bun`, and `gitleaks` 8.19 or newer, the
+  version that added the `gitleaks dir` command the privacy scan runs.
+  `rafa doctor` and `rafa loop start` run each probe first and stop on a
+  failure, so an older gitleaks earlier on PATH fails there, before a loop
+  commits anything.
 - `tiers`: the pins described under "Skills and agents a loop sees".
 
 ## Bootstrap
@@ -52,8 +57,8 @@ The project layer holds:
 3. `rafa init --yes --no-board`, which writes `.rafa/config.yaml` with
    every key commented out and the `.rafa/` tree. The board already exists,
    so `--no-board` leaves it alone.
-4. `rafa doctor`, which checks `gh`, the board labels, the roadmap, the
-   skill tiers and the effort store.
+4. `rafa doctor`, which checks `gh`, the required tools, the board labels,
+   the roadmap, the skill tiers and the effort store.
 
 ### A new branch or worktree
 
