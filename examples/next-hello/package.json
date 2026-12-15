@@ -6,6 +6,8 @@
     "build": "next build",
     "serve": "next start",
     "db:migrate": "bun run scripts/migrate.ts",
+    "openapi:export": "bun run scripts/export-openapi.ts",
+    "docs:code": "typedoc --tsconfig tsconfig.json --entryPointStrategy expand --entryPoints src --exclude \"**/*.test.ts\" --out .docs/code",
     "test": "../../node_modules/.bin/vitest run",
     "check-types": "../../node_modules/.bin/tsc --noEmit -p tsconfig.json"
   },
