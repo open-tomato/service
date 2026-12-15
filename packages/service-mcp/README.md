@@ -179,7 +179,16 @@ A small HTTP server, separate from the MCP transport, answers `GET` on
 `identity` is the one `createMCP` resolved at start-up.
 
 It answers `200` while the status is `ok` or `degraded`, and `503` once it
-is `error`. `buildHealthResponse`, `startHealthServer` and
+is `error`. It runs no check, so a check's verdict never reaches it.
+
+`${health.path}/ready` runs the clients' checks and answers the core's health
+report: `200` when ready, `503` when not, with `Cache-Control: no-store`. A
+client counts towards `ready` only when its `required` is `true`.
+`health.checkTimeoutMs` and `health.checkCacheMs` time those checks; see the
+config table. `${health.path}/live` answers `200 {"live":true}` while the
+process answers, and runs no check.
+
+`buildHealthResponse`, `startHealthServer` and
 `createHttpSessions`, the per-client session table, are exported for custom
 setups.
 

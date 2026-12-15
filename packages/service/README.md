@@ -132,7 +132,7 @@ const runtime = createRuntime({
 await runtime.ensureStarted();
 runtime.deps.cache.client.set('greeting', 'hello'); // typed as Map<string, string>
 await runtime.clients.inventory.stock('sku-42');
-console.log(runtime.health()); // { status: 'ok', dependencies: { cache: 'running', inventory: 'running' } }
+console.log(runtime.health()); // { status: 'ok', ready: true, dependencies: { cache: 'running', inventory: 'running' } }
 
 console.log(await runtime.stop()); // { stopped: ['inventory', 'cache'], failed: [], timedOut: [] }
 ```
