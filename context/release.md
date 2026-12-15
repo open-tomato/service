@@ -41,8 +41,9 @@ Each public package versions on its own and publishes to npmjs under the
    per package. From the rafa release after 0.52.0, the tag also refuses
    a branch behind its remote by itself (open-tomato/rafa#1518).
 4. **Publish.** A pushed tag starts `.github/workflows/release-publish.yml`,
-   which runs the gates and `rafa release publish`. That runs
-   `scripts/publish-package.ts` in each tagged package's folder: it packs
+   which runs the gates and `rafa release publish --tag=<that tag>`, so
+   each tag's run publishes its own package. That runs
+   `scripts/publish-package.ts` in the tagged package's folder: it packs
    the package as the pack check does, refuses a tarball the check
    rejects, and runs `npm publish` on the tarball. npm trusted publishing
    signs in from the workflow and adds provenance, so no token is stored.
@@ -91,5 +92,9 @@ no successful publish within 2 days expires.
 npm lists an accepted version a few minutes after the upload, and
 `npm view` cannot see it meanwhile. A run in that window uploads again
 and gets `409 previously staged version`, which the publish script reads
-as published. The 1.0.1 tags hit that: two runs started together, and
-each found the other's uploads still unlisted.
+as published. The 1.0.1 and 2.1.0 tags hit that: each run then published
+every tag at the commit, the runs started together, and each found the
+others' uploads still unlisted. The 2.1.0 runs logged twelve such 409s
+(open-tomato/service#84). Since each run publishes only its own tag, a
+409 now means a re-run inside that window, such as a failed run retried
+within minutes.
