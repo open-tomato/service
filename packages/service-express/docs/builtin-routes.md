@@ -106,3 +106,10 @@ await createService({
   register(app) { app.get('/orders', listOrders); },
 });
 ```
+
+## Integration test
+
+`src/create-service.health.integration.test.ts` runs the health routes
+through `createService`: a dependency check that fails then passes, a
+required and an unrequired client with an open breaker, and a route behind
+`requireAuth`, which refuses while the health routes answer without a token.
