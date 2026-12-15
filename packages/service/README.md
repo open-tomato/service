@@ -597,7 +597,7 @@ A live `Error` passes through a console logger unchanged, so no rule reaches
 | `CircuitBreaker`, `CircuitState` | the breaker a client uses, for wrapping any async call; its state is `'closed'`, `'open'` or `'half-open'` |
 | `CircuitOpenError` | thrown by a breaker's call while it is open |
 | `createRuntime(options)` | the runtime that starts, stops and reports on a service's dependencies and clients |
-| `Runtime`, `RuntimeOptions`, `RuntimeState`, `StopResult`, `DependencyRecord` | the runtime's types |
+| `Runtime`, `RuntimeOptions`, `RuntimeHealthOptions`, `RuntimeState`, `StopResult`, `DependencyRecord` | the runtime's types |
 | `controlStatus`, `listDependencies`, `pauseDependency`, `resumeDependency`, `restartDependency`, `resetClient` | the control operations, each returning `{ status, body }` |
 | `verifyControlToken(given, expected)` | the control token check, constant time, on WebCrypto |
 | `ControlResult`, `ControlActionBody`, `ControlStatusBody`, `ControlStatusOptions`, `ControlTarget`, `DependencyControlStatus`, `ClientControlStatus` | the control operations' types |

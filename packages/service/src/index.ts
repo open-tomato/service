@@ -11,7 +11,7 @@ export { withRetry } from './retry.js';
 export type { TypedClient, ClientsMap, HttpClientOpts, RetryConfig, CircuitBreakerConfig } from './types.js';
 
 export { createRuntime } from './runtime.js';
-export type { DependencyRecord, Runtime, RuntimeOptions, RuntimeState, StopResult } from './runtime.js';
+export type { DependencyRecord, Runtime, RuntimeHealthOptions, RuntimeOptions, RuntimeState, StopResult } from './runtime.js';
 
 export {
   controlStatus,

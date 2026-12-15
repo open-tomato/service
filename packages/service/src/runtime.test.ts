@@ -1,6 +1,7 @@
-import type { Dependency, TypedDependency } from './types.js';
+import type { Logger } from './logger.js';
+import type { Dependency, DependencyStatus, TypedDependency } from './types.js';
 
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import { createDependency } from './dependency.js';
 import { createHttpClient } from './http-client.js';
@@ -282,6 +283,311 @@ describe('createRuntime — health', () => {
   });
 });
 
+/** A dependency or client whose status a test sets directly; its start and stop leave it as it is. */
+type Fake = Dependency & { status: DependencyStatus };
+
+function fake(name: string, options: { status?: DependencyStatus; required?: boolean; check?: (signal: AbortSignal) => Promise<void>; onStop?: () => Promise<void> } = {}): Fake {
+  return {
+    name,
+    status: options.status ?? 'running',
+    start: async () => undefined,
+    stop: options.onStop ?? (async () => undefined),
+    ...(options.check !== undefined && { check: options.check }),
+    ...(options.required !== undefined && { required: options.required }),
+  };
+}
+
+/** A dependency that fails to start while `link.down` is true. */
+function flaky(name: string, link: { down: boolean }, starts: { count: number }): Dependency {
+  return createDependency({
+    name,
+    onStart() {
+      starts.count += 1;
+      if (link.down) throw Object.assign(new Error('fault'), { code: 'ECONNREFUSED' });
+    },
+  });
+}
+
+/** A logger that keeps each line's level and message. */
+function recordingLogger(): { logger: Logger; lines: { level: string; msg: string | undefined; fields: object }[] } {
+  const lines: { level: string; msg: string | undefined; fields: object }[] = [];
+  const at = (level: string) => (fields: object | string, msg?: string): void => {
+    lines.push(typeof fields === 'string'
+      ? { level, msg: fields, fields: {} }
+      : { level, msg, fields });
+  };
+  const logger: Logger = {
+    trace: at('trace'),
+    debug: at('debug'),
+    info: at('info'),
+    warn: at('warn'),
+    error: at('error'),
+    fatal: at('fatal'),
+    child: () => logger,
+  };
+  return { logger, lines };
+}
+
+/** Promise hops drained by {@link flush}: more than any chain in the runtime takes. */
+const MICROTASK_HOPS = 50;
+
+/** Lets pending promise callbacks run; Bun's runner has no `advanceTimersByTimeAsync`. */
+async function flush(): Promise<void> {
+  for (let hop = 0; hop < MICROTASK_HOPS; hop += 1) await Promise.resolve();
+}
+
+/** Advances the fake clock by `ms`, then lets the promises it settled run on. */
+async function advance(ms: number): Promise<void> {
+  vi.advanceTimersByTime(ms);
+  await flush();
+}
+
+describe('createRuntime — health over own statuses', () => {
+  it('counts a client in error only when it is required', () => {
+    const loose = createRuntime({ serviceId: 'orders', logger: silent, clients: { auth: fake('auth', { status: 'error' }) } });
+    const strict = createRuntime({ serviceId: 'orders', logger: silent, clients: { auth: fake('auth', { status: 'error', required: true }) } });
+
+    expect(loose.health()).toEqual({ status: 'error', ready: true, dependencies: { auth: 'error' } });
+    expect(strict.health()).toEqual({ status: 'error', ready: false, dependencies: { auth: 'error' } });
+  });
+
+  it('counts a dependency in error with required unset, and not with required false', () => {
+    const counted = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db: fake('db', { status: 'error' }) } });
+    const ignored = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db: fake('db', { status: 'error', required: false }) } });
+
+    expect(counted.health().ready).toBe(false);
+    expect(ignored.health().ready).toBe(true);
+  });
+
+  it('is not ready while stopping or once stopped, though every entry reads running', async () => {
+    const gate = deferred();
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db: fake('db', { onStop: () => gate.promise }) } });
+    await runtime.ensureStarted();
+    expect(runtime.health().ready).toBe(true);
+
+    const stopping = runtime.stop();
+    await Promise.resolve();
+    expect(runtime.state).toBe('stopping');
+    expect(runtime.health()).toEqual({ status: 'ok', ready: false, dependencies: { db: 'running' } });
+    gate.resolve();
+    await stopping;
+    expect(runtime.health()).toEqual({ status: 'ok', ready: false, dependencies: { db: 'running' } });
+  });
+});
+
+describe('createRuntime — checkHealth while running', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('reads a running dependency whose check rejects as error, leaving its own status and health() alone', async () => {
+    const { logger, lines } = recordingLogger();
+    let healthy = false;
+    const db = createDependency({
+      name: 'db',
+      check: () => healthy
+        ? Promise.resolve()
+        : Promise.reject(Object.assign(new Error('fault'), { code: 'ECONNREFUSED' })),
+    });
+    const runtime = createRuntime({ serviceId: 'orders', logger, dependencies: { db }, health: { checkCacheMs: 0 } });
+    await runtime.ensureStarted();
+
+    await expect(runtime.checkHealth()).resolves.toEqual({ status: 'error', ready: false, dependencies: { db: 'error' } });
+    expect(db.status).toBe('running');
+    expect(runtime.health()).toEqual({ status: 'ok', ready: true, dependencies: { db: 'running' } });
+    expect(lines.filter((line) => line.level === 'warn').map((line) => line.msg)).toEqual(['dependency check failed']);
+
+    healthy = true;
+    await expect(runtime.checkHealth()).resolves.toEqual({ status: 'ok', ready: true, dependencies: { db: 'running' } });
+    expect(lines.filter((line) => line.msg === 'dependency check recovered')).toHaveLength(1);
+  });
+
+  it('runs each check once for concurrent calls and within the cache window', async () => {
+    const check = vi.fn(() => Promise.resolve());
+    const runtime = createRuntime({
+      serviceId: 'orders',
+      logger: silent,
+      dependencies: { db: fake('db', { check }) },
+      health: { checkCacheMs: 1_000 },
+    });
+    await runtime.ensureStarted();
+
+    const reports = await Promise.all([runtime.checkHealth(), runtime.checkHealth(), runtime.checkHealth()]);
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(reports.every((report) => report.ready)).toBe(true);
+
+    await advance(999);
+    await runtime.checkHealth();
+    expect(check).toHaveBeenCalledTimes(1);
+    await advance(1);
+    await runtime.checkHealth();
+    expect(check).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails a hanging check at checkTimeoutMs and aborts its signal', async () => {
+    const signals: AbortSignal[] = [];
+    const db = fake('db', { check: (signal) => {
+      signals.push(signal);
+      return new Promise<void>(() => undefined);
+    } });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db }, health: { checkTimeoutMs: 50 } });
+    await runtime.ensureStarted();
+
+    let settled: unknown;
+    void runtime.checkHealth().then((report) => { settled = report; });
+    await advance(49);
+    expect(settled).toBeUndefined();
+    await advance(1);
+
+    expect(settled).toEqual({ status: 'error', ready: false, dependencies: { db: 'error' } });
+    expect(signals[0]?.aborted).toBe(true);
+  });
+
+  it('counts a client in error only when it is required, and checks it in error', async () => {
+    const check = vi.fn(() => Promise.resolve());
+    const loose = createRuntime({ serviceId: 'orders', logger: silent, clients: { auth: fake('auth', { check }) } });
+    const strict = createRuntime({ serviceId: 'orders', logger: silent, clients: { auth: fake('auth', { required: true }) } });
+    await loose.ensureStarted();
+    await strict.ensureStarted();
+    loose.clients.auth.status = 'error';
+    strict.clients.auth.status = 'error';
+
+    await expect(loose.checkHealth()).resolves.toEqual({ status: 'error', ready: true, dependencies: { auth: 'error' } });
+    await expect(strict.checkHealth()).resolves.toEqual({ status: 'error', ready: false, dependencies: { auth: 'error' } });
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('createRuntime — checkHealth outside running', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('keeps a lazy runtime lazy and ready before its first start', async () => {
+    const check = vi.fn(() => Promise.resolve());
+    const starts = { count: 0 };
+    const runtime = createRuntime({
+      serviceId: 'orders',
+      logger: silent,
+      dependencies: { db: flaky('db', { down: false }, starts), cache: fake('cache', { status: 'stopped', check }) },
+    });
+
+    await expect(runtime.checkHealth()).resolves.toEqual({ status: 'degraded', ready: true, dependencies: { db: 'stopped', cache: 'stopped' } });
+    expect(starts.count).toBe(0);
+    expect(check).not.toHaveBeenCalled();
+    expect(runtime.state).toBe('idle');
+  });
+
+  it('runs no check while stopping, and answers not ready', async () => {
+    const gate = deferred();
+    const check = vi.fn(() => Promise.resolve());
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db: fake('db', { check, onStop: () => gate.promise }) } });
+    await runtime.ensureStarted();
+
+    const stopping = runtime.stop();
+    await flush();
+    await expect(runtime.checkHealth()).resolves.toEqual({ status: 'ok', ready: false, dependencies: { db: 'running' } });
+    gate.resolve();
+    await stopping;
+    await expect(runtime.checkHealth()).resolves.toMatchObject({ ready: false });
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it('retries a failed start once per cache window, and starts once the dependency is back', async () => {
+    const link = { down: true };
+    const starts = { count: 0 };
+    const runtime = createRuntime({
+      serviceId: 'orders',
+      logger: silent,
+      dependencies: { db: flaky('db', link, starts) },
+      health: { checkCacheMs: 1_000 },
+    });
+    await expect(runtime.ensureStarted()).rejects.toThrow('fault');
+    expect(starts.count).toBe(1);
+
+    await expect(runtime.checkHealth()).resolves.toEqual({ status: 'error', ready: false, dependencies: { db: 'error' } });
+    expect(starts.count).toBe(2);
+    await advance(999);
+    await expect(runtime.checkHealth()).resolves.toMatchObject({ ready: false });
+    expect(starts.count).toBe(2);
+
+    link.down = false;
+    await advance(1);
+    await expect(runtime.checkHealth()).resolves.toEqual({ status: 'ok', ready: true, dependencies: { db: 'running' } });
+    expect(starts.count).toBe(3);
+    expect(runtime.state).toBe('running');
+  });
+
+  it('shares one start retry among concurrent calls, each answering its outcome', async () => {
+    let starts = 0;
+    const db = createDependency({
+      name: 'db',
+      async onStart() {
+        starts += 1;
+        await Promise.resolve();
+        throw new Error('fault');
+      },
+    });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db } });
+    await expect(runtime.ensureStarted()).rejects.toThrow('fault');
+
+    const reports = await Promise.all([runtime.checkHealth(), runtime.checkHealth()]);
+
+    expect(starts).toBe(2);
+    expect(reports).toEqual([
+      { status: 'error', ready: false, dependencies: { db: 'error' } },
+      { status: 'error', ready: false, dependencies: { db: 'error' } },
+    ]);
+  });
+
+  it('answers a start retry that outlasts checkTimeoutMs from own statuses, and leaves it running', async () => {
+    const link = { down: true };
+    const gate = deferred();
+    const db = createDependency({
+      name: 'db',
+      async onStart() {
+        if (link.down) throw new Error('fault');
+        await gate.promise;
+      },
+    });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db }, health: { checkTimeoutMs: 50 } });
+    await expect(runtime.ensureStarted()).rejects.toThrow('fault');
+    link.down = false;
+
+    let settled: unknown;
+    void runtime.checkHealth().then((report) => { settled = report; });
+    await advance(49);
+    expect(settled).toBeUndefined();
+    await advance(1);
+
+    expect(settled).toEqual({ status: 'degraded', ready: true, dependencies: { db: 'starting' } });
+    expect(runtime.state).toBe('starting');
+    gate.resolve();
+    await flush();
+    expect(runtime.state).toBe('running');
+  });
+
+  it('does not retry the start of a runtime that started and stopped', async () => {
+    const starts = { count: 0 };
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db: flaky('db', { down: false }, starts) } });
+    await runtime.ensureStarted();
+    await runtime.stop();
+
+    await runtime.checkHealth();
+
+    expect(starts.count).toBe(1);
+    expect(runtime.state).toBe('stopped');
+  });
+});
+
 describe('createRuntime — validation', () => {
   it('rejects two entries that share a name', () => {
     expect(() => createRuntime({
@@ -306,6 +612,18 @@ describe('createRuntime — validation', () => {
 
   it.each(['', '  '])('rejects the blank serviceId %j', (serviceId) => {
     expect(() => createRuntime({ serviceId, logger: silent })).toThrow(new TypeError('createRuntime: serviceId must be a non-empty string'));
+  });
+
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])('rejects the check timeout %d', (checkTimeoutMs) => {
+    expect(() => createRuntime({ serviceId: 'orders', logger: silent, health: { checkTimeoutMs } })).toThrow(new TypeError('createRuntime: health.checkTimeoutMs must be a finite number above 0'));
+  });
+
+  it.each([-1, Number.NaN, Number.POSITIVE_INFINITY])('rejects the check cache window %d', (checkCacheMs) => {
+    expect(() => createRuntime({ serviceId: 'orders', logger: silent, health: { checkCacheMs } })).toThrow(new TypeError('createRuntime: health.checkCacheMs must be a finite number, 0 or more'));
+  });
+
+  it('accepts a cache window of 0', () => {
+    expect(() => createRuntime({ serviceId: 'orders', logger: silent, health: { checkCacheMs: 0 } })).not.toThrow();
   });
 
   it.each([-1, Number.NaN, Number.POSITIVE_INFINITY])('rejects the stop timeout %d', (stopTimeoutMs) => {

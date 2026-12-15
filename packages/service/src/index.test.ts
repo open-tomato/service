@@ -11,6 +11,7 @@ import type { CircuitState } from './index.js';
 import type { CompiledFilter, FilterAction, FilterRule, LogFilter } from './log-filter.js';
 import type { ErrorContext, ErrorsConfig, ReportOutcome } from './report-error.js';
 import type { RequestLogConfig } from './request-log.js';
+import type { RuntimeHealthOptions } from './runtime.js';
 
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
@@ -71,8 +72,9 @@ describe('public exports', () => {
     expectTypeOf<core.HealthEntry>().toEqualTypeOf<HealthEntry>();
   });
 
-  it('exports createRuntime', () => {
+  it('exports createRuntime and its health options type', () => {
     expect(core.createRuntime).toBe(createRuntime);
+    expectTypeOf<core.RuntimeHealthOptions>().toEqualTypeOf<RuntimeHealthOptions>();
   });
 
   it('exports the control operations', () => {
