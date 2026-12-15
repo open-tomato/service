@@ -6,6 +6,11 @@ import type { LoggerOptions } from '@open-tomato/service-logger';
 import { ErrorsConfigSchema } from '@open-tomato/service';
 import { z } from 'zod';
 
+/** Milliseconds each readiness check gets by default; the core runner's default. */
+const DEFAULT_CHECK_TIMEOUT_MS = 2_000;
+/** Milliseconds a readiness run is shared by default; the core runner's default. */
+const DEFAULT_CHECK_CACHE_MS = 5_000;
+
 /** Why `createMCP` refuses `errors.throwOnError: true`. */
 export const THROW_ON_ERROR_REFUSAL = 'throwOnError is not available in createMCP: the SDK is the only caller of a tool, so an escalated error would reach no team code, and onError already reports every error';
 
@@ -44,6 +49,8 @@ export const MCPErrorsConfigSchema: z.ZodObject<{
  * - `health.port` — optional port for the health server; left unset so `resolvePortConfig` can read `HEALTH_PORT`, then `3001`
  * - `health.strictPort` — optional; left unset so `resolvePortConfig` can read `HEALTH_PORT_STRICT`, then `false`
  * - `health.path` — URL path for the health check route; defaults to `'/health'`
+ * - `health.checkTimeoutMs` — milliseconds each client check gets on `${health.path}/ready`; above 0, defaults to `2000`
+ * - `health.checkCacheMs` — milliseconds a ready run is shared with later polls; 0 or more, defaults to `5000`
  * - `logger` — optional `LoggerOptions` forwarded to `@open-tomato/service-logger`; sensible defaults applied when omitted
  * - `errors` — optional {@link MCPErrorsConfigSchema}: `onError` and `format` as functions, `throwOnError` absent or `false`
  */
@@ -63,6 +70,8 @@ export const MCPConfigSchema: z.ZodObject<{
     port: z.ZodOptional<z.ZodNumber>;
     strictPort: z.ZodOptional<z.ZodBoolean>;
     path: z.ZodDefault<z.ZodString>;
+    checkTimeoutMs: z.ZodDefault<z.ZodNumber>;
+    checkCacheMs: z.ZodDefault<z.ZodNumber>;
   }, z.core.$strip>>;
   logger: z.ZodOptional<z.ZodCustom<LoggerOptions, LoggerOptions>>;
   errors: z.ZodOptional<typeof MCPErrorsConfigSchema>;
@@ -87,6 +96,10 @@ export const MCPConfigSchema: z.ZodObject<{
       .optional(),
     strictPort: z.boolean().optional(),
     path: z.string().default('/health'),
+    checkTimeoutMs: z.number().gt(0)
+      .default(DEFAULT_CHECK_TIMEOUT_MS),
+    checkCacheMs: z.number().min(0)
+      .default(DEFAULT_CHECK_CACHE_MS),
   }).prefault({}),
   logger: z.custom<LoggerOptions>().optional(),
   errors: MCPErrorsConfigSchema.optional(),

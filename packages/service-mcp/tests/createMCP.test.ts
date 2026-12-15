@@ -195,6 +195,24 @@ describe('createMCP', () => {
     expect(startHealthServer).toHaveBeenCalledWith(expect.objectContaining({ configKey: 'health.port' }));
   });
 
+  it('hands the health server the default check timing', async () => {
+    createMCP(makeConfig());
+    await tick();
+
+    expect(startHealthServer).toHaveBeenCalledWith(
+      expect.objectContaining({ checkTimeoutMs: 2_000, checkCacheMs: 5_000 }),
+    );
+  });
+
+  it('hands the health server the check timing the health config gives', async () => {
+    createMCP(makeConfig({ health: { checkTimeoutMs: 300, checkCacheMs: 0 } }));
+    await tick();
+
+    expect(startHealthServer).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/health', checkTimeoutMs: 300, checkCacheMs: 0 }),
+    );
+  });
+
   it('hands each server the variable name when PORT or HEALTH_PORT gave its port', async () => {
     vi.stubEnv('PORT', '8123');
     vi.stubEnv('HEALTH_PORT', '3123');

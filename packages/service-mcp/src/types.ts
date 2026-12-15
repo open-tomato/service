@@ -112,10 +112,23 @@ export interface HealthConfig {
    */
   strictPort?: boolean
   /**
-   * URL path for the health check route.
+   * URL path for the health check route. The readiness route is served at
+   * `${path}/ready` and the liveness route at `${path}/live`.
    * @default '/health'
    */
   path?: string
+  /**
+   * Milliseconds each client's `check` gets on the readiness route before
+   * its signal aborts and it counts as failed; finite and above 0.
+   * @default 2000
+   */
+  checkTimeoutMs?: number
+  /**
+   * Milliseconds a readiness run is shared with later polls before the
+   * next poll runs the checks again; finite, 0 or more.
+   * @default 5000
+   */
+  checkCacheMs?: number
 }
 
 /**
@@ -238,7 +251,7 @@ export interface ResolvedMCPConfig {
   identity?: IdentityConfig
   /** @see MCPConfig.features */
   features: Record<string, string | number | boolean>
-  /** Health endpoint configuration with the path default applied. */
+  /** Health endpoint configuration with the path and check defaults applied. */
   health: {
     /** @see HealthConfig.port — left unset so `resolvePortConfig` can read `HEALTH_PORT`. */
     port?: number
@@ -246,6 +259,10 @@ export interface ResolvedMCPConfig {
     strictPort?: boolean
     /** @default '/health' */
     path: string
+    /** @see HealthConfig.checkTimeoutMs */
+    checkTimeoutMs: number
+    /** @see HealthConfig.checkCacheMs */
+    checkCacheMs: number
   }
   /** @see MCPConfig.logger */
   logger?: LoggerOptions

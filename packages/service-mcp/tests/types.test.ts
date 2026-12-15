@@ -183,4 +183,16 @@ describe('HealthConfig', () => {
     expect(config.port).toBe(4000);
     expect(config.path).toBe('/ready');
   });
+
+  it('accepts the check timing', () => {
+    const config = { checkTimeoutMs: 500, checkCacheMs: 0 } satisfies HealthConfig;
+    expect(config.checkTimeoutMs).toBe(500);
+    expect(config.checkCacheMs).toBe(0);
+  });
+
+  it('refuses a non-numeric check timing', () => {
+    // @ts-expect-error checkTimeoutMs is a number of milliseconds
+    const config: HealthConfig = { checkTimeoutMs: '500' };
+    expect(config).toBeDefined();
+  });
 });
