@@ -1,0 +1,123 @@
+import type { HealthReport } from '@open-tomato/service';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/** What the fake postgres.js driver saw and how it answers, shared across module copies. */
+const driver = vi.hoisted(() => ({
+  /** Pools opened. */
+  connects: 0,
+  /** Pools ended. */
+  ends: 0,
+  /** Failures to hand out, one per `select 1`, before it answers. */
+  failures: [] as Error[],
+  /** Every log line written, as JSON text. */
+  lines: [] as string[],
+}));
+
+// postgres.js, faked: `select 1` fails while `driver.failures` has an entry, then answers a row.
+vi.mock('postgres', () => ({
+  default: () => {
+    driver.connects += 1;
+    const unsafe = () => {
+      const failure = driver.failures.shift();
+      const pending = failure === undefined
+        ? Promise.resolve([{ '?column?': 1 }])
+        : Promise.reject(failure);
+      return Object.assign(pending, { values: () => pending });
+    };
+    return {
+      options: { parsers: {}, serializers: {} },
+      unsafe,
+      end: async () => {
+        driver.ends += 1;
+      },
+    };
+  },
+}));
+
+// The logger, writing to `driver.lines` instead of stdout.
+vi.mock('../../src/service/logger.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/service/logger.js')>();
+  return {
+    ...actual,
+    createServiceLogger: (options: Parameters<typeof actual.createServiceLogger>[0] = {}) => actual.createServiceLogger({
+      ...options,
+      stream: { write: (line: string) => driver.lines.push(line) },
+    }),
+  };
+});
+
+/** The key the holder lives under. */
+const KEY = Symbol.for('open-tomato.next-hello.runtime');
+
+/** A driver failure that carries an address in its message, as a refused connection does. */
+function refused(): Error {
+  return Object.assign(new Error('connect ECONNREFUSED 203.0.113.9:5432'), { code: 'ECONNREFUSED' });
+}
+
+/** The health route's answer, read. */
+async function readHealth(route: typeof import('./route.js')): Promise<{ status: number; body: HealthReport }> {
+  const response = route.GET();
+  return { status: response.status, body: await response.json() as HealthReport };
+}
+
+beforeEach(() => {
+  driver.connects = 0;
+  driver.ends = 0;
+  driver.failures.length = 0;
+  driver.lines.length = 0;
+  Reflect.deleteProperty(globalThis, KEY);
+  vi.resetModules();
+  vi.stubEnv('DATABASE_URL', 'postgres://fake-user:fake-password-abcd@example.com:5432/hello');
+  vi.stubEnv('QUOTES_URL', 'https://quotes.example.com');
+  vi.stubEnv('START_MODE', 'lazy');
+  vi.stubEnv('LOG_LEVEL', 'info');
+});
+
+afterEach(async () => {
+  const held = (globalThis as Record<symbol, { runtime?: { stop(): Promise<unknown> } } | undefined>)[KEY];
+  await held?.runtime?.stop();
+  Reflect.deleteProperty(globalThis, KEY);
+  vi.unstubAllEnvs();
+});
+
+describe('the holder, the health route and the Postgres dependency together', () => {
+  it('rolls a failed start back, answers 503, and starts again on a later request', async () => {
+    driver.failures.push(refused());
+    const holder = await import('../../src/service/runtime.js');
+    const route = await import('./route.js');
+
+    const before = await readHealth(route);
+    await expect(holder.ensureStarted()).rejects.toMatchObject({ name: 'PostgresStartError', code: 'ECONNREFUSED' });
+    const failed = await readHealth(route);
+    const poolsAfterFailure = driver.connects;
+    const endsAfterFailure = driver.ends;
+    await holder.ensureStarted();
+    const running = await readHealth(route);
+
+    expect(before).toEqual({ status: 200, body: { status: 'degraded', dependencies: { postgres: 'stopped', quotes: 'running' } } });
+    expect(failed.status).toBe(503);
+    expect(failed.body.status).toBe('error');
+    expect(failed.body.dependencies.postgres).toBe('error');
+    // The failed start's pool was ended, and the later start opened a new one.
+    expect(poolsAfterFailure).toBe(1);
+    expect(endsAfterFailure).toBe(1);
+    expect(driver.connects).toBe(2);
+    expect(running.status).toBe(200);
+    expect(running.body.status).toBe('ok');
+    expect(running.body.dependencies.postgres).toBe('running');
+    expect(holder.getRuntime().deps.postgres.client.db).toBeDefined();
+  });
+
+  it('never logs the driver address or the connection string of a failed start', async () => {
+    driver.failures.push(refused());
+    const holder = await import('../../src/service/runtime.js');
+
+    await expect(holder.ensureStarted()).rejects.toThrow('postgres failed to start: ECONNREFUSED');
+
+    const logged = driver.lines.join('\n');
+    expect(logged).toContain('ECONNREFUSED');
+    expect(logged).not.toContain('203.0.113.9');
+    expect(logged).not.toContain('fake-password-abcd');
+  });
+});
