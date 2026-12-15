@@ -6,6 +6,11 @@ import type { Application } from 'express';
 import { ErrorsConfigSchema, RequestLogConfigSchema } from '@open-tomato/service';
 import { z } from 'zod';
 
+/** Milliseconds each readiness check gets by default; the core runner's default. */
+const DEFAULT_CHECK_TIMEOUT_MS = 2_000;
+/** Milliseconds a readiness run is shared by default; the core runner's default. */
+const DEFAULT_CHECK_CACHE_MS = 5_000;
+
 /**
  * Zod schema for the configuration accepted by `createService`.
  *
@@ -50,6 +55,10 @@ export const ServiceConfigSchema: z.ZodObject<{
   formatError: z.ZodOptional<z.ZodCustom<ErrorFormatter, ErrorFormatter>>;
   control: z.ZodOptional<z.ZodType<ControlConfig>>;
   requestLog: z.ZodOptional<typeof RequestLogConfigSchema>;
+  health: z.ZodDefault<z.ZodObject<{
+    checkTimeoutMs: z.ZodDefault<z.ZodNumber>;
+    checkCacheMs: z.ZodDefault<z.ZodNumber>;
+  }, z.core.$strip>>;
 }, z.core.$strip> = z.object({
   /** Unique identifier for this service — used in logs and health endpoints. */
   serviceId: z.string(),
@@ -190,6 +199,20 @@ export const ServiceConfigSchema: z.ZodObject<{
    * lowercases every name.
    */
   requestLog: RequestLogConfigSchema.optional(),
+  /**
+   * How the readiness checks run. `checkTimeoutMs` is the milliseconds each
+   * check gets before it counts as failed, finite and above 0;
+   * `checkCacheMs` is the milliseconds one run's result is shared with
+   * later polls, finite and 0 or more. Either field, or the whole block,
+   * may be omitted.
+   * @default { checkTimeoutMs: 2000, checkCacheMs: 5000 }
+   */
+  health: z.object({
+    checkTimeoutMs: z.number().gt(0)
+      .default(DEFAULT_CHECK_TIMEOUT_MS),
+    checkCacheMs: z.number().min(0)
+      .default(DEFAULT_CHECK_CACHE_MS),
+  }).default(() => ({ checkTimeoutMs: DEFAULT_CHECK_TIMEOUT_MS, checkCacheMs: DEFAULT_CHECK_CACHE_MS })),
 });
 
 /** Raw (call-time) input shape — all defaulted fields are optional. */
