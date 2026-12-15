@@ -356,7 +356,9 @@ builds on the first.
 | `features` | `{}` | feature flags or settings, strings, numbers or booleans, shown in the banner |
 | `health.port` | `HEALTH_PORT`, else `3001` | the health server's port |
 | `health.strictPort` | `HEALTH_PORT_STRICT`, else `false` | a taken health port rejects with `PortInUseError` instead of falling back |
-| `health.path` | `'/health'` | the health route |
+| `health.path` | `'/health'` | the health route; `${health.path}/ready` and `${health.path}/live` sit beside it |
+| `health.checkTimeoutMs` | `2000` | milliseconds each client check gets on `${health.path}/ready`, above 0 |
+| `health.checkCacheMs` | `5000` | milliseconds a ready run is shared with later polls, 0 or more |
 | `logger` | defaults | `LoggerOptions` for the server's logger, `format` included |
 | `errors` | none | the core's `errors` option: `onError` and `format`, which a failing tool call reads (see [Tool calls](#tool-calls)); `throwOnError: true` is refused, as the paragraph below the variables table says |
 
