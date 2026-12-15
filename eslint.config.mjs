@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 
 import baseConfig from '@open-tomato/eslint-config';
@@ -6,6 +7,19 @@ import markdownFences from '@open-tomato/eslint-config/markdown-fences';
 
 /** Node's built-in module names without a subpath, as one regex alternation. */
 const NODE_BUILTINS = builtinModules.filter((name) => !name.includes('/')).join('|');
+
+/** The Next.js example, which installs on its own outside the workspaces. */
+const NEXT_EXAMPLE = 'examples/next-hello';
+
+/**
+ * The example's third-party package names, read from its manifest, as one
+ * regex per name: what its own install resolves, and the root's does not.
+ */
+const NEXT_EXAMPLE_PACKAGES = (() => {
+  const manifest = JSON.parse(readFileSync(new URL(`./${NEXT_EXAMPLE}/package.json`, import.meta.url), 'utf8'));
+  const names = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies });
+  return names.map((name) => `^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(/|$)`);
+})();
 
 /** Node globals the core must not read, because other runtimes lack them. */
 const NODE_ONLY_GLOBALS = [
@@ -33,6 +47,11 @@ export default [
     ignores: [
       // Generated from the clean-room privacy kit; fix it upstream.
       'scripts/privacy-check.ts',
+      // The Next.js example's build output, its packed tarballs, and the
+      // type stub `next build` writes.
+      `${NEXT_EXAMPLE}/.next/`,
+      `${NEXT_EXAMPLE}/.packs/`,
+      `${NEXT_EXAMPLE}/next-env.d.ts`,
     ],
   },
   ...baseConfig,
@@ -90,6 +109,20 @@ export default [
       // as external; pin them to internal so the order of a block's imports
       // does not depend on whether a build has run.
       'import/internal-regex': '^@open-tomato/service',
+    },
+  },
+  {
+    // The Next.js example sits outside the workspaces and installs on its
+    // own, which the root lint cannot count on: its third-party imports, in
+    // code and in Markdown fences, are left to the example's own
+    // `check-types`.
+    files: [
+      ...CODE_FILES.map((glob) => `${NEXT_EXAMPLE}/${glob}`),
+      `${NEXT_EXAMPLE}/**/*.md/*.ts`,
+      `${NEXT_EXAMPLE}/**/*.md/*.js`,
+    ],
+    rules: {
+      'import/no-unresolved': ['error', { ignore: ['^bun:', '^@open-tomato/service', ...NEXT_EXAMPLE_PACKAGES] }],
     },
   },
 ];

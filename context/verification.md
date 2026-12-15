@@ -6,7 +6,7 @@ at the first failure.
 
 | Gate | Command | What it proves |
 |---|---|---|
-| lint | `eslint .` | style and import order across every package, the scripts and the Markdown |
+| lint | `eslint .` | style and import order across every package, the scripts, the Markdown and `examples/next-hello/` (its third-party imports resolve in its own `check-types`) |
 | check-types | `turbo run check-types` and the root `tsc` | strict types under NodeNext, test files included |
 | test | `turbo run test` | each package's vitest suites |
 | test-scripts | `bun test scripts` | the repository scripts, such as the gate runner |
