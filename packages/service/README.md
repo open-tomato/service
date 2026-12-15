@@ -602,7 +602,9 @@ A live `Error` passes through a console logger unchanged, so no rule reaches
 | `verifyControlToken(given, expected)` | the control token check, constant time, on WebCrypto |
 | `ControlResult`, `ControlActionBody`, `ControlStatusBody`, `ControlStatusOptions`, `ControlTarget`, `DependencyControlStatus`, `ClientControlStatus` | the control operations' types |
 | `aggregateHealth(dependencies, options)`, `HEALTH_HTTP_STATUS` | the one health rule, and its HTTP status per overall status |
-| `HealthReport`, `HealthStatus`, `AggregateHealthOptions` | the health report's types |
+| `HealthReport`, `HealthStatus`, `AggregateHealthOptions`, `HealthEntry` | the health report's types, and what it reads of each entry |
+| `createHealthCheck(entries, options?)` | the health runner: runs each entry's `check` against a timeout, shares and caches its runs, marks failing entries, and retries a failed dependency's start |
+| `HealthCheck`, `HealthCheckEntry`, `HealthCheckKind`, `HealthCheckOptions` | the runner's types |
 | `resolveIdentity(options)` | the service's identity, resolved once at start-up and frozen |
 | `ServiceIdentity`, `IdentityFields`, `IdentityConfig`, `IdentityDetector`, `ResolveIdentityOptions` | the identity's types |
 | `vercel`, `kubernetes`, `gitDetector(run)` | the identity detectors, on the `@open-tomato/service/detectors` subpath, not the main entry |

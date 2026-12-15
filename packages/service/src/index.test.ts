@@ -1,3 +1,5 @@
+import type { HealthCheck, HealthCheckEntry, HealthCheckKind, HealthCheckOptions } from './health-check.js';
+import type { HealthEntry } from './health.js';
 import type {
   IdentityConfig,
   IdentityDetector,
@@ -19,6 +21,7 @@ import * as errorClient from './error-client.js';
 import * as errorResponse from './error-response.js';
 import * as errors from './errors.js';
 import { isEscalated } from './escalation.js';
+import { createHealthCheck } from './health-check.js';
 import { aggregateHealth, HEALTH_HTTP_STATUS } from './health.js';
 import { resolveIdentity } from './identity.js';
 import {
@@ -57,6 +60,15 @@ describe('public exports', () => {
   it('exports aggregateHealth and HEALTH_HTTP_STATUS', () => {
     expect(core.aggregateHealth).toBe(aggregateHealth);
     expect(core.HEALTH_HTTP_STATUS).toBe(HEALTH_HTTP_STATUS);
+  });
+
+  it('exports createHealthCheck and its types', () => {
+    expect(core.createHealthCheck).toBe(createHealthCheck);
+    expectTypeOf<core.HealthCheck>().toEqualTypeOf<HealthCheck>();
+    expectTypeOf<core.HealthCheckEntry>().toEqualTypeOf<HealthCheckEntry>();
+    expectTypeOf<core.HealthCheckKind>().toEqualTypeOf<HealthCheckKind>();
+    expectTypeOf<core.HealthCheckOptions>().toEqualTypeOf<HealthCheckOptions>();
+    expectTypeOf<core.HealthEntry>().toEqualTypeOf<HealthEntry>();
   });
 
   it('exports createRuntime', () => {

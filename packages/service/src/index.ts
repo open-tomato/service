@@ -70,7 +70,9 @@ export type {
 } from './identity.js';
 
 export { aggregateHealth, HEALTH_HTTP_STATUS } from './health.js';
-export type { AggregateHealthOptions, HealthReport, HealthStatus } from './health.js';
+export type { AggregateHealthOptions, HealthEntry, HealthReport, HealthStatus } from './health.js';
+export { createHealthCheck } from './health-check.js';
+export type { HealthCheck, HealthCheckEntry, HealthCheckKind, HealthCheckOptions } from './health-check.js';
 
 export {
   createConsoleLogger,
