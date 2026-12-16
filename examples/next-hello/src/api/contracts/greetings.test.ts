@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { GreetingSchema, ListGreetingsResponseSchema } from './greetings.js';
+import { GreetingSchema, ListGreetingsResponseSchema } from './greetings';
 
 describe('ListGreetingsResponseSchema', () => {
   it('accepts the seeded row, and an empty list', () => {

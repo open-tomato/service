@@ -1,8 +1,8 @@
 import { NotFoundError } from '@open-tomato/service';
 
-import { SwaggerUiAssetParamsSchema } from '../../../../src/api/contracts/docs.js';
-import { answerError } from '../../../../src/api/envelope.js';
-import { readSwaggerUiAsset, SWAGGER_UI_CONTENT_TYPES } from '../../../../src/api/swagger-ui.js';
+import { SwaggerUiAssetParamsSchema } from '../../../../src/api/contracts/docs';
+import { answerError } from '../../../../src/api/envelope';
+import { readSwaggerUiAsset, SWAGGER_UI_CONTENT_TYPES } from '../../../../src/api/swagger-ui';
 
 /** The file is read on each request, so the build never runs this route. */
 export const dynamic = 'force-dynamic';

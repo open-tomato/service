@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { swaggerUiPage } from '../../../src/api/swagger-ui.js';
+import { swaggerUiPage } from '../../../src/api/swagger-ui';
 
-import { dynamic, GET } from './route.js';
+import { dynamic, GET } from './route';
 
 /** How many times a route asked the faked holder to start. */
 const held = vi.hoisted(() => ({ starts: 0 }));
 
-vi.mock('../../../src/service/runtime.js', () => ({
+vi.mock('../../../src/service/runtime', () => ({
   getRuntime: () => {
     throw new Error('the docs page reads no runtime on success');
   },

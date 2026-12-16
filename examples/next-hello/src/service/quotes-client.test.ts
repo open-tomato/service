@@ -1,15 +1,15 @@
-import type { FetchQuotes, Quote } from './quotes-client.js';
+import type { FetchQuotes, Quote } from './quotes-client';
 
 import { CircuitOpenError, createRuntime } from '@open-tomato/service';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createServiceLogger } from './logger.js';
+import { createServiceLogger } from './logger';
 import {
   createQuotesClient,
   QUOTES_CLIENT,
   QuotesUpstreamError,
   randomQuoteUrl,
-} from './quotes-client.js';
+} from './quotes-client';
 
 const QUOTES_URL = 'https://quotes.example.com';
 

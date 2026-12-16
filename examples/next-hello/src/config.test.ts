@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ConfigError, loadConfig, SERVICE_ID } from './config.js';
+import { ConfigError, loadConfig, SERVICE_ID } from './config';
 
 const DATABASE_URL = 'postgres://fake-user:fake-password-abcd@example.com:5432/hello';
 const QUOTES_URL = 'https://quotes.example.com';

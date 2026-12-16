@@ -4,7 +4,7 @@ import type { LogFormat, Logger, LogLevel } from '@open-tomato/service-logger';
 import { inDomain, scoped, TRACE_ID_FIELD } from '@open-tomato/service';
 import { createLogger } from '@open-tomato/service-logger';
 
-import { SERVICE_ID } from '../config.js';
+import { SERVICE_ID } from '../config';
 
 /** Where the logger writes: a stream with a `write`, and `isTTY` when it is a terminal. */
 export interface LogStream {

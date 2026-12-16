@@ -1,4 +1,4 @@
-import type { Operation } from './operations.js';
+import type { Operation } from './operations';
 import type { RouteConfig } from '@asteasolutions/zod-to-openapi';
 import type { ZodType } from 'zod';
 
@@ -7,7 +7,7 @@ import { z } from 'zod';
 
 import packageJson from '../../package.json';
 
-import { OPERATIONS } from './operations.js';
+import { OPERATIONS } from './operations';
 
 /** The OpenAPI document {@link buildOpenApiDocument} answers. */
 export type OpenApiDocument = ReturnType<OpenApiGeneratorV31['generateDocument']>;

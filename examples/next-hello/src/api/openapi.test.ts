@@ -1,12 +1,12 @@
-import type { Operation } from './operations.js';
+import type { Operation } from './operations';
 
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import packageJson from '../../package.json';
 
-import { API_VERSION, buildOpenApiDocument, DEFAULT_TITLE, OPENAPI_VERSION } from './openapi.js';
-import { OPERATIONS } from './operations.js';
+import { API_VERSION, buildOpenApiDocument, DEFAULT_TITLE, OPENAPI_VERSION } from './openapi';
+import { OPERATIONS } from './operations';
 
 /** The version the tests build the document at. */
 const VERSION = '1.2.3';

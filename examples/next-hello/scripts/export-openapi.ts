@@ -1,10 +1,10 @@
-import type { BuildOpenApiOptions } from '../src/api/openapi.js';
+import type { BuildOpenApiOptions } from '../src/api/openapi';
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { API_VERSION, buildOpenApiDocument } from '../src/api/openapi.js';
-import { createServiceLogger, workflowLogger } from '../src/service/logger.js';
+import { API_VERSION, buildOpenApiDocument } from '../src/api/openapi';
+import { createServiceLogger, workflowLogger } from '../src/service/logger';
 
 /** Where the document is written: `.docs/openapi.json`, beside `scripts/`. */
 export const OPENAPI_OUTPUT = join(import.meta.dirname, '..', '.docs', 'openapi.json');

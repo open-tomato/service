@@ -3,9 +3,9 @@ import type { HealthReport } from '@open-tomato/service';
 import { createDependency, createRuntime } from '@open-tomato/service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createServiceLogger } from '../../src/service/logger.js';
+import { createServiceLogger } from '../../src/service/logger';
 
-import { dynamic, GET } from './route.js';
+import { dynamic, GET } from './route';
 
 /** The fake Postgres start: what each call does, set per test. */
 const postgresStart = vi.hoisted(() => vi.fn<() => Promise<void>>());
@@ -27,7 +27,7 @@ function createFakeRuntime() {
 /** The runtime the holder answers; a fresh one per test. */
 const held = vi.hoisted(() => ({ runtime: undefined as unknown }));
 
-vi.mock('../../src/service/runtime.js', () => ({
+vi.mock('../../src/service/runtime', () => ({
   getRuntime: () => held.runtime,
 }));
 

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { SWAGGER_UI_ASSET_NAMES } from './contracts/docs.js';
+import { SWAGGER_UI_ASSET_NAMES } from './contracts/docs';
 import {
   OPENAPI_DOCUMENT_PATH,
   readSwaggerUiAsset,
@@ -13,7 +13,7 @@ import {
   SWAGGER_UI_CONTENT_TYPES,
   swaggerUiDir,
   swaggerUiPage,
-} from './swagger-ui.js';
+} from './swagger-ui';
 
 /** The example's directory, from this file, so any runner's working directory reads the same package. */
 const EXAMPLE_DIR = fileURLToPath(new URL('../..', import.meta.url));

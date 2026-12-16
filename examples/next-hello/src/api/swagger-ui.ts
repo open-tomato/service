@@ -1,4 +1,4 @@
-import type { SwaggerUiAssetName } from './contracts/docs.js';
+import type { SwaggerUiAssetName } from './contracts/docs';
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';

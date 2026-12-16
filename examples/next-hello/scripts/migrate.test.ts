@@ -1,4 +1,4 @@
-import type { ApplyMigrations } from './migrate.js';
+import type { ApplyMigrations } from './migrate';
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -6,11 +6,11 @@ import { join } from 'node:path';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import { describe, expect, it, vi } from 'vitest';
 
-import { ConfigError } from '../src/config.js';
-import { greetings } from '../src/db/schema.js';
-import { createServiceLogger } from '../src/service/logger.js';
+import { ConfigError } from '../src/config';
+import { greetings } from '../src/db/schema';
+import { createServiceLogger } from '../src/service/logger';
 
-import { MIGRATIONS_FOLDER, readDatabaseUrl, runMigrate } from './migrate.js';
+import { MIGRATIONS_FOLDER, readDatabaseUrl, runMigrate } from './migrate';
 
 const DATABASE_URL = 'postgres://fake-user:fake-password-abcd@example.com:5432/hello';
 

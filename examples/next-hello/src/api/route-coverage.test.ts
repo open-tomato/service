@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { OPERATIONS, type Operation } from './operations.js';
+import { OPERATIONS, type Operation } from './operations';
 
 const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 const EXAMPLE_ROOT = fileURLToPath(new URL('../../', import.meta.url));

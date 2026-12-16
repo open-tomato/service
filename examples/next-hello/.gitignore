@@ -3,3 +3,4 @@
 .packs/
 .docs/
 node_modules/
+next-env.d.ts

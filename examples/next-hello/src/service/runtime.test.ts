@@ -1,4 +1,4 @@
-import type { ServiceLoggerOptions } from './logger.js';
+import type { ServiceLoggerOptions } from './logger';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -40,8 +40,8 @@ vi.mock('@open-tomato/service', async (importOriginal) => {
 });
 
 // The logger, writing to `seen.lines` instead of stdout.
-vi.mock('./logger.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./logger.js')>();
+vi.mock('./logger', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./logger')>();
   return {
     ...actual,
     createServiceLogger: (options: ServiceLoggerOptions = {}) => actual.createServiceLogger({
@@ -63,9 +63,9 @@ function starts(dependency: string): number {
 }
 
 /** Loads a fresh copy of the holder module, as Next.js does for a second bundle. */
-async function loadCopy(): Promise<typeof import('./runtime.js')> {
+async function loadCopy(): Promise<typeof import('./runtime')> {
   vi.resetModules();
-  return import('./runtime.js');
+  return import('./runtime');
 }
 
 beforeEach(() => {
@@ -179,8 +179,8 @@ describe('createServiceRuntime', () => {
   // The control for the holder's test: two runtimes do start twice, so the counters can read 2.
   it('starts its dependencies anew for each runtime it creates', async () => {
     const { createServiceRuntime } = await loadCopy();
-    const { loadConfig } = await import('../config.js');
-    const { createServiceLogger } = await import('./logger.js');
+    const { loadConfig } = await import('../config');
+    const { createServiceLogger } = await import('./logger');
     const config = loadConfig(process.env);
     const runtimes = [
       createServiceRuntime(config, createServiceLogger()),

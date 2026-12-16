@@ -1,9 +1,9 @@
 import { asc } from 'drizzle-orm';
 
-import { ListGreetingsResponseSchema } from '../../../src/api/contracts/greetings.js';
-import { answerError, ok } from '../../../src/api/envelope.js';
-import { greetings } from '../../../src/db/schema.js';
-import { ensureStarted, getRuntime } from '../../../src/service/runtime.js';
+import { ListGreetingsResponseSchema } from '../../../src/api/contracts/greetings';
+import { answerError, ok } from '../../../src/api/envelope';
+import { greetings } from '../../../src/db/schema';
+import { ensureStarted, getRuntime } from '../../../src/service/runtime';
 
 /** Every request reads the table afresh; Next.js never renders this route at build time. */
 export const dynamic = 'force-dynamic';

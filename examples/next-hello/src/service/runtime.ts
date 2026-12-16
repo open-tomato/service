@@ -1,16 +1,16 @@
-import type { PostgresClient } from './postgres.js';
-import type { QuotesApi } from './quotes-client.js';
-import type { ServiceConfig } from '../config.js';
+import type { PostgresClient } from './postgres';
+import type { QuotesApi } from './quotes-client';
+import type { ServiceConfig } from '../config';
 import type { Logger, Runtime, ServiceIdentity, TypedClient, TypedDependency } from '@open-tomato/service';
 
 import { createRuntime, resolveIdentity } from '@open-tomato/service';
 import { vercel } from '@open-tomato/service/detectors';
 
-import { loadConfig } from '../config.js';
+import { loadConfig } from '../config';
 
-import { createServiceLogger, workflowLogger } from './logger.js';
-import { createPostgresDependency, POOL_END_TIMEOUT_SECONDS } from './postgres.js';
-import { createQuotesClient } from './quotes-client.js';
+import { createServiceLogger, workflowLogger } from './logger';
+import { createPostgresDependency, POOL_END_TIMEOUT_SECONDS } from './postgres';
+import { createQuotesClient } from './quotes-client';
 
 /**
  * The key the holder lives under on `globalThis`. `Symbol.for` reads the

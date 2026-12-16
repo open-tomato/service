@@ -1,6 +1,6 @@
 import { HEALTH_HTTP_STATUS } from '@open-tomato/service';
 
-import { getRuntime } from '../../src/service/runtime.js';
+import { getRuntime } from '../../src/service/runtime';
 
 /** Every request reads the runtime's statuses afresh; Next.js never renders this route at build time. */
 export const dynamic = 'force-dynamic';

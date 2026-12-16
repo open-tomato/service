@@ -36,8 +36,8 @@ vi.mock('postgres', () => ({
 }));
 
 // The logger, writing to `driver.lines` instead of stdout.
-vi.mock('../../src/service/logger.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/service/logger.js')>();
+vi.mock('../../src/service/logger', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/service/logger')>();
   return {
     ...actual,
     createServiceLogger: (options: Parameters<typeof actual.createServiceLogger>[0] = {}) => actual.createServiceLogger({
@@ -56,7 +56,7 @@ function refused(): Error {
 }
 
 /** The health route's answer, read. */
-async function readHealth(route: typeof import('./route.js')): Promise<{ status: number; body: HealthReport }> {
+async function readHealth(route: typeof import('./route')): Promise<{ status: number; body: HealthReport }> {
   const response = route.GET();
   return { status: response.status, body: await response.json() as HealthReport };
 }
@@ -84,8 +84,8 @@ afterEach(async () => {
 describe('the holder, the health route and the Postgres dependency together', () => {
   it('rolls a failed start back, answers 503, and starts again on a later request', async () => {
     driver.failures.push(refused());
-    const holder = await import('../../src/service/runtime.js');
-    const route = await import('./route.js');
+    const holder = await import('../../src/service/runtime');
+    const route = await import('./route');
 
     const before = await readHealth(route);
     await expect(holder.ensureStarted()).rejects.toMatchObject({ name: 'PostgresStartError', code: 'ECONNREFUSED' });
@@ -111,7 +111,7 @@ describe('the holder, the health route and the Postgres dependency together', ()
 
   it('never logs the driver address or the connection string of a failed start', async () => {
     driver.failures.push(refused());
-    const holder = await import('../../src/service/runtime.js');
+    const holder = await import('../../src/service/runtime');
 
     await expect(holder.ensureStarted()).rejects.toThrow('postgres failed to start: ECONNREFUSED');
 

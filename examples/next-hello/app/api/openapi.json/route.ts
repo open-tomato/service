@@ -1,5 +1,5 @@
-import { answerError } from '../../../src/api/envelope.js';
-import { API_VERSION, buildOpenApiDocument } from '../../../src/api/openapi.js';
+import { answerError } from '../../../src/api/envelope';
+import { API_VERSION, buildOpenApiDocument } from '../../../src/api/openapi';
 
 /** The document is built on each request, so the build never runs this route. */
 export const dynamic = 'force-dynamic';

@@ -4,9 +4,9 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { OPENAPI_VERSION } from '../src/api/openapi.js';
+import { OPENAPI_VERSION } from '../src/api/openapi';
 
-import { exportOpenApi, OPENAPI_OUTPUT } from './export-openapi.js';
+import { exportOpenApi, OPENAPI_OUTPUT } from './export-openapi';
 
 const dirs: string[] = [];
 

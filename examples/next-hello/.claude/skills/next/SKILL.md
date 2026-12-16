@@ -72,7 +72,9 @@ the action names, and ask before overwriting one that already exists.
 - **Env is read through `src/config.ts`.** A bad key throws a `ConfigError`
   that names the key, never its value. A connection string is never written
   into a file; it comes from env.
-- **Relative imports end in `.js`,** as the example's files do.
+- **Relative imports carry no extension,** as the example's files do.
+  Turbopack, Next 16's default bundler, does not map a `.js` import to
+  its `.ts` file.
 - **Installs are the user's.** Never run an install. Hand the user the line
   and wait for the install to finish before the next file is written.
 - **A package the example did not pick is a pick.** The example's

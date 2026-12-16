@@ -1,14 +1,14 @@
-import type { FetchQuotes, Quote } from '../../../src/service/quotes-client.js';
+import type { FetchQuotes, Quote } from '../../../src/service/quotes-client';
 import type { ServiceIdentity } from '@open-tomato/service';
 
 import { createRuntime, toErrorResponse } from '@open-tomato/service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RandomQuoteResponseSchema } from '../../../src/api/contracts/quotes.js';
-import { createServiceLogger } from '../../../src/service/logger.js';
-import { createQuotesClient, QuotesUpstreamError } from '../../../src/service/quotes-client.js';
+import { RandomQuoteResponseSchema } from '../../../src/api/contracts/quotes';
+import { createServiceLogger } from '../../../src/service/logger';
+import { createQuotesClient, QuotesUpstreamError } from '../../../src/service/quotes-client';
 
-import { dynamic, GET } from './route.js';
+import { dynamic, GET } from './route';
 
 /** The upstream's base URL; no answer may name its host. */
 const QUOTES_URL = 'https://quotes.example.com';
@@ -34,7 +34,7 @@ const held = vi.hoisted(() => ({
   lines: [] as Record<string, unknown>[],
 }));
 
-vi.mock('../../../src/service/runtime.js', () => ({
+vi.mock('../../../src/service/runtime', () => ({
   getRuntime: () => held.runtime,
   getIdentity: async () => IDENTITY,
   ensureStarted: () => held.runtime.ensureStarted(),

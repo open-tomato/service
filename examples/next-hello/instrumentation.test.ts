@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { register } from './instrumentation.js';
-import { ConfigError } from './src/config.js';
+import { register } from './instrumentation';
+import { ConfigError } from './src/config';
 
 /** The holder's `ensureStarted`, replaced so no dependency starts. */
 const ensureStarted = vi.hoisted(() => vi.fn<() => Promise<void>>());
 
-vi.mock('./src/service/runtime.js', () => ({ ensureStarted }));
+vi.mock('./src/service/runtime', () => ({ ensureStarted }));
 
 /** A connection string whose password a leaked message would show. */
 const DATABASE_URL = 'postgres://fake-user:fake-password-abcd@example.com:5432/hello';

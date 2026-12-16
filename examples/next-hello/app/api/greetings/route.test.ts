@@ -4,11 +4,11 @@ import type { Sql } from 'postgres';
 import { createRuntime } from '@open-tomato/service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ListGreetingsResponseSchema } from '../../../src/api/contracts/greetings.js';
-import { createServiceLogger } from '../../../src/service/logger.js';
-import { createPostgresDependency } from '../../../src/service/postgres.js';
+import { ListGreetingsResponseSchema } from '../../../src/api/contracts/greetings';
+import { createServiceLogger } from '../../../src/service/logger';
+import { createPostgresDependency } from '../../../src/service/postgres';
 
-import { dynamic, GET } from './route.js';
+import { dynamic, GET } from './route';
 
 /** The query the route runs, as drizzle writes it. */
 const LIST_QUERY = 'select "id", "message" from "greetings" order by "greetings"."id" asc';
@@ -31,7 +31,7 @@ const held = vi.hoisted(() => ({
   lines: [] as Record<string, unknown>[],
 }));
 
-vi.mock('../../../src/service/runtime.js', () => ({
+vi.mock('../../../src/service/runtime', () => ({
   getRuntime: () => held.runtime,
   getIdentity: async () => IDENTITY,
   ensureStarted: () => held.runtime.ensureStarted(),

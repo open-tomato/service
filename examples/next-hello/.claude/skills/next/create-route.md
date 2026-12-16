@@ -282,7 +282,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ListOrdersResponseSchema } from '<up>src/api/contracts/orders.js';
 
-import { GET } from './route.js';
+import { GET } from './route';
 
 /** The faked holder's state, read by the mocked runtime module. */
 const held = vi.hoisted(() => ({

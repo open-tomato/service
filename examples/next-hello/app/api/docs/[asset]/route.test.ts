@@ -1,18 +1,18 @@
-import type { AssetRouteContext } from './route.js';
+import type { AssetRouteContext } from './route';
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createServiceLogger } from '../../../../src/service/logger.js';
+import { createServiceLogger } from '../../../../src/service/logger';
 
-import { CACHE_CONTROL, dynamic, GET } from './route.js';
+import { CACHE_CONTROL, dynamic, GET } from './route';
 
 /** Every log line the faked holder's logger wrote, parsed, and how many times a route asked it to start. */
 const held = vi.hoisted(() => ({ lines: [] as Record<string, unknown>[], starts: 0 }));
 
-vi.mock('../../../../src/service/runtime.js', () => ({
+vi.mock('../../../../src/service/runtime', () => ({
   getRuntime: () => ({ logger }),
   getIdentity: async () => ({ version: '1.2.3', instanceId: 'instance-a' }),
   ensureStarted: async () => {

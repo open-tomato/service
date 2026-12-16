@@ -2,8 +2,8 @@ import type { ErrorsConfig, Logger, ServiceIdentity } from '@open-tomato/service
 
 import { AppError, CircuitOpenError, isTraceId, reportError } from '@open-tomato/service';
 
-import { requestLogger } from '../service/logger.js';
-import { getIdentity, getRuntime } from '../service/runtime.js';
+import { requestLogger } from '../service/logger';
+import { getIdentity, getRuntime } from '../service/runtime';
 
 /** A route's answer when it succeeded. */
 export interface SuccessEnvelope<T> {

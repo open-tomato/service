@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { QuoteSchema } from '../../service/quotes-client.js';
+import { QuoteSchema } from '../../service/quotes-client';
 
 /**
  * The `data` of `GET /api/quotes`: one random quote from the upstream. Its

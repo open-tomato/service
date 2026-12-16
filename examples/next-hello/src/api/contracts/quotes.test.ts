@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { RandomQuoteResponseSchema } from './quotes.js';
+import { RandomQuoteResponseSchema } from './quotes';
 
 describe('RandomQuoteResponseSchema', () => {
   it('accepts a quote', () => {

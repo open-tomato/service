@@ -1,8 +1,8 @@
-import type { RandomQuoteResponse } from '../../../src/api/contracts/quotes.js';
+import type { RandomQuoteResponse } from '../../../src/api/contracts/quotes';
 
-import { answerError, ok } from '../../../src/api/envelope.js';
-import { QuotesUpstreamError } from '../../../src/service/quotes-client.js';
-import { ensureStarted, getRuntime } from '../../../src/service/runtime.js';
+import { answerError, ok } from '../../../src/api/envelope';
+import { QuotesUpstreamError } from '../../../src/service/quotes-client';
+import { ensureStarted, getRuntime } from '../../../src/service/runtime';
 
 /** Every request asks the upstream afresh; Next.js never renders this route at build time. */
 export const dynamic = 'force-dynamic';

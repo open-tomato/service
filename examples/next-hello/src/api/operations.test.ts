@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ZodType } from 'zod';
 
-import { OPERATIONS } from './operations.js';
+import { OPERATIONS } from './operations';
 
 describe('OPERATIONS', () => {
   it('lists the API routes the example serves', () => {

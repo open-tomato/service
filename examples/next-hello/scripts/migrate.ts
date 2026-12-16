@@ -1,4 +1,4 @@
-import type { ConfigEnv } from '../src/config.js';
+import type { ConfigEnv } from '../src/config';
 import type { Logger } from '@open-tomato/service';
 
 import { join } from 'node:path';
@@ -7,9 +7,9 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 
-import { ConfigError, ServiceConfigSchema } from '../src/config.js';
-import { createServiceLogger, workflowLogger } from '../src/service/logger.js';
-import { faultCode } from '../src/service/postgres.js';
+import { ConfigError, ServiceConfigSchema } from '../src/config';
+import { createServiceLogger, workflowLogger } from '../src/service/logger';
+import { faultCode } from '../src/service/postgres';
 
 /** The drizzle-kit output this script applies, beside `scripts/`. */
 export const MIGRATIONS_FOLDER = join(import.meta.dirname, '..', 'drizzle');

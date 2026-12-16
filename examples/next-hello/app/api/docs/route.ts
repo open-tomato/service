@@ -1,6 +1,6 @@
-import { answerError } from '../../../src/api/envelope.js';
-import { DEFAULT_TITLE } from '../../../src/api/openapi.js';
-import { swaggerUiPage } from '../../../src/api/swagger-ui.js';
+import { answerError } from '../../../src/api/envelope';
+import { DEFAULT_TITLE } from '../../../src/api/openapi';
+import { swaggerUiPage } from '../../../src/api/swagger-ui';
 
 /** The page is answered on each request, so the build never runs this route. */
 export const dynamic = 'force-dynamic';

@@ -1,10 +1,10 @@
-import type { LogStream } from './logger.js';
+import type { LogStream } from './logger';
 
 import { describe, expect, it } from 'vitest';
 
-import { SERVICE_ID } from '../config.js';
+import { SERVICE_ID } from '../config';
 
-import { createServiceLogger, formatFor, requestLogger, workflowLogger } from './logger.js';
+import { createServiceLogger, formatFor, requestLogger, workflowLogger } from './logger';
 
 interface CapturedStream extends LogStream {
   readonly lines: string[];

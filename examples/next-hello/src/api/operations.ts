@@ -5,9 +5,9 @@ import {
   SwaggerUiAssetParamsSchema,
   SwaggerUiAssetResponseSchema,
   SwaggerUiPageResponseSchema,
-} from './contracts/docs.js';
-import { ListGreetingsResponseSchema } from './contracts/greetings.js';
-import { RandomQuoteResponseSchema } from './contracts/quotes.js';
+} from './contracts/docs';
+import { ListGreetingsResponseSchema } from './contracts/greetings';
+import { RandomQuoteResponseSchema } from './contracts/quotes';
 
 /** An HTTP method a route file can export, as Next.js names the export. */
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';

@@ -19,10 +19,10 @@ export async function register(): Promise<void> {
   if (process.env['NEXT_RUNTIME'] !== NODE_RUNTIME) {
     return;
   }
-  const { loadConfig } = await import('./src/config.js');
+  const { loadConfig } = await import('./src/config');
   if (loadConfig(process.env).START_MODE === 'lazy') {
     return;
   }
-  const { ensureStarted } = await import('./src/service/runtime.js');
+  const { ensureStarted } = await import('./src/service/runtime');
   await ensureStarted();
 }

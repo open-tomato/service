@@ -136,7 +136,7 @@ import type { LogFormat, Logger, LogLevel } from '@open-tomato/service-logger';
 import { inDomain, scoped, TRACE_ID_FIELD } from '@open-tomato/service';
 import { createLogger } from '@open-tomato/service-logger';
 
-import { SERVICE_ID } from '../config.js';
+import { SERVICE_ID } from '../config';
 
 /** Where the logger writes: a stream with a `write`, and `isTTY` when it is a terminal. */
 export interface LogStream {
@@ -379,7 +379,7 @@ The migration script, behind `db:migrate`. It applies the migrations in
 
 <!-- from: scripts/migrate.ts -->
 ```ts
-import type { ConfigEnv } from '../src/config.js';
+import type { ConfigEnv } from '../src/config';
 import type { Logger } from '@open-tomato/service';
 
 import { join } from 'node:path';
@@ -388,9 +388,9 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 
-import { ConfigError, ServiceConfigSchema } from '../src/config.js';
-import { createServiceLogger, workflowLogger } from '../src/service/logger.js';
-import { faultCode } from '../src/service/postgres.js';
+import { ConfigError, ServiceConfigSchema } from '../src/config';
+import { createServiceLogger, workflowLogger } from '../src/service/logger';
+import { faultCode } from '../src/service/postgres';
 
 /** The drizzle-kit output this script applies, beside `scripts/`. */
 export const MIGRATIONS_FOLDER = join(import.meta.dirname, '..', 'drizzle');
@@ -485,17 +485,17 @@ its import lines, the `postgres` entry of `ServiceRuntime` (leave
 when the user named one, with its type entry.
 
 ```ts
-import type { PostgresClient } from './postgres.js';
-import type { ServiceConfig } from '../config.js';
+import type { PostgresClient } from './postgres';
+import type { ServiceConfig } from '../config';
 import type { Logger, Runtime, ServiceIdentity, TypedDependency } from '@open-tomato/service';
 
 import { createRuntime, resolveIdentity } from '@open-tomato/service';
 import { vercel } from '@open-tomato/service/detectors';
 
-import { loadConfig } from '../config.js';
+import { loadConfig } from '../config';
 
-import { createServiceLogger, workflowLogger } from './logger.js';
-import { createPostgresDependency, POOL_END_TIMEOUT_SECONDS } from './postgres.js';
+import { createServiceLogger, workflowLogger } from './logger';
+import { createPostgresDependency, POOL_END_TIMEOUT_SECONDS } from './postgres';
 
 /**
  * The key the holder lives under on `globalThis`. `Symbol.for` reads the
@@ -642,11 +642,11 @@ export async function register(): Promise<void> {
   if (process.env['NEXT_RUNTIME'] !== NODE_RUNTIME) {
     return;
   }
-  const { loadConfig } = await import('./src/config.js');
+  const { loadConfig } = await import('./src/config');
   if (loadConfig(process.env).START_MODE === 'lazy') {
     return;
   }
-  const { ensureStarted } = await import('./src/service/runtime.js');
+  const { ensureStarted } = await import('./src/service/runtime');
   await ensureStarted();
 }
 ```
@@ -660,7 +660,7 @@ its `status` to. It starts nothing and probes nothing.
 ```ts
 import { HEALTH_HTTP_STATUS } from '@open-tomato/service';
 
-import { getRuntime } from '../../src/service/runtime.js';
+import { getRuntime } from '../../src/service/runtime';
 
 /** Every request reads the runtime's statuses afresh; Next.js never renders this route at build time. */
 export const dynamic = 'force-dynamic';
@@ -698,8 +698,8 @@ import type { ErrorsConfig, Logger, ServiceIdentity } from '@open-tomato/service
 
 import { AppError, CircuitOpenError, isTraceId, reportError } from '@open-tomato/service';
 
-import { requestLogger } from '../service/logger.js';
-import { getIdentity, getRuntime } from '../service/runtime.js';
+import { requestLogger } from '../service/logger';
+import { getIdentity, getRuntime } from '../service/runtime';
 
 /** A route's answer when it succeeded. */
 export interface SuccessEnvelope<T> {
@@ -852,7 +852,7 @@ The page's HTML, and the reader of the two files the page loads.
 
 <!-- from: src/api/swagger-ui.ts -->
 ```ts
-import type { SwaggerUiAssetName } from './contracts/docs.js';
+import type { SwaggerUiAssetName } from './contracts/docs';
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -935,7 +935,7 @@ import {
   SwaggerUiAssetParamsSchema,
   SwaggerUiAssetResponseSchema,
   SwaggerUiPageResponseSchema,
-} from './contracts/docs.js';
+} from './contracts/docs';
 
 /** An HTTP method a route file can export, as Next.js names the export. */
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -1008,7 +1008,7 @@ The OpenAPI builder, which reads the operations list.
 
 <!-- from: src/api/openapi.ts -->
 ```ts
-import type { Operation } from './operations.js';
+import type { Operation } from './operations';
 import type { RouteConfig } from '@asteasolutions/zod-to-openapi';
 import type { ZodType } from 'zod';
 
@@ -1017,7 +1017,7 @@ import { z } from 'zod';
 
 import packageJson from '../../package.json';
 
-import { OPERATIONS } from './operations.js';
+import { OPERATIONS } from './operations';
 
 /** The OpenAPI document {@link buildOpenApiDocument} answers. */
 export type OpenApiDocument = ReturnType<OpenApiGeneratorV31['generateDocument']>;
@@ -1134,8 +1134,8 @@ runtime, so the document is served while Postgres is down.
 
 <!-- from: app/api/openapi.json/route.ts -->
 ```ts
-import { answerError } from '../../../src/api/envelope.js';
-import { API_VERSION, buildOpenApiDocument } from '../../../src/api/openapi.js';
+import { answerError } from '../../../src/api/envelope';
+import { API_VERSION, buildOpenApiDocument } from '../../../src/api/openapi';
 
 /** The document is built on each request, so the build never runs this route. */
 export const dynamic = 'force-dynamic';
@@ -1165,9 +1165,9 @@ export async function GET(request: Request): Promise<Response> {
 
 <!-- from: app/api/docs/route.ts -->
 ```ts
-import { answerError } from '../../../src/api/envelope.js';
-import { DEFAULT_TITLE } from '../../../src/api/openapi.js';
-import { swaggerUiPage } from '../../../src/api/swagger-ui.js';
+import { answerError } from '../../../src/api/envelope';
+import { DEFAULT_TITLE } from '../../../src/api/openapi';
+import { swaggerUiPage } from '../../../src/api/swagger-ui';
 
 /** The page is answered on each request, so the build never runs this route. */
 export const dynamic = 'force-dynamic';
@@ -1199,9 +1199,9 @@ export async function GET(request: Request): Promise<Response> {
 ```ts
 import { NotFoundError } from '@open-tomato/service';
 
-import { SwaggerUiAssetParamsSchema } from '../../../../src/api/contracts/docs.js';
-import { answerError } from '../../../../src/api/envelope.js';
-import { readSwaggerUiAsset, SWAGGER_UI_CONTENT_TYPES } from '../../../../src/api/swagger-ui.js';
+import { SwaggerUiAssetParamsSchema } from '../../../../src/api/contracts/docs';
+import { answerError } from '../../../../src/api/envelope';
+import { readSwaggerUiAsset, SWAGGER_UI_CONTENT_TYPES } from '../../../../src/api/swagger-ui';
 
 /** The file is read on each request, so the build never runs this route. */
 export const dynamic = 'force-dynamic';
@@ -1252,13 +1252,13 @@ The export script, behind `openapi:export`, which writes `.docs/openapi.json`.
 
 <!-- from: scripts/export-openapi.ts -->
 ```ts
-import type { BuildOpenApiOptions } from '../src/api/openapi.js';
+import type { BuildOpenApiOptions } from '../src/api/openapi';
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { API_VERSION, buildOpenApiDocument } from '../src/api/openapi.js';
-import { createServiceLogger, workflowLogger } from '../src/service/logger.js';
+import { API_VERSION, buildOpenApiDocument } from '../src/api/openapi';
+import { createServiceLogger, workflowLogger } from '../src/service/logger';
 
 /** Where the document is written: `.docs/openapi.json`, beside `scripts/`. */
 export const OPENAPI_OUTPUT = join(import.meta.dirname, '..', '.docs', 'openapi.json');

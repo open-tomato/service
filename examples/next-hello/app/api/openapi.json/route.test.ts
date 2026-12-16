@@ -2,12 +2,12 @@ import type { ServiceIdentity } from '@open-tomato/service';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { OpenApiDocumentResponseSchema } from '../../../src/api/contracts/docs.js';
-import { API_VERSION, DEFAULT_TITLE, OPENAPI_VERSION } from '../../../src/api/openapi.js';
-import { OPERATIONS } from '../../../src/api/operations.js';
-import { createServiceLogger } from '../../../src/service/logger.js';
+import { OpenApiDocumentResponseSchema } from '../../../src/api/contracts/docs';
+import { API_VERSION, DEFAULT_TITLE, OPENAPI_VERSION } from '../../../src/api/openapi';
+import { OPERATIONS } from '../../../src/api/operations';
+import { createServiceLogger } from '../../../src/service/logger';
 
-import { dynamic, GET } from './route.js';
+import { dynamic, GET } from './route';
 
 /** The identity the faked holder answers. */
 const IDENTITY: ServiceIdentity = { version: '1.2.3', instanceId: 'instance-a' };
@@ -19,7 +19,7 @@ const held = vi.hoisted(() => ({
   failBuild: false,
 }));
 
-vi.mock('../../../src/service/runtime.js', () => ({
+vi.mock('../../../src/service/runtime', () => ({
   getRuntime: () => ({ logger }),
   getIdentity: async () => IDENTITY,
   ensureStarted: async () => {
@@ -27,8 +27,8 @@ vi.mock('../../../src/service/runtime.js', () => ({
   },
 }));
 
-vi.mock('../../../src/api/openapi.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../src/api/openapi.js')>();
+vi.mock('../../../src/api/openapi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/api/openapi')>();
   return {
     ...actual,
     buildOpenApiDocument: (...args: Parameters<typeof actual.buildOpenApiDocument>) => {

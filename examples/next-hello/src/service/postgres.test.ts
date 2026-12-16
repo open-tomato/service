@@ -1,12 +1,12 @@
-import type { ConnectPostgres } from './postgres.js';
+import type { ConnectPostgres } from './postgres';
 import type { Sql } from 'postgres';
 
 import { createDependency, createRuntime } from '@open-tomato/service';
 import { describe, expect, it, vi } from 'vitest';
 
-import { greetings } from '../db/schema.js';
+import { greetings } from '../db/schema';
 
-import { createServiceLogger } from './logger.js';
+import { createServiceLogger } from './logger';
 import {
   connectPostgres,
   createPostgresDependency,
@@ -15,7 +15,7 @@ import {
   POSTGRES_DEPENDENCY,
   PostgresStartError,
   UNKNOWN_FAULT,
-} from './postgres.js';
+} from './postgres';
 
 const DATABASE_URL = 'postgres://fake-user:fake-password-abcd@example.com:5432/hello';
 

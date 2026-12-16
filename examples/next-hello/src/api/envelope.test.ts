@@ -3,9 +3,9 @@ import type { ErrorContext, ServiceIdentity } from '@open-tomato/service';
 import { InternalError, isEscalated, NotFoundError } from '@open-tomato/service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createServiceLogger } from '../service/logger.js';
+import { createServiceLogger } from '../service/logger';
 
-import { answerError, GENERIC_ERROR_NAME, ok } from './envelope.js';
+import { answerError, GENERIC_ERROR_NAME, ok } from './envelope';
 
 /** The identity the faked holder answers. */
 const IDENTITY: ServiceIdentity = { version: '1.2.3', instanceId: 'instance-a' };
@@ -13,7 +13,7 @@ const IDENTITY: ServiceIdentity = { version: '1.2.3', instanceId: 'instance-a' }
 /** Every log line the faked holder's logger wrote, parsed. */
 const seen = vi.hoisted(() => ({ lines: [] as Record<string, unknown>[] }));
 
-vi.mock('../service/runtime.js', () => ({
+vi.mock('../service/runtime', () => ({
   getRuntime: () => ({
     logger: createServiceLogger({
       stream: { write: (line: string) => seen.lines.push(JSON.parse(line) as Record<string, unknown>) },
