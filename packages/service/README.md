@@ -637,6 +637,8 @@ Node.js 22 or later, or Bun. ESM only.
 
 - [The stack's README](https://github.com/open-tomato/service#readme), with
   an Express service and an MCP server end to end
+- [The Next.js recipe](https://github.com/open-tomato/service/blob/main/examples/next-hello/README.md),
+  for a Next.js 16 app on the core and its logger
 - [Changelog](https://github.com/open-tomato/service/blob/main/packages/service/CHANGELOG.md)
 - [Issues](https://github.com/open-tomato/service/issues)
 

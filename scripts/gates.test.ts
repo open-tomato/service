@@ -54,6 +54,12 @@ describe('GATES', () => {
       'check-node',
     ]);
   });
+
+  test('runs test-scripts on the ./scripts path, so the example scripts tests stay out', () => {
+    // bun test reads a bare `scripts` as a filter on every test path, and
+    // that filter also matches examples/next-hello/scripts/.
+    expect(GATES.find((gate) => gate.name === 'test-scripts')?.command).toEqual(['bun', 'test', './scripts']);
+  });
 });
 
 describe('runGates', () => {

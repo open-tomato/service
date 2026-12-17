@@ -2,8 +2,19 @@
   "name": "next-hello",
   "version": "0.0.0",
   "private": true,
+  "scripts": {
+    "build": "next build",
+    "serve": "next start",
+    "db:migrate": "bun run scripts/migrate.ts",
+    "openapi:export": "bun run scripts/export-openapi.ts",
+    "docs:code": "typedoc --tsconfig tsconfig.json --entryPointStrategy expand --entryPoints src --exclude \"**/*.test.ts\" --out .docs/code",
+    "test": "../../node_modules/.bin/vitest run",
+    "check-types": "../../node_modules/.bin/tsc --noEmit -p tsconfig.json"
+  },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "9.1.0",
+    "@open-tomato/service": "file:.packs/open-tomato-service.tgz",
+    "@open-tomato/service-logger": "file:.packs/open-tomato-service-logger.tgz",
     "drizzle-orm": "0.45.4",
     "next": "16.5.1",
     "postgres": "4.3.0",
@@ -15,6 +26,9 @@
     "@types/react": "19.3.3",
     "drizzle-kit": "0.31.11",
     "typedoc": "0.28.20"
+  },
+  "overrides": {
+    "@open-tomato/service": "file:.packs/open-tomato-service.tgz"
   },
   "scarfSettings": {
     "enabled": false
