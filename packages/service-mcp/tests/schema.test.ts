@@ -6,6 +6,8 @@
  * - Empty string serviceId
  * - Minimal valid config with all defaults applied
  * - Explicit health overrides preserved
+ * - `health.checkTimeoutMs` and `health.checkCacheMs`: defaults, overrides,
+ *   `checkCacheMs: 0` kept, and out-of-range or non-finite values rejected
  * - Port and strict fields left unset for `resolvePortConfig`, and kept when given
  * - `version` and `features` defaults and overrides
  * - `identity` kept through parsing, absent by default, and rejected when not an object
@@ -43,6 +45,12 @@ describe('MCPConfigSchema — negative', () => {
     ['strictPort', { strictPort: 'true' }],
     ['health.port', { health: { port: 30.5 } }],
     ['health.strictPort', { health: { strictPort: 1 } }],
+    ['health.checkTimeoutMs', { health: { checkTimeoutMs: 0 } }],
+    ['health.checkTimeoutMs', { health: { checkTimeoutMs: -1 } }],
+    ['health.checkTimeoutMs', { health: { checkTimeoutMs: Number.POSITIVE_INFINITY } }],
+    ['health.checkTimeoutMs', { health: { checkTimeoutMs: '2000' } }],
+    ['health.checkCacheMs', { health: { checkCacheMs: -1 } }],
+    ['health.checkCacheMs', { health: { checkCacheMs: Number.NaN } }],
     ['version', { version: '' }],
     ['features', { features: { flag: null } }],
   ])('rejects a malformed %s', (_field, override) => {
@@ -95,6 +103,8 @@ describe('MCPConfigSchema — positive', () => {
       expect(result.data.health.port).toBeUndefined();
       expect(result.data.health.strictPort).toBeUndefined();
       expect(result.data.health.path).toBe('/health');
+      expect(result.data.health.checkTimeoutMs).toBe(2_000);
+      expect(result.data.health.checkCacheMs).toBe(5_000);
       expect(result.data.port).toBeUndefined();
       expect(result.data.strictPort).toBeUndefined();
       expect(result.data.version).toBe('unknown');
@@ -126,7 +136,28 @@ describe('MCPConfigSchema — positive', () => {
     if (result.success) {
       expect(result.data.port).toBe(0);
       expect(result.data.strictPort).toBe(true);
-      expect(result.data.health).toEqual({ port: 9001, strictPort: false, path: '/health' });
+      expect(result.data.health).toEqual({
+        port: 9001, strictPort: false, path: '/health', checkTimeoutMs: 2_000, checkCacheMs: 5_000,
+      });
+    }
+  });
+
+  it('keeps explicit health.checkTimeoutMs and health.checkCacheMs, checkCacheMs 0 included', () => {
+    const result = MCPConfigSchema.safeParse({
+      ...minimalConfig,
+      health: { checkTimeoutMs: 250, checkCacheMs: 0 },
+    });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.health).toEqual({ path: '/health', checkTimeoutMs: 250, checkCacheMs: 0 });
+    }
+  });
+
+  it('defaults the check timing when only health.path is given', () => {
+    const result = MCPConfigSchema.safeParse({ ...minimalConfig, health: { path: '/ping' } });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.health).toEqual({ path: '/ping', checkTimeoutMs: 2_000, checkCacheMs: 5_000 });
     }
   });
 

@@ -1,3 +1,5 @@
+import type { HealthCheck, HealthCheckEntry, HealthCheckKind, HealthCheckOptions } from './health-check.js';
+import type { HealthEntry } from './health.js';
 import type {
   IdentityConfig,
   IdentityDetector,
@@ -9,6 +11,7 @@ import type { CircuitState } from './index.js';
 import type { CompiledFilter, FilterAction, FilterRule, LogFilter } from './log-filter.js';
 import type { ErrorContext, ErrorsConfig, ReportOutcome } from './report-error.js';
 import type { RequestLogConfig } from './request-log.js';
+import type { RuntimeHealthOptions } from './runtime.js';
 
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
@@ -19,6 +22,7 @@ import * as errorClient from './error-client.js';
 import * as errorResponse from './error-response.js';
 import * as errors from './errors.js';
 import { isEscalated } from './escalation.js';
+import { createHealthCheck } from './health-check.js';
 import { aggregateHealth, HEALTH_HTTP_STATUS } from './health.js';
 import { resolveIdentity } from './identity.js';
 import {
@@ -59,8 +63,18 @@ describe('public exports', () => {
     expect(core.HEALTH_HTTP_STATUS).toBe(HEALTH_HTTP_STATUS);
   });
 
-  it('exports createRuntime', () => {
+  it('exports createHealthCheck and its types', () => {
+    expect(core.createHealthCheck).toBe(createHealthCheck);
+    expectTypeOf<core.HealthCheck>().toEqualTypeOf<HealthCheck>();
+    expectTypeOf<core.HealthCheckEntry>().toEqualTypeOf<HealthCheckEntry>();
+    expectTypeOf<core.HealthCheckKind>().toEqualTypeOf<HealthCheckKind>();
+    expectTypeOf<core.HealthCheckOptions>().toEqualTypeOf<HealthCheckOptions>();
+    expectTypeOf<core.HealthEntry>().toEqualTypeOf<HealthEntry>();
+  });
+
+  it('exports createRuntime and its health options type', () => {
     expect(core.createRuntime).toBe(createRuntime);
+    expectTypeOf<core.RuntimeHealthOptions>().toEqualTypeOf<RuntimeHealthOptions>();
   });
 
   it('exports the control operations', () => {

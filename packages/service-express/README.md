@@ -97,6 +97,8 @@ returns the verified claims. Without `auth`, both are no-ops.
 | request log | pino-http: an entry line on arrival and a closing line at the end, credential headers redacted; `req.log` carries the request's `traceId` and `entryAt`, see [The request trail](#the-request-trail) |
 | error handler | answers `{ code, message, details? }`, a `5xx` without the error's own text; one log line per error it answers, and none once the response has started; see [Errors](#errors) |
 | `GET /health` | `200 {"status":"ok"}`, or `503` once a dependency or client is in `error` |
+| `GET /health/ready` | runs the dependencies' and clients' checks; `200` when ready, `503` when not, with `Cache-Control: no-store` |
+| `GET /health/live` | `200 {"live":true}`, whenever the process answers |
 | shutdown | on `SIGTERM`/`SIGINT`, drains for 10 s by default, then closes stuck connections; set `shutdown.drainTimeout` |
 
 ## Ports and the banner
@@ -458,6 +460,7 @@ constant time.
 | `errors` | none | the core's `errors` option: `{ onError, format, throwOnError }`; see [Errors](#errors) |
 | `formatError` | the core's `toErrorResponse` | `(error) => { status, body }`, for an error body of your own; the alias of `errors.format`, which wins when both are set |
 | `requestLog` | the default allow list | `{ headers: { allow, deny, prefixes } }`, which headers the entry line keeps; `allow` replaces the default list, `deny` wins over both others, `prefixes` keeps any header starting with one; see [The request trail](#the-request-trail) |
+| `health` | `{ checkTimeoutMs: 2000, checkCacheMs: 5000 }` | `checkTimeoutMs`, above 0, is the time each check gets on `/health/ready`; `checkCacheMs`, 0 or more, is how long a run is shared with later polls; either field may be omitted |
 
 `createService` resolves to `{ app, port, url, identity, stop() }`, see
 [Ports and the banner](#ports-and-the-banner); the logger and the request

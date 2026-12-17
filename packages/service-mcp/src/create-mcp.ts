@@ -149,10 +149,16 @@ function loggerOptionsFor(transport: MCPTransport, options: LoggerOptions | unde
  *
  * **5. Health** _(HTTP mode only)_ — a lightweight `node:http` server starts on
  * `health.port`, else `HEALTH_PORT`, else `3001`, at `health.path` (default `'/health'`).
- * The response aggregates circuit-breaker states from all registered clients:
- * `"ok"` when all circuits are closed, `"degraded"` when any circuit is open or
- * half-open, `"error"` when the MCP transport itself has failed; the body
- * also carries the resolved `identity`.
+ * The response reads each registered client's status, which follows its circuit
+ * breaker: `"error"` when one is `error` (its breaker is open), `"degraded"` when
+ * one is `starting` or `degraded` (half-open), `"ok"` otherwise, `"error"` when
+ * the MCP transport itself has failed; the body also carries the resolved
+ * `identity`. The same server answers
+ * `${health.path}/ready`, which runs the clients' checks through one
+ * `createHealthCheck` runner timed by `health.checkTimeoutMs` and
+ * `health.checkCacheMs` and answers the core's health report (a client
+ * counts only when its `required` is `true`), and `${health.path}/live`,
+ * which answers `{ live: true }`.
  *
  * **6. Started** — once both servers listen in HTTP mode, `logStarted` writes
  * the `started` banner with the bound URLs, the identity's `version` and its
@@ -243,6 +249,8 @@ export function createMCP(config: MCPConfig): MCPHandle {
         configKey: ports.health.configKey,
         logger,
         path: resolved.health.path,
+        checkTimeoutMs: resolved.health.checkTimeoutMs,
+        checkCacheMs: resolved.health.checkCacheMs,
         serviceId: resolved.serviceId,
         clients: resolved.clients,
         identity,

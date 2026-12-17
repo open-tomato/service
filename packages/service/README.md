@@ -132,7 +132,7 @@ const runtime = createRuntime({
 await runtime.ensureStarted();
 runtime.deps.cache.client.set('greeting', 'hello'); // typed as Map<string, string>
 await runtime.clients.inventory.stock('sku-42');
-console.log(runtime.health()); // { status: 'ok', dependencies: { cache: 'running', inventory: 'running' } }
+console.log(runtime.health()); // { status: 'ok', ready: true, dependencies: { cache: 'running', inventory: 'running' } }
 
 console.log(await runtime.stop()); // { stopped: ['inventory', 'cache'], failed: [], timedOut: [] }
 ```
@@ -153,11 +153,21 @@ console.log(await runtime.stop()); // { stopped: ['inventory', 'cache'], failed:
 
 ## Health
 
-`aggregateHealth` folds the statuses of a service's dependencies and
-clients into one report, the rule every adapter's health route answers
-with. Anything with a `name` and a `status` fits, so dependencies and
-clients go in as they are. `HEALTH_HTTP_STATUS` maps the overall status to
-200 or 503.
+A service answers two questions. Readiness asks whether it should take
+traffic; liveness asks whether it should be restarted. Take a database that
+dies under a running service: the monitor should flag it, traffic stops, and
+nothing restarts. Readiness is "stop sending me traffic"; liveness is
+"restart me".
+
+Nothing runs a check until a dependency or client carries one. Without a
+`check`, health answers as it did before checks existed.
+
+### The report
+
+`aggregateHealth` folds the statuses of a service's dependencies and clients
+into one report: the overall `status`, whether the service is `ready` for
+traffic, and each entry's own status by name. `HEALTH_HTTP_STATUS` maps the
+overall status to 200 or 503.
 
 ```ts
 import { aggregateHealth, HEALTH_HTTP_STATUS } from '@open-tomato/service';
@@ -166,23 +176,174 @@ const report = aggregateHealth([
   { name: 'db', status: 'running' },
   { name: 'inventory', status: 'degraded' },
 ], { started: true });
-// { status: 'degraded', dependencies: { db: 'running', inventory: 'degraded' } }
+// { status: 'degraded', ready: true, dependencies: { db: 'running', inventory: 'degraded' } }
 
 console.log(HEALTH_HTTP_STATUS[report.status]); // 200
 ```
 
-The overall status is the worst one any dependency gives:
+The overall status is the worst one any entry gives, required or not, so a
+dead peer still shows. Before the start, a stopped entry counts as degraded,
+so a lazy service still answers 200 to the request that starts it.
 
-| Dependency status | Before start | After start |
+| Entry status | Before start | After start |
 |---|---|---|
 | `running` | `ok` (200) | `ok` (200) |
 | `starting`, `degraded`, `paused` | `degraded` (200) | `degraded` (200) |
 | `stopped`, `stopping` | `degraded` (200) | `error` (503) |
 | `error` | `error` (503) | `error` (503) |
 
-Before start, a stopped dependency counts as degraded, so a service that
-starts on its first request still answers 200 to the probe that lets that
-request through.
+`ready` is false when a required entry reads `error`, or reads `stopped` or
+`stopping` after the start, and whenever the runtime is stopping or stopped.
+`paused`,
+`degraded` and `starting` keep it ready: a pause is an operator's act, and a
+half-open breaker reads `degraded`. An entry with no `required` counts, so
+plain `{ name, status }` entries keep their behaviour.
+
+### A check on a dependency
+
+A dependency's `check(signal)` resolves when the dependency works and rejects
+when it does not. The runner holds the verdict, never the dependency: a
+running dependency whose check rejects still reads `running` in
+`runtime.health()`, and reads `error` only in the report that
+`runtime.checkHealth()` answers. Its `status` changes only through its
+lifecycle.
+
+```ts
+import { createDependency } from '@open-tomato/service';
+
+export const db = createDependency({
+  name: 'postgres',
+  client: pool, // a pg Pool
+  onStart: () => pool.connect(),
+  onStop: () => pool.end(),
+  async check(signal) {
+    try {
+      await pool.query('select 1', { signal });
+    } catch (err) {
+      const code = (err as { code?: unknown }).code;
+      throw new Error(typeof code === 'string'
+        ? code
+        : 'DB_CHECK_FAILED');
+    }
+  },
+});
+```
+
+The signal aborts when the check outlasts its timeout, so a check that honours
+it gives back what it holds, such as a pool connection. Throw the driver's
+fault code only, never its message: a message can carry the connection's
+address, and the runner logs the error. Each change of the verdict writes one
+line: `warn` "dependency check failed" with `{ dependency }` and the error
+under `err`, then `info` "dependency check recovered".
+
+### Clients and `required`
+
+`createHttpClient` takes the same two options. A client's check calls the
+peer's ready route:
+
+```ts
+import { createHttpClient } from '@open-tomato/service';
+
+export const auth = createHttpClient(authApi, {
+  name: 'auth',
+  required: true,
+  async check(signal) {
+    const res = await fetch('https://auth.example.com/health/ready', { signal });
+    if (!res.ok) throw new Error('AUTH_NOT_READY');
+  },
+});
+```
+
+`required` says whether an entry counts towards `ready`. Unset, a dependency
+counts and a client does not, so a peer that is down does not drain every
+caller. Mark a peer `required: true` only when the service cannot serve
+without it: its outage then drains the service, and its return fills it
+again. A failing client reads `error` in the ready report whatever its
+breaker says.
+
+Do not make two services require each other. Each then checks the other's
+ready route, so one outage turns both off, and neither comes back, since each
+waits for the other. Break the cycle by leaving one side unrequired.
+
+### Readiness: `runtime.checkHealth()`
+
+```ts
+import { createRuntime } from '@open-tomato/service';
+
+const runtime = createRuntime({
+  serviceId: 'orders',
+  dependencies: { db },
+  clients: { auth },
+});
+
+const ready = await runtime.checkHealth(); // the ready route: runs the checks
+console.log(ready.ready); // false while the database is down
+console.log(runtime.health().status); // the /health route: runs none
+```
+
+`checkHealth()` runs every check in parallel, each against its timeout. Calls
+that arrive while a run is in flight share it, and a finished run is reused for
+`checkCacheMs`, so a monitor and a load balancer polling together cost at most
+one check per entry per window. It never rejects. The runner checks a
+dependency only while it is `running`, and a client in every breaker state but
+`stopped`.
+
+While the runtime is `idle` after a failed start, the poll first retries the
+start, at most once per window. Outside `running` it runs no check: a lazy
+runtime is ready before its first start, and a stopping one is not ready.
+
+The adapters serve the answers:
+
+- `GET /health/ready` runs the checks: 200 when ready, 503 when not, with the
+  report as its body and `Cache-Control: no-store`.
+- `GET /health/live` answers 200 with `{ live: true }` while the process
+  answers. Liveness is not in the report.
+- `GET /health` answers over each entry's own status, so a check's verdict
+  never reaches it. Point a monitor at `/health/ready` instead.
+
+### Use cases
+
+- One service with one database: a `check` on the database, and the monitor
+  polls `/health/ready`.
+- A service whose auth peer is essential: `required: true` and a `check` on
+  that client, so the peer's outage drains the service and its return fills
+  it again.
+- A lazy Next app on serverless: no poller, so no check runs; the ready route
+  is there for when one polls.
+- Many instances behind a load balancer: readiness stops traffic to the
+  instance whose database link broke, liveness keeps it running, and it comes
+  back on the next poll after the database does.
+
+### Edge cases
+
+- A lazy service is ready before its first request, so that request can start
+  it.
+- A dependency whose start failed stays `error` until a start succeeds. A
+  passing check does not revive it: the ready poll retries the start instead,
+  at most once per cache window.
+- A check that hangs counts as failed after `checkTimeoutMs`.
+- A dead peer that is not required shows `error` in `status` while `ready`
+  stays true.
+
+### Configuration
+
+Smallest first:
+
+1. No check: health answers as it does today.
+2. A `check` on the database, as above.
+3. `required: true` and a `check` on an essential client, as above.
+4. Tuning for a slow database or many pollers:
+
+```ts
+createRuntime({
+  serviceId: 'orders',
+  dependencies: { db },
+  health: { checkTimeoutMs: 5_000, checkCacheMs: 10_000 },
+});
+```
+
+`checkTimeoutMs` defaults to 2 000 and must be above 0; `checkCacheMs` defaults
+to 5 000 and must be 0 or more. Express and MCP take the same `health` option.
 
 ## Control
 
@@ -597,12 +758,14 @@ A live `Error` passes through a console logger unchanged, so no rule reaches
 | `CircuitBreaker`, `CircuitState` | the breaker a client uses, for wrapping any async call; its state is `'closed'`, `'open'` or `'half-open'` |
 | `CircuitOpenError` | thrown by a breaker's call while it is open |
 | `createRuntime(options)` | the runtime that starts, stops and reports on a service's dependencies and clients |
-| `Runtime`, `RuntimeOptions`, `RuntimeState`, `StopResult`, `DependencyRecord` | the runtime's types |
+| `Runtime`, `RuntimeOptions`, `RuntimeHealthOptions`, `RuntimeState`, `StopResult`, `DependencyRecord` | the runtime's types |
 | `controlStatus`, `listDependencies`, `pauseDependency`, `resumeDependency`, `restartDependency`, `resetClient` | the control operations, each returning `{ status, body }` |
 | `verifyControlToken(given, expected)` | the control token check, constant time, on WebCrypto |
 | `ControlResult`, `ControlActionBody`, `ControlStatusBody`, `ControlStatusOptions`, `ControlTarget`, `DependencyControlStatus`, `ClientControlStatus` | the control operations' types |
 | `aggregateHealth(dependencies, options)`, `HEALTH_HTTP_STATUS` | the one health rule, and its HTTP status per overall status |
-| `HealthReport`, `HealthStatus`, `AggregateHealthOptions` | the health report's types |
+| `HealthReport`, `HealthStatus`, `AggregateHealthOptions`, `HealthEntry` | the health report's types, and what it reads of each entry |
+| `createHealthCheck(entries, options?)` | the health runner: runs each entry's `check` against a timeout, shares and caches its runs, marks failing entries, and retries a failed dependency's start |
+| `HealthCheck`, `HealthCheckEntry`, `HealthCheckKind`, `HealthCheckOptions` | the runner's types |
 | `resolveIdentity(options)` | the service's identity, resolved once at start-up and frozen |
 | `ServiceIdentity`, `IdentityFields`, `IdentityConfig`, `IdentityDetector`, `ResolveIdentityOptions` | the identity's types |
 | `vercel`, `kubernetes`, `gitDetector(run)` | the identity detectors, on the `@open-tomato/service/detectors` subpath, not the main entry |
