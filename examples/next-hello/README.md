@@ -130,9 +130,11 @@ bun run serve
 
 `bun install` restores the example's own `package.json` and lockfile. The
 two `@open-tomato/*` packages come from tarballs in `.packs/`, which the
-repository's `scripts/pack-example.ts` writes. To refresh them, run from the
-repository root `bun run build` and then `bun run scripts/pack-example.ts`,
-and run `bun install` inside this directory again.
+repository's `scripts/pack-example.ts` writes. It also writes each
+tarball's hash into this directory's `bun.lock`, because bun pins a tarball
+by its hash. To refresh them, run from the repository root `bun run build`
+and then `bun run scripts/pack-example.ts`, and run `bun install` inside
+this directory again.
 
 The example's own tests run with the root's vitest:
 

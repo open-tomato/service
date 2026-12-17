@@ -186,7 +186,7 @@
 
     "@next/swc-win32-x64-msvc": ["@next/swc-win32-x64-msvc@16.5.1", "", { "os": "win32", "cpu": "x64" }, "sha512-xWyqkDtS21d3PyKdQSHb6EqLAeCePWSADum3rbkEuYsY/ZYoJtS0dJ+qLum4Z8CAMrGRUvDKru+/+5LOH8BC+A=="],
 
-    "@open-tomato/service": ["@open-tomato/service@.packs/open-tomato-service.tgz", { "dependencies": { "zod": "^4.6.7" } }, "sha512-Jd0rnuhNtaztwLPk2k8o9eMr0B2tTe5IISRqPAtX7RONKInh+nCUrNdzT9VHwrcm24QQjECGImPZy/2BOyaQ4A=="],
+    "@open-tomato/service": ["@open-tomato/service@.packs/open-tomato-service.tgz", { "dependencies": { "zod": "^4.6.7" } }, "sha512-WLh/6v9EIKp+BOizZ+RixfnzuWIxyqYZHdecqcRI2X2dytuf7OdAnuUKcSj9Ginm+vwfEc7RXlP9AKY2J8kbyw=="],
 
     "@open-tomato/service-logger": ["@open-tomato/service-logger@.packs/open-tomato-service-logger.tgz", { "dependencies": { "@open-tomato/service": "^2.1.0", "pino": "^10.4.0", "pino-http": "^11.0.0" } }, "sha512-18iVmLOLgUSc2HPMambfedDikWCuIOqpoeLSbaFSL8qf4wZn2Eokn6sDpTMcOIbxvUFrgB7iiolfmns66liJhw=="],
 
