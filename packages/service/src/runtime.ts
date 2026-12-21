@@ -1,7 +1,9 @@
-import type { HealthReport } from './health.js';
+import type { HealthCheck } from './health-check.js';
+import type { HealthEntry, HealthReport } from './health.js';
 import type { Logger } from './logger.js';
 import type { Dependency } from './types.js';
 
+import { createHealthCheck, DEFAULT_CHECK_CACHE_MS, DEFAULT_CHECK_TIMEOUT_MS } from './health-check.js';
 import { aggregateHealth } from './health.js';
 import { createConsoleLogger } from './logger.js';
 
@@ -22,6 +24,20 @@ export type RuntimeState = 'idle' | 'starting' | 'running' | 'stopping' | 'stopp
 /** A record of dependencies or clients, keyed by how the service reaches them. */
 export type DependencyRecord = Readonly<Record<string, Dependency>>;
 
+/** How {@link Runtime.checkHealth} runs the checks. */
+export interface RuntimeHealthOptions {
+  /**
+   * Milliseconds each check, and a start retried by the poll, gets before
+   * it counts as failed; finite and above 0. Default 2 000.
+   */
+  readonly checkTimeoutMs?: number;
+  /**
+   * Milliseconds a poll's checks are shared with later polls, and the
+   * least time between two start retries; finite, 0 or more. Default 5 000.
+   */
+  readonly checkCacheMs?: number;
+}
+
 /** Options for {@link createRuntime}. */
 export interface RuntimeOptions<D extends DependencyRecord, C extends DependencyRecord> {
   /** The service's identifier; non-empty. Names the default logger. */
@@ -34,6 +50,8 @@ export interface RuntimeOptions<D extends DependencyRecord, C extends Dependency
   readonly logger?: Logger;
   /** Milliseconds each dependency's `stop()` gets before it is reported as timed out; default 10 000. */
   readonly stopTimeoutMs?: number;
+  /** The checks' timeout and cache window; see {@link RuntimeHealthOptions}. */
+  readonly health?: RuntimeHealthOptions;
 }
 
 /** What {@link Runtime.stop} did, by dependency name, in stop order. */
@@ -73,8 +91,20 @@ export interface Runtime<D extends DependencyRecord, C extends DependencyRecord>
    * rejects: a failed or slow stop is reported, and the rest still stop.
    */
   stop(): Promise<StopResult>;
-  /** The health report over every dependency and client; see `aggregateHealth`. */
+  /**
+   * The health report over each dependency's and client's own status; see
+   * `aggregateHealth`. Runs no check, so a check's verdict never reaches it.
+   * A client counts towards `ready` only when its `required` is `true`.
+   */
   health(): HealthReport;
+  /**
+   * The readiness report: while running, runs every check (shared with
+   * concurrent calls and cached for `checkCacheMs`) and answers with a
+   * failing entry read as `error`. While `idle` after a failed start,
+   * retries `ensureStarted()` at most once per cache window first. In every
+   * other state it answers {@link Runtime.health}. Never rejects.
+   */
+  checkHealth(): Promise<HealthReport>;
 }
 
 type StopOutcome =
@@ -85,6 +115,26 @@ type StopOutcome =
 const NOT_STOPPED: StopResult = { stopped: [], failed: [], timedOut: [] };
 
 const STARTED_STATES: ReadonlySet<RuntimeState> = new Set(['running', 'stopping', 'stopped']);
+
+const STOPPING_STATES: ReadonlySet<RuntimeState> = new Set(['stopping', 'stopped']);
+
+const RETRY_TIMED_OUT = Symbol('start retry timed out');
+
+/**
+ * Settles with `work` or, after `timeoutMs`, with {@link RETRY_TIMED_OUT};
+ * `work` keeps running either way.
+ */
+async function within<T>(work: Promise<T>, timeoutMs: number): Promise<T | typeof RETRY_TIMED_OUT> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<typeof RETRY_TIMED_OUT>((resolve) => {
+    timer = setTimeout(() => resolve(RETRY_TIMED_OUT), timeoutMs);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Runs `entry.stop()` against a timer, so one hung dependency cannot hold
@@ -167,14 +217,31 @@ export function integerLikeKeyError(field: 'dependencies' | 'clients', record: o
   return `${field} key "${key}" is integer-like, and JavaScript would start it before every other key; use a key that is not a whole number`;
 }
 
+/** The checks' timing, resolved from {@link RuntimeHealthOptions}. */
+interface HealthTiming {
+  readonly timeoutMs: number;
+  readonly cacheMs: number;
+}
+
+/** Throws when `health` would make the checks misbehave later. */
+function validateHealth({ timeoutMs, cacheMs }: HealthTiming): void {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new TypeError('createRuntime: health.checkTimeoutMs must be a finite number above 0');
+  }
+  if (!Number.isFinite(cacheMs) || cacheMs < 0) {
+    throw new TypeError('createRuntime: health.checkCacheMs must be a finite number, 0 or more');
+  }
+}
+
 /** Checks the options that would make a runtime misbehave later. */
-function validate(serviceId: string, records: { dependencies: object; clients: object }, entries: readonly Dependency[], stopTimeoutMs: number): void {
+function validate(serviceId: string, records: { dependencies: object; clients: object }, entries: readonly Dependency[], stopTimeoutMs: number, timing: HealthTiming): void {
   if (typeof serviceId !== 'string' || serviceId.trim() === '') {
     throw new TypeError('createRuntime: serviceId must be a non-empty string');
   }
   if (!Number.isFinite(stopTimeoutMs) || stopTimeoutMs < 0) {
     throw new TypeError('createRuntime: stopTimeoutMs must be a finite number, 0 or more');
   }
+  validateHealth(timing);
   for (const field of ['dependencies', 'clients'] as const) {
     const message = integerLikeKeyError(field, records[field]);
     if (message !== undefined) throw new TypeError(`createRuntime: ${message}`);
@@ -197,11 +264,17 @@ function validate(serviceId: string, records: { dependencies: object; clients: o
  * and logs use each one's own `name`, which must be unique across both
  * records. Pass dependencies that are not started yet.
  *
+ * `checkHealth()` runs the dependencies' and clients' `check`s through one
+ * `createHealthCheck` runner, with clients counted only when `required` is
+ * `true`; `health()` stays synchronous and runs none.
+ *
  * @param options - The service id, its dependencies and clients, a logger,
- *   and the per-dependency stop timeout.
+ *   the per-dependency stop timeout, and the checks' timeout and cache window.
  * @returns The runtime, in state `"idle"`.
  * @throws {TypeError} When `serviceId` is blank, `stopTimeoutMs` is negative
- *   or not finite, a dependency or client key is integer-like (`"1"`), which
+ *   or not finite, `health.checkTimeoutMs` is not finite or not above 0,
+ *   `health.checkCacheMs` is not finite or below 0, a dependency or client
+ *   key is integer-like (`"1"`), which
  *   JavaScript would start before every other key, or two dependencies or
  *   clients share a name.
  *
@@ -215,6 +288,7 @@ function validate(serviceId: string, records: { dependencies: object; clients: o
  *
  * await runtime.ensureStarted();
  * const rows = await runtime.deps.db.client.query('select 1');
+ * const { ready } = await runtime.checkHealth();
  * ```
  */
 export function createRuntime<
@@ -225,22 +299,79 @@ export function createRuntime<
   const clients = Object.freeze({ ...options.clients }) as C;
   const entries: readonly Dependency[] = [...Object.values(deps), ...Object.values(clients)];
   const stopTimeoutMs = options.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
-  validate(options.serviceId, { dependencies: deps, clients }, entries, stopTimeoutMs);
+  const timing: HealthTiming = {
+    timeoutMs: options.health?.checkTimeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS,
+    cacheMs: options.health?.checkCacheMs ?? DEFAULT_CHECK_CACHE_MS,
+  };
+  validate(options.serviceId, { dependencies: deps, clients }, entries, stopTimeoutMs, timing);
   const logger = options.logger ?? createConsoleLogger(options.serviceId);
+  const runner: HealthCheck = createHealthCheck([
+    ...Object.values(deps).map((target) => ({ kind: 'dependency' as const, target })),
+    ...Object.values(clients).map((target) => ({ kind: 'client' as const, target })),
+  ], { timeoutMs: timing.timeoutMs, cacheMs: timing.cacheMs, logger });
 
   let state: RuntimeState = 'idle';
   let starting: Promise<void> | null = null;
   let stopping: Promise<StopResult> | null = null;
+  let polling: Promise<HealthReport> | null = null;
+  let startFailed = false;
+  let lastStartRetryAt: number | undefined;
 
   async function begin(): Promise<void> {
     state = 'starting';
     try {
       await startAll(entries, stopTimeoutMs, logger);
       state = 'running';
+      startFailed = false;
     } catch (err) {
       state = 'idle';
+      startFailed = true;
       throw err;
     }
+  }
+
+  function ensureStarted(): Promise<void> {
+    if (state === 'running') return Promise.resolve();
+    if (state === 'stopping') {
+      return Promise.reject(new Error(`createRuntime: "${options.serviceId}" is stopping`));
+    }
+    starting ??= begin().finally(() => { starting = null; });
+    return starting;
+  }
+
+  /** Each entry's own status, with a client's unset `required` read as `false`. */
+  function ownEntries(): HealthEntry[] {
+    return [
+      ...Object.values(deps),
+      ...Object.values(clients).map(({ name, status, required }) => ({ name, status, required: required ?? false })),
+    ];
+  }
+
+  function report(found: Iterable<HealthEntry>): HealthReport {
+    return aggregateHealth(found, { started: STARTED_STATES.has(state), stopping: STOPPING_STATES.has(state) });
+  }
+
+  /** Whether a poll now may retry the failed start: `idle` after one, and the window since the last retry over. */
+  function mayRetryStart(): boolean {
+    if (state !== 'idle' || !startFailed) return false;
+    return lastStartRetryAt === undefined || Date.now() - lastStartRetryAt >= timing.cacheMs;
+  }
+
+  /** Retries the failed start, waiting at most one check timeout; a slower start keeps going. */
+  async function retryStart(): Promise<void> {
+    lastStartRetryAt = Date.now();
+    const outcome = await within(ensureStarted().then(() => true, () => false), timing.timeoutMs);
+    if (outcome === true) {
+      logger.info({ serviceId: options.serviceId }, 'runtime started by health check');
+    } else {
+      logger.debug({ serviceId: options.serviceId, timedOut: outcome === RETRY_TIMED_OUT }, 'runtime start retry by health check failed');
+    }
+  }
+
+  async function poll(): Promise<HealthReport> {
+    if (mayRetryStart()) await retryStart();
+    if (state !== 'running') return report(ownEntries());
+    return report(await runner.run());
   }
 
   async function halt(): Promise<StopResult> {
@@ -260,20 +391,17 @@ export function createRuntime<
     get state(): RuntimeState {
       return state;
     },
-    ensureStarted(): Promise<void> {
-      if (state === 'running') return Promise.resolve();
-      if (state === 'stopping') {
-        return Promise.reject(new Error(`createRuntime: "${options.serviceId}" is stopping`));
-      }
-      starting ??= begin().finally(() => { starting = null; });
-      return starting;
-    },
+    ensureStarted,
     stop(): Promise<StopResult> {
       stopping ??= halt().finally(() => { stopping = null; });
       return stopping;
     },
     health(): HealthReport {
-      return aggregateHealth(entries, { started: STARTED_STATES.has(state) });
+      return report(ownEntries());
+    },
+    checkHealth(): Promise<HealthReport> {
+      polling ??= poll().finally(() => { polling = null; });
+      return polling;
     },
   };
 }

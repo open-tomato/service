@@ -95,7 +95,7 @@ describe('the holder, the health route and the Postgres dependency together', ()
     await holder.ensureStarted();
     const running = await readHealth(route);
 
-    expect(before).toEqual({ status: 200, body: { status: 'degraded', dependencies: { postgres: 'stopped', quotes: 'running' } } });
+    expect(before).toEqual({ status: 200, body: { status: 'degraded', ready: true, dependencies: { postgres: 'stopped', quotes: 'running' } } });
     expect(failed.status).toBe(503);
     expect(failed.body.status).toBe('error');
     expect(failed.body.dependencies.postgres).toBe('error');

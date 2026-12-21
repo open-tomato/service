@@ -19,7 +19,7 @@ This table shows each concern's home today and where it is moving.
 |---|---|---|
 | Dependency lifecycle: start, stop, pause, resume | core, `createDependency` | core |
 | Service runtime: start in order, stop in reverse | core `createRuntime`; the Express adapter still runs its own loop | core `createRuntime`, used by every adapter |
-| Health aggregation | core `aggregateHealth`; each adapter still has its own rule | the core function, used by every adapter |
+| Health aggregation | core `aggregateHealth`, used by the `/health/ready` route of Express and MCP; each adapter's `/health` keeps its own 2.x rule | the core function, used by every adapter's routes |
 | Control operations: status, pause, resume, restart | core functions; the Express adapter still runs its own | core; the HTTP routes stay in the adapter |
 | Typed HTTP clients | core, `createHttpClient`, named by the caller | core |
 | Retry with exponential backoff | core, `withRetry` exported | core |

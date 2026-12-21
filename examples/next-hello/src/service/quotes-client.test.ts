@@ -179,7 +179,7 @@ describe('createQuotesClient', () => {
 
     expect(stub.requests).toHaveLength(1);
     expect(quote).toEqual(STUB_QUOTE);
-    expect(runtime.health()).toEqual({ status: 'ok', dependencies: { [QUOTES_CLIENT]: 'running' } });
+    expect(runtime.health()).toEqual({ status: 'ok', ready: true, dependencies: { [QUOTES_CLIENT]: 'running' } });
     await runtime.stop();
     expect(quotes.status).toBe('stopped');
   });

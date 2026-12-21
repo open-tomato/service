@@ -11,7 +11,7 @@ export { withRetry } from './retry.js';
 export type { TypedClient, ClientsMap, HttpClientOpts, RetryConfig, CircuitBreakerConfig } from './types.js';
 
 export { createRuntime } from './runtime.js';
-export type { DependencyRecord, Runtime, RuntimeOptions, RuntimeState, StopResult } from './runtime.js';
+export type { DependencyRecord, Runtime, RuntimeHealthOptions, RuntimeOptions, RuntimeState, StopResult } from './runtime.js';
 
 export {
   controlStatus,
@@ -70,7 +70,9 @@ export type {
 } from './identity.js';
 
 export { aggregateHealth, HEALTH_HTTP_STATUS } from './health.js';
-export type { AggregateHealthOptions, HealthReport, HealthStatus } from './health.js';
+export type { AggregateHealthOptions, HealthEntry, HealthReport, HealthStatus } from './health.js';
+export { createHealthCheck } from './health-check.js';
+export type { HealthCheck, HealthCheckEntry, HealthCheckKind, HealthCheckOptions } from './health-check.js';
 
 export {
   createConsoleLogger,

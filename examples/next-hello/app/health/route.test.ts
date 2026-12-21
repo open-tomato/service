@@ -55,7 +55,7 @@ describe('GET /health', () => {
     const health = await readHealth();
 
     expect(health.status).toBe(200);
-    expect(health.body).toEqual({ status: 'degraded', dependencies: { postgres: 'stopped' } });
+    expect(health.body).toEqual({ status: 'degraded', ready: true, dependencies: { postgres: 'stopped' } });
     expect(postgresStart).not.toHaveBeenCalled();
     expect(runtime.state).toBe('idle');
   });
@@ -69,9 +69,9 @@ describe('GET /health', () => {
     const running = await readHealth();
 
     expect(failed.status).toBe(503);
-    expect(failed.body).toEqual({ status: 'error', dependencies: { postgres: 'error' } });
+    expect(failed.body).toEqual({ status: 'error', ready: false, dependencies: { postgres: 'error' } });
     expect(running.status).toBe(200);
-    expect(running.body).toEqual({ status: 'ok', dependencies: { postgres: 'running' } });
+    expect(running.body).toEqual({ status: 'ok', ready: true, dependencies: { postgres: 'running' } });
     expect(postgresStart).toHaveBeenCalledTimes(2);
   });
 
@@ -82,7 +82,7 @@ describe('GET /health', () => {
     const health = await readHealth();
 
     expect(health.status).toBe(503);
-    expect(health.body).toEqual({ status: 'error', dependencies: { postgres: 'stopped' } });
+    expect(health.body).toEqual({ status: 'error', ready: false, dependencies: { postgres: 'stopped' } });
   });
 
   it('answers with Cache-Control: no-store in every state', async () => {

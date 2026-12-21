@@ -53,6 +53,9 @@ and are picked by `wireHttpTransport` (`transport.md`) and
 warning. Each server also gets the `configKey` that call settled, so a
 `PortInUseError` under a strict port names `PORT` or `HEALTH_PORT` when the
 variable set the port, and `port` or `health.port` when the config did.
+The health server also gets `health.checkTimeoutMs` and
+`health.checkCacheMs` (defaults 2 000 and 5 000), which time the checks of
+its `${health.path}/ready` route (`health.md`).
 
 ## The startup banner
 
@@ -142,7 +145,8 @@ logger is built, the options `createLogger` receives on stdio, on HTTP
 and on stdio with `logger: { destination: 'stdout' }`, the `version` and
 `features` defaults, the version handed to `McpServer`, the exit outside
 `NODE_ENV=test` and its absence under it, the `configKey` each server
-receives with and without `PORT` and `HEALTH_PORT` set, that the transport
+receives with and without `PORT` and `HEALTH_PORT` set, the check timing
+it receives by default and from the `health` config, that the transport
 is closed when the health server fails, and that an unawaited failure
 raises no `unhandledRejection`, and that `errors: { throwOnError: true }`
 throws the refusal message before the logger is built. It also calls the session factory the

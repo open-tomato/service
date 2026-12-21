@@ -246,3 +246,99 @@ describe('createHttpClient — name', () => {
     expect(() => createHttpClient(new FakeClient(), { name })).toThrow(NAME_ERROR);
   });
 });
+
+// ---------------------------------------------------------------------------
+// check and required
+// ---------------------------------------------------------------------------
+
+describe('createHttpClient — check', () => {
+  it('has no check of its own when none is given', () => {
+    const client = createHttpClient(new FakeClient(), { name: 'fake' });
+
+    expect(client.check).toBeUndefined();
+  });
+
+  it('passes the signal to the given check, bypassing the wrapped client', async () => {
+    const check = vi.fn<(signal: AbortSignal) => Promise<void>>(async () => {});
+    const sdk = new FakeClient();
+    const client = createHttpClient(sdk, { name: 'fake', check });
+    const controller = new AbortController();
+
+    await client.check?.(controller.signal);
+
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(check.mock.calls[0]?.[0]).toBe(controller.signal);
+    expect(sdk.fetchData).not.toHaveBeenCalled();
+  });
+
+  it('runs the check while the breaker is open, with no retry', async () => {
+    const sdk = {
+      action: vi.fn(async () => {
+        throw new Error('upstream error');
+      }),
+    };
+    const fault = new Error('peer not ready');
+    const check = vi.fn<(signal: AbortSignal) => Promise<void>>(async () => {
+      throw fault;
+    });
+    const client = createHttpClient(sdk, {
+      name: 'fake',
+      retry: { attempts: 3, backoff: 'linear' },
+      circuitBreaker: { threshold: 1, timeout: 60_000 },
+      check,
+    });
+    await expect(client.action()).rejects.toThrow('upstream error');
+    expect(client.status).toBe('error');
+
+    await expect(client.check?.(new AbortController().signal)).rejects.toBe(fault);
+
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(client.status).toBe('error');
+  });
+
+  it('leaves status as it was when the check rejects', async () => {
+    const client = createHttpClient(new FakeClient(), {
+      name: 'fake',
+      check: () => Promise.reject(new Error('peer not ready')),
+    });
+
+    await expect(client.check?.(new AbortController().signal)).rejects.toThrow('peer not ready');
+    expect(client.status).toBe('running');
+  });
+
+  it('serves the given check before a check method of the wrapped client', async () => {
+    const sdk = { check: vi.fn(async () => 'sdk') };
+    const check = vi.fn<(signal: AbortSignal) => Promise<void>>(async () => {});
+    const client = createHttpClient(sdk, { name: 'fake', check });
+
+    await client.check(new AbortController().signal);
+
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(sdk.check).not.toHaveBeenCalled();
+  });
+});
+
+describe('createHttpClient — required', () => {
+  it('leaves required unset when none is given', () => {
+    expect(createHttpClient(new FakeClient(), { name: 'fake' }).required).toBeUndefined();
+  });
+
+  it.each([true, false])('carries required: %s', (required) => {
+    expect(createHttpClient(new FakeClient(), { name: 'fake', required }).required).toBe(required);
+  });
+
+  it('keeps required as given when the client is assigned another', () => {
+    const client = createHttpClient(new FakeClient(), { name: 'fake', required: true });
+
+    // @ts-expect-error -- required is read-only on Dependency
+    client.required = false;
+
+    expect(client.required).toBe(true);
+  });
+
+  it('types check and required on its options as optional', () => {
+    expectTypeOf<HttpClientOpts['required']>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<HttpClientOpts['check']>()
+      .toEqualTypeOf<((signal: AbortSignal) => Promise<void>) | undefined>();
+  });
+});

@@ -228,3 +228,235 @@ describe('startHealthServer', () => {
     expect(callsOf(error)).toEqual([[{ err: boom }, 'Health server error']]);
   });
 });
+
+/** What a fake client's check is handed and answers. */
+type Check = (signal: AbortSignal) => Promise<void>;
+
+/** A fake client carrying a `check` and, when given, a `required` flag. */
+function makeCheckedClient(
+  name: string,
+  check: Check,
+  options: { status?: string; required?: boolean } = {},
+): TypedClient<unknown> {
+  return {
+    name,
+    status: options.status ?? 'running',
+    check,
+    ...(options.required === undefined
+      ? {}
+      : { required: options.required }),
+  } as unknown as TypedClient<unknown>;
+}
+
+/** A check whose verdict the test flips: it rejects with a fault code while `failing` holds. */
+function flippableCheck(): { check: ReturnType<typeof vi.fn<Check>>; setFailing: (value: boolean) => void } {
+  let failing = false;
+  const check = vi.fn<Check>(async () => {
+    if (failing) throw new Error('ECONNREFUSED');
+  });
+  return { check, setFailing: (value) => { failing = value; } };
+}
+
+describe('startHealthServer — ready and live routes', () => {
+  let server: HealthServerHandle | null = null;
+  const logger = createConsoleLogger('svc', { level: 'silent' });
+
+  afterEach(() => {
+    server?.stop();
+    server = null;
+    vi.restoreAllMocks();
+  });
+
+  function start(overrides: Partial<HealthServerConfig> = {}): Promise<HealthServerHandle> {
+    return startHealthServer({
+      port: 0, strict: false, path: '/health', serviceId: 'svc', clients: [], logger, checkCacheMs: 0, ...overrides,
+    });
+  }
+
+  function get(path: string): Promise<Response> {
+    if (server === null) throw new Error('no server started');
+    return fetch(`http://localhost:${server.port}${path}`);
+  }
+
+  it('answers live with 200 { live: true } under the configured path', async () => {
+    server = await start({ path: '/healthz' });
+    const res = await get('/healthz/live');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/json');
+    expect(await res.json()).toEqual({ live: true });
+    expect((await get('/health/live')).status).toBe(404);
+  });
+
+  it('answers live with 200 while a required client fails its check, and runs no check', async () => {
+    const { check, setFailing } = flippableCheck();
+    setFailing(true);
+    server = await start({ clients: [makeCheckedClient('auth', check, { required: true })] });
+    const res = await get('/health/live');
+    expect(res.status).toBe(200);
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it('answers ready with 200, the report and Cache-Control: no-store when every check passes', async () => {
+    const { check } = flippableCheck();
+    server = await start({ clients: [makeCheckedClient('auth', check, { required: true })] });
+    const res = await get('/health/ready');
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(check.mock.calls[0]?.[0]).toBeInstanceOf(AbortSignal);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await res.json()).toEqual({ status: 'ok', ready: true, dependencies: { auth: 'running' } });
+  });
+
+  it('answers ready with 503 while a required client fails its check, then 200 once it passes', async () => {
+    const { check, setFailing } = flippableCheck();
+    setFailing(true);
+    server = await start({ clients: [makeCheckedClient('auth', check, { required: true })] });
+
+    const failing = await get('/health/ready');
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(failing.status).toBe(503);
+    expect(failing.headers.get('cache-control')).toBe('no-store');
+    expect(await failing.json()).toEqual({ status: 'error', ready: false, dependencies: { auth: 'error' } });
+
+    setFailing(false);
+    const recovered = await get('/health/ready');
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(recovered.status).toBe(200);
+    expect(await recovered.json()).toEqual({ status: 'ok', ready: true, dependencies: { auth: 'running' } });
+  });
+
+  it('logs the failing mark and its recovery through the config logger', async () => {
+    const warn = vi.spyOn(logger, 'warn');
+    const info = vi.spyOn(logger, 'info');
+    const { check, setFailing } = flippableCheck();
+    setFailing(true);
+    server = await start({ clients: [makeCheckedClient('auth', check, { required: true })] });
+
+    await get('/health/ready');
+    setFailing(false);
+    await get('/health/ready');
+
+    expect(callsOf(warn)).toEqual([[{ dependency: 'auth', err: expect.any(Error) }, 'dependency check failed']]);
+    expect(callsOf(info)).toEqual([[{ dependency: 'auth' }, 'dependency check recovered']]);
+  });
+
+  it('answers ready with 200 while a client with required unset fails its check, reading status error', async () => {
+    const { check, setFailing } = flippableCheck();
+    setFailing(true);
+    server = await start({ clients: [makeCheckedClient('search', check)] });
+    const res = await get('/health/ready');
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: 'error', ready: true, dependencies: { search: 'error' } });
+  });
+
+  it('answers ready with 200 for an open breaker on a client with required unset, and 503 when it is required', async () => {
+    const { check } = flippableCheck();
+    server = await start({
+      clients: [makeCheckedClient('search', check, { status: 'error' })],
+    });
+    expect((await get('/health/ready')).status).toBe(200);
+    server.stop();
+
+    server = await start({
+      clients: [makeCheckedClient('auth', check, { status: 'error', required: true })],
+    });
+    const res = await get('/health/ready');
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ status: 'error', ready: false, dependencies: { auth: 'error' } });
+  });
+
+  it('keeps the health route on its 2.x answer while ready reads a failing check', async () => {
+    const { check, setFailing } = flippableCheck();
+    setFailing(true);
+    server = await start({ clients: [makeCheckedClient('auth', check, { required: true })] });
+
+    const health = await get('/health');
+    expect(check).not.toHaveBeenCalled();
+    expect(health.status).toBe(200);
+    expect(health.headers.get('cache-control')).toBeNull();
+    expect(await health.json()).toEqual({ status: 'ok', serviceId: 'svc', clients: { auth: { status: 'running' } } });
+
+    expect((await get('/health/ready')).status).toBe(503);
+    const after = await get('/health');
+    expect(after.status).toBe(200);
+    expect(((await after.json()) as { status: string }).status).toBe('ok');
+  });
+
+  it('shares one run across polls within checkCacheMs', async () => {
+    const { check, setFailing } = flippableCheck();
+    server = await start({ clients: [makeCheckedClient('auth', check, { required: true })], checkCacheMs: 60_000 });
+    expect((await get('/health/ready')).status).toBe(200);
+    setFailing(true);
+    expect((await get('/health/ready')).status).toBe(200);
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the core default cache window when checkCacheMs is absent', async () => {
+    const { check } = flippableCheck();
+    server = await start({ clients: [makeCheckedClient('auth', check)], checkCacheMs: undefined });
+    await get('/health/ready');
+    await get('/health/ready');
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts a hanging check after checkTimeoutMs and answers 503 within a small margin', async () => {
+    const timeoutMs = 20;
+    let received: AbortSignal | undefined;
+    const hanging = vi.fn<Check>((signal) => {
+      received = signal;
+      return new Promise<void>(() => {});
+    });
+    server = await start({
+      clients: [makeCheckedClient('auth', hanging, { required: true })],
+      checkTimeoutMs: timeoutMs,
+    });
+
+    const startedAt = Date.now();
+    const res = await get('/health/ready');
+    const elapsed = Date.now() - startedAt;
+
+    expect(hanging).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(503);
+    expect(received?.aborted).toBe(true);
+    expect(elapsed).toBeLessThan(timeoutMs + 250);
+  });
+
+  it('serves ready and live at /ready and /live when the path is /', async () => {
+    server = await start({ path: '/' });
+    expect((await get('/')).status).toBe(200);
+    expect((await get('/ready')).status).toBe(200);
+    expect(await (await get('/live')).json()).toEqual({ live: true });
+  });
+
+  it('drops a trailing slash of the path before appending ready and live', async () => {
+    server = await start({ path: '/health/' });
+    expect((await get('/health/ready')).status).toBe(200);
+    expect((await get('/health/live')).status).toBe(200);
+  });
+
+  it('answers 404 under the path for anything but ready and live', async () => {
+    server = await start();
+    expect((await get('/health/other')).status).toBe(404);
+    expect((await get('/ready')).status).toBe(404);
+  });
+
+  it('answers ready with 503 and logs at error when the report cannot be built', async () => {
+    const error = vi.spyOn(logger, 'error');
+    const broken = {
+      name: 'broken',
+      get status(): string { throw new Error('status unreadable'); },
+    } as unknown as TypedClient<unknown>;
+    server = await start({ clients: [broken] });
+
+    const res = await get('/health/ready');
+    expect(res.status).toBe(503);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await res.json()).toEqual({ status: 'error', ready: false });
+    expect(callsOf(error)).toEqual([[{ err: expect.any(Error) }, 'Health readiness check error']]);
+  });
+
+  it('rejects a checkTimeoutMs of 0 with a TypeError before it listens', async () => {
+    await expect(start({ checkTimeoutMs: 0 })).rejects.toBeInstanceOf(TypeError);
+  });
+});

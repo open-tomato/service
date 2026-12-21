@@ -67,7 +67,8 @@ function warnOnFallback(logger: Logger, pick: PickedPort): void {
  *    re-thrown; in production `process.exit(1)` is called.
  * 4. Apply the standard middleware stack (helmet, cors, body parser, rate-limit, pino-http).
  * 5. Build the {@link ServiceContext} (logger, identity, auth middleware, dep/client accessors).
- * 6. Mount built-in routes (`GET /health`).
+ * 6. Mount built-in routes (`GET /health`, `GET /health/ready`, `GET /health/live`,
+ *    and `/_control/*` when `control` is set).
  * 7. Apply plugins in array order.
  * 8. Call `config.register(app, ctx)` to mount service-specific routes.
  * 9. Attach the error handler as the last middleware.

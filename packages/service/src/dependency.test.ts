@@ -207,3 +207,81 @@ describe('createDependency — invalid transitions', () => {
     expect(dep.status).toBe('stopped');
   });
 });
+
+// ---------------------------------------------------------------------------
+// check and required
+// ---------------------------------------------------------------------------
+
+describe('createDependency — check', () => {
+  it('has no check when none is given', () => {
+    const dep = createDependency({ name: 'test' });
+
+    expect(dep.check).toBeUndefined();
+    expect('check' in dep).toBe(false);
+  });
+
+  it('passes the signal to the given check and resolves with it', async () => {
+    const check = vi.fn<(signal: AbortSignal) => Promise<void>>(async () => {});
+    const dep = createDependency({ name: 'test', check });
+    const controller = new AbortController();
+
+    await expect(dep.check?.(controller.signal)).resolves.toBeUndefined();
+
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(check.mock.calls[0]?.[0]).toBe(controller.signal);
+  });
+
+  it('rejects with the check\'s own error, leaving status as it was', async () => {
+    const fault = new Error('ECONNREFUSED');
+    const dep = createDependency({
+      name: 'test',
+      check: () => Promise.reject(fault),
+    });
+    await dep.start();
+
+    await expect(dep.check?.(new AbortController().signal)).rejects.toBe(fault);
+    expect(dep.status).toBe('running');
+  });
+
+  it('never runs the check on its own through the lifecycle', async () => {
+    const check = vi.fn<(signal: AbortSignal) => Promise<void>>(async () => {});
+    const dep = createDependency({ name: 'test', check });
+
+    await dep.start();
+    await dep.pause?.();
+    await dep.resume?.();
+    await dep.stop();
+
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it('carries the check on a typed dependency too', async () => {
+    const check = vi.fn<(signal: AbortSignal) => Promise<void>>(async () => {});
+    const dep = createDependency({ name: 'db', client: { id: 'stub-1' }, check });
+
+    await dep.check?.(new AbortController().signal);
+
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(dep.client).toEqual({ id: 'stub-1' });
+  });
+});
+
+describe('createDependency — required', () => {
+  it('leaves required unset when none is given', () => {
+    expect(createDependency({ name: 'test' }).required).toBeUndefined();
+  });
+
+  it.each([true, false])('carries required: %s', (required) => {
+    expect(createDependency({ name: 'test', required }).required).toBe(required);
+  });
+
+  it('is read-only on the returned object', () => {
+    const dep = createDependency({ name: 'test', required: true });
+
+    expect(() => {
+      // @ts-expect-error -- required is read-only on Dependency
+      dep.required = false;
+    }).toThrow(TypeError);
+    expect(dep.required).toBe(true);
+  });
+});
