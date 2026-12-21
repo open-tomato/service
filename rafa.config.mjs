@@ -22,6 +22,19 @@ export default [
     board: { project: { number: 8 } },
     roadmap: { issue: 23 },
     loop: { worktreeSetup: 'bun install --frozen-lockfile' },
+    prerequisites: {
+      required: [
+        { tool: 'bun', probe: 'bun --version' },
+        {
+          tool: 'gitleaks',
+          // 8.19 added `gitleaks dir`, which the privacy scan runs. The END
+          // block fails the probe when gitleaks prints nothing, so a missing
+          // binary fails too.
+          probe:
+            'gitleaks version | awk -F. \'{ sub(/^v/, "", $1); ok = ($1 > 8 || ($1 == 8 && $2 >= 19)) } END { exit !ok }\'',
+        },
+      ],
+    },
     tiers: {
       skills: {
         documentation: 'project',
