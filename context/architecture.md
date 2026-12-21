@@ -59,10 +59,13 @@ there passes code that reads them.
   dependencies and clients as providers. A `service-nest` adapter is
   planned after that.
 - **Next.js.** Retry, the circuit breaker, typed clients and the contracts
-  work in route handlers. A route starts its dependencies on first use,
-  since there is no process to start them at boot, and breaker state lives
-  per instance. The edge runtime needs the core free of Node-only modules,
-  which the injected logger and the portability guard provide.
+  work in route handlers. Under the Node runtime, `instrumentation.ts` can
+  start the dependencies at boot, as the example's `register()` does. A
+  route awaits `ensureStarted()` regardless, since a cold function can run a
+  route before `register()` resolves; without the boot start, the first route
+  starts them on first use. Breaker state lives per instance. The edge
+  runtime needs the core free of Node-only modules, which the injected logger
+  and the portability guard provide.
 
 ## Known limits
 

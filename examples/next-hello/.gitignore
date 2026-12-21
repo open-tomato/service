@@ -1,0 +1,6 @@
+# Next.js output, the core's tarballs from scripts/pack-example.ts, the code docs, and the install.
+.next/
+.packs/
+.docs/
+node_modules/
+next-env.d.ts

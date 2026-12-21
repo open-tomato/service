@@ -6,10 +6,10 @@ at the first failure.
 
 | Gate | Command | What it proves |
 |---|---|---|
-| lint | `eslint .` | style and import order across every package, the scripts and the Markdown |
+| lint | `eslint .` | style and import order across every package, the scripts, the Markdown and `examples/next-hello/` (its third-party imports resolve in its own `check-types`) |
 | check-types | `turbo run check-types` and the root `tsc` | strict types under NodeNext, test files included |
 | test | `turbo run test` | each package's vitest suites |
-| test-scripts | `bun test scripts` | the repository scripts, such as the gate runner |
+| test-scripts | `bun test ./scripts` | the repository scripts, such as the gate runner. The `./` makes bun read a path: a bare `scripts` is a filter that also matches `examples/next-hello/scripts/` |
 | build | `turbo run build` | `tsc` emits JS and declarations into each `dist/` |
 | pack | `bun run scripts/pack.ts` | each public package's tarball: real versions over `workspace:^`, `LICENSE` and `NOTICE` equal to the root's, every export target, nothing outside `dist/` |
 | check-node | `node scripts/check-node.mjs` | every public package's built entry imports under real Node |
