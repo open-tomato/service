@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.1 — 2026-12-21, Require express-rate-limit 8.7.6, past a rate-limit bypass advisory
+<!-- rafa:fragments dependabot-52 -->
+
+- service-express: requires express-rate-limit ^8.7.6 (was ^8.7.3), which fixes GHSA-cppf-2hm6-mrvm, where a polluted Object.prototype could turn rate limiting off
+
 ## 2.1.0 — 2026-12-14, Service identity at start-up; Errors config, onError and escalation; Request trail for Express
 <!-- rafa:fragments rafa-28-spec-service-identity-start-service-express rafa-30-spec-errors-config-onerror-service-express rafa-31-spec-request-trail-express-service-express -->
 
