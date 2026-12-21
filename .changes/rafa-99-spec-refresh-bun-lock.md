@@ -1,10 +1,8 @@
 ---
 plan: rafa-99-spec-refresh-bun-lock
-title: Lockfile refresh for the MCP SDK's vulnerable dependencies
+title: Refresh bun.lock to clear the transitive advisories
 level: patch
-package: @open-tomato/service-mcp
 ---
 
-- deps: the lockfile moves hono from 4.13.14 to 4.13.16
-- deps: the lockfile moves @hono/node-server from 2.1.5 to 2.1.6
-- deps: the lockfile moves cross-spawn from 7.0.6 to 7.1.1
+- dependencies: The lockfile now resolves patched releases of hono, @hono/node-server, cross-spawn, vite and semver, clearing 13 of the 16 `bun audit` advisories, every runtime one among them.
+- deps: The MCP SDK's runtime dependencies move to hono 4.13.16, @hono/node-server 2.1.6 and cross-spawn 7.1.1.
