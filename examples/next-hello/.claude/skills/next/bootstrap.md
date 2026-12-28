@@ -648,7 +648,8 @@ export async function ensureStarted(): Promise<void> {
 ```
 
 The eager start, with the `START_MODE` check. Only with an eager start. When
-the database is down at boot, the app comes up unready and keeps trying.
+the database is down at boot, the app comes up unready, and each poll of
+`/health/ready` tries the start again.
 
 <!-- from: instrumentation.ts -->
 ```ts
@@ -664,9 +665,10 @@ export const NODE_RUNTIME = 'nodejs';
  *
  * A failed start does not fail the boot. Next.js would answer 500 on every
  * route until a restart, `/health/live` included, and a restart does not
- * bring a database back. The app comes up unready instead, and the next poll
- * of `/health/ready`, or the next API request, tries the start again. The
- * runtime has logged the failure itself by then.
+ * bring a database back. The app comes up unready instead. No timer retries:
+ * the next poll of `/health/ready`, or the next request to a route that
+ * awaits `ensureStarted()`, tries the start again. The runtime has logged the
+ * failure itself by then.
  *
  * The config and the runtime holder are imported inside the Node branch, so
  * the edge bundle of this file carries neither.

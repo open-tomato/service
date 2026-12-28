@@ -216,16 +216,19 @@ These are the rules the code follows. The Next.js skill carries them too.
   cut off.
 - **The database is down at boot, with an eager start.** `register()` logs
   `eager start failed` and the app comes up: `/health/ready` answers 503 and
-  `/health/live` 200. It turns ready by itself once the database is back, so
-  it needs no restart. A wrong database address looks the same, so read the
-  fault code in the log line above it. A database that hangs instead of
-  refusing the connection holds every route at boot, `/health/live` too,
-  until the driver stops trying to connect after 30 seconds.
-- **A start failed and nothing asks again.** Each poll of `/health/ready`
-  tries the start again, at most once every five seconds, and so does each
-  API request. A try still running reads `starting`, which counts as ready.
-  So a database that hangs instead of refusing the connection answers 200
-  until that try fails.
+  `/health/live` 200. Once the database is back, the next retry turns it
+  ready, with no restart. A wrong database address or password looks the
+  same, so read the fault code in the log line above it. A database that
+  hangs instead of refusing the connection holds every route at boot,
+  `/health/live` too, until the driver stops trying to connect after 30
+  seconds.
+- **A start failed and nothing asks again.** No timer retries it. A poll of
+  `/health/ready` does, at most once every five seconds, and so does a
+  request to a route that awaits `ensureStarted()`, such as
+  `/api/greetings`. A probe on `/health` alone never does, so point the load
+  balancer at `/health/ready`. A try still running reads `starting`, which
+  counts as ready. So a database that hangs instead of refusing the
+  connection answers 200 until that try fails.
 - **The quotes API is down.** The app stays ready, because the core does not
   count a client towards `ready` unless it is marked `required: true`.
 - **Vercel cuts a shutdown at 500 ms.** The Postgres stop gives its pool up

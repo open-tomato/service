@@ -5,7 +5,8 @@
 // (`bun run db:migrate`). The run reads:
 //
 //   DATABASE_URL              the Postgres the example runs on
-//   NEXT_HELLO_PG_CONTAINER   the Docker container that Postgres runs in, stopped mid-run
+//   NEXT_HELLO_PG_CONTAINER   the Docker container that Postgres runs in, stopped and started mid-run,
+//                             so it needs a fixed host port and no `--rm`
 //
 // Every wait has a named timeout; none sleeps on a fixed delay to wait for readiness.
 import type { Subprocess } from 'bun';
