@@ -1,0 +1,79 @@
+import type { Finding } from '../records.js';
+import type { Command, CommandResult, Runner } from '../runner.js';
+
+/** A command and how it ended. */
+export interface Reply {
+  readonly command: Command;
+  readonly result: CommandResult;
+}
+
+const NOT_STARTED = /: could not be started \([^)]*\)\n$/;
+const STOPPED = /: stopped by \w+\n$/;
+const TIMED_OUT = 124;
+const SSH_FAILED = 255;
+/** How Docker's client reports that the `ssh` it opened has failed. */
+const DOCKER_SSH_FAILED = /exited with exit status 255/;
+
+/** A finding that is as it should be. */
+export function ok(name: string, detail: string): Finding {
+  return { name, status: 'ok', detail };
+}
+
+/** A finding that stops a deploy, with what closes it. */
+export function gap(name: string, detail: string, fix: string): Finding {
+  return { name, status: 'gap', detail, fix };
+}
+
+/** A finding that lets a deploy go on, with what clears it. */
+export function warning(name: string, detail: string, fix: string): Finding {
+  return { name, status: 'warning', detail, fix };
+}
+
+/** Runs a command and keeps it beside its result. */
+export async function ask(run: Runner, command: Command): Promise<Reply> {
+  return { command, result: await run(command) };
+}
+
+/**
+ * Why a command did not end by itself, or `undefined` when it did and its exit
+ * code is an answer. Quotes no output.
+ *
+ * @param reply - The command and its result.
+ * @param asked - Who was to answer, such as `the host`.
+ */
+export function cutShort({ command, result: { exitCode, stderr } }: Reply, asked: string): string | undefined {
+  if (exitCode === 0) return undefined;
+  if (NOT_STARTED.test(stderr)) return `${command.program} could not be started on this machine`;
+  if (STOPPED.test(stderr)) return `${command.program} was stopped before it answered`;
+  return exitCode === TIMED_OUT
+    ? `${asked} did not answer in time`
+    : undefined;
+}
+
+/**
+ * Why a command got no answer from the host, or `undefined` when the host was
+ * reached and a failure is its answer. Quotes no output: it can name the host.
+ */
+export function unanswered(reply: Reply): string | undefined {
+  const { exitCode, stderr } = reply.result;
+  if (exitCode === 0) return undefined;
+  return cutShort(reply, 'the host') ?? (exitCode === SSH_FAILED || DOCKER_SSH_FAILED.test(stderr)
+    ? 'the ssh connection to the host failed'
+    : undefined);
+}
+
+/**
+ * The gap of a check that got no answer from the host.
+ *
+ * @param name - The finding's name.
+ * @param unchecked - What could not be checked.
+ * @param reason - Why, from {@link unanswered}.
+ * @param sshHost - The host's ssh alias.
+ */
+export function unreachable(name: string, unchecked: string, reason: string, sshHost: string): Finding {
+  return gap(
+    name,
+    `${unchecked} could not be checked: ${reason}`,
+    `run "ssh ${sshHost}" on this machine and repair what it reports: it has to log in without a prompt`,
+  );
+}

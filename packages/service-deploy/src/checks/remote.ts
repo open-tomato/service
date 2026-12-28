@@ -1,8 +1,11 @@
 import type { DeployInput } from '../input.js';
 import type { Finding } from '../records.js';
-import type { Command, CommandResult, Runner } from '../runner.js';
+import type { CommandResult, Runner } from '../runner.js';
+import type { Reply } from './reply.js';
 
 import { dockerCommand, QUICK_TIMEOUT_MS, sftpListCommand, sshCommand } from '../commands.js';
+
+import { ask, gap, ok, unanswered, unreachable, warning } from './reply.js';
 
 /** The part of the checked input the host is checked against. */
 export type RemoteInput = Pick<DeployInput, 'appId' | 'sshHost' | 'root' | 'proxyNetwork'>;
@@ -17,21 +20,8 @@ export interface ListedEntry {
 
 type Listing = ReadonlyMap<string, ListedEntry>;
 
-/** A command and how it ended. */
-interface Reply {
-  readonly command: Command;
-  readonly result: CommandResult;
-}
-
 /** The uid an app runs as in its container. */
 const APP_UID = '1000';
-
-const NOT_STARTED = /: could not be started \([^)]*\)\n$/;
-const STOPPED = /: stopped by \w+\n$/;
-const TIMED_OUT = 124;
-const SSH_FAILED = 255;
-/** How Docker's client reports that the `ssh` it opened has failed. */
-const DOCKER_SSH_FAILED = /exited with exit status 255/;
 
 const NO_SUCH_NETWORK = /No such network|network \S+ not found/;
 const NO_SUCH_FOLDER = /^Can't ls: .* not found/m;
@@ -43,43 +33,9 @@ const LISTED = /^([a-z-][rwxsStT-]{9})\S*\s+\S+\s+(\S+)\s/;
 const GC_SIZES = ['defaultKeepStorage', 'defaultReservedSpace', 'defaultMaxUsedSpace'] as const;
 const GC_RULE_SIZES = ['keepStorage', 'reservedSpace', 'maxUsedSpace'] as const;
 
-function ok(name: string, detail: string): Finding {
-  return { name, status: 'ok', detail };
-}
-
-function gap(name: string, detail: string, fix: string): Finding {
-  return { name, status: 'gap', detail, fix };
-}
-
-function warning(name: string, detail: string, fix: string): Finding {
-  return { name, status: 'warning', detail, fix };
-}
-
-/**
- * Why a command got no answer from the host, or `undefined` when the host was
- * reached and a failure is its answer. Quotes no output: it can name the host.
- */
-function unanswered({ command, result: { exitCode, stderr } }: Reply): string | undefined {
-  if (exitCode === 0) return undefined;
-  if (NOT_STARTED.test(stderr)) return `${command.program} could not be started on this machine`;
-  if (STOPPED.test(stderr)) return `${command.program} was stopped before it answered`;
-  if (exitCode === TIMED_OUT) return 'the host did not answer in time';
-  return exitCode === SSH_FAILED || DOCKER_SSH_FAILED.test(stderr)
-    ? 'the ssh connection to the host failed'
-    : undefined;
-}
-
-function unreachable(name: string, unchecked: string, reason: string, { sshHost }: RemoteInput): Finding {
-  return gap(
-    name,
-    `${unchecked} could not be checked: ${reason}`,
-    `run "ssh ${sshHost}" on this machine and repair what it reports: it has to log in without a prompt`,
-  );
-}
-
 function checkDocker(reply: Reply, input: RemoteInput): Finding {
   const reason = unanswered(reply);
-  if (reason) return unreachable('docker', 'Docker on the host', reason, input);
+  if (reason) return unreachable('docker', 'Docker on the host', reason, input.sshHost);
   return reply.result.exitCode === 0
     ? ok('docker', 'Docker on the host answers')
     : gap(
@@ -91,7 +47,7 @@ function checkDocker(reply: Reply, input: RemoteInput): Finding {
 
 function checkCompose(reply: Reply, input: RemoteInput): Finding {
   const reason = unanswered(reply);
-  if (reason) return unreachable('compose', 'Docker Compose on the host', reason, input);
+  if (reason) return unreachable('compose', 'Docker Compose on the host', reason, input.sshHost);
   return reply.result.exitCode === 0
     ? ok('compose', 'the host has Docker Compose')
     : gap(
@@ -105,7 +61,7 @@ function checkProxyNetwork(reply: Reply, input: RemoteInput): Finding {
   const name = 'proxy-network';
   const { proxyNetwork } = input;
   const reason = unanswered(reply);
-  if (reason) return unreachable(name, 'the proxy network', reason, input);
+  if (reason) return unreachable(name, 'the proxy network', reason, input.sshHost);
 
   const { exitCode, stdout, stderr } = reply.result;
   // Docker also finds a network by the start of its ID, so the name it answers with is compared.
@@ -221,7 +177,7 @@ function checkData(folder: string, listing: Listing, account: Reply): Finding {
 function checkFolder(reply: Reply, account: Reply, input: RemoteInput, folder: string): readonly Finding[] {
   const name = 'app-folder';
   const reason = unanswered(reply);
-  if (reason) return [unreachable(name, 'the app\'s folder and the files in it', reason, input)];
+  if (reason) return [unreachable(name, 'the app\'s folder and the files in it', reason, input.sshHost)];
 
   const { exitCode, stdout, stderr } = reply.result;
   const missing = exitCode !== 0 && NO_SUCH_FOLDER.test(stderr);
@@ -276,7 +232,7 @@ function checkBuildCache(reply: Reply, input: RemoteInput): Finding {
   const name = 'build-cache';
   const fix = 'set "builder": { "gc": { "enabled": true, "defaultKeepStorage": "20GB" } } in /etc/docker/daemon.json on the host, with a size that fits its disk, and restart Docker';
   const reason = unanswered(reply);
-  if (reason) return unreachable(name, 'the build cache\'s size limit', reason, input);
+  if (reason) return unreachable(name, 'the build cache\'s size limit', reason, input.sshHost);
   if (reply.result.exitCode !== 0) {
     return warning(name, 'the host\'s /etc/docker/daemon.json is missing or could not be read, so no build cache size is known', fix);
   }
@@ -310,15 +266,14 @@ export async function checkRemote(run: Runner, input: RemoteInput): Promise<read
   const { appId, sshHost, root, proxyNetwork } = input;
   const folder = `${root}/${appId}`;
   const onHost = { sshHost, timeoutMs: QUICK_TIMEOUT_MS };
-  const ask = async (command: Command): Promise<Reply> => ({ command, result: await run(command) });
 
   const [docker, network, compose, account, daemon, listing] = await Promise.all([
-    ask(dockerCommand(['version', '--format', '{{.Server.Version}}'], onHost)),
-    ask(dockerCommand(['network', 'inspect', '--format', '{{.Name}}', proxyNetwork], onHost)),
-    ask(sshCommand(sshHost, 'composeVersion')),
-    ask(sshCommand(sshHost, 'appAccount')),
-    ask(sshCommand(sshHost, 'daemonConfig')),
-    ask(sftpListCommand(sshHost, folder)),
+    ask(run, dockerCommand(['version', '--format', '{{.Server.Version}}'], onHost)),
+    ask(run, dockerCommand(['network', 'inspect', '--format', '{{.Name}}', proxyNetwork], onHost)),
+    ask(run, sshCommand(sshHost, 'composeVersion')),
+    ask(run, sshCommand(sshHost, 'appAccount')),
+    ask(run, sshCommand(sshHost, 'daemonConfig')),
+    ask(run, sftpListCommand(sshHost, folder)),
   ]);
 
   return [
