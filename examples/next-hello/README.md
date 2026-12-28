@@ -45,7 +45,8 @@ module copy finds the same runtime.
    below.
 2. **A database pool started at boot.** Use an eager start: `register()` in
    `instrumentation.ts` awaits `ensureStarted()`, so the pool is up before
-   the first request. This is the default, `START_MODE=eager`.
+   the first request. This is the default, `START_MODE=eager`. If the
+   database is down at boot, the app still comes up, unready.
 3. **A self-hosted app behind a probe or a load balancer.** Point the load
    balancer or the monitor at `GET /health/ready`. It answers 503 while the
    database is down and 200 once it is back, so traffic stops and returns
@@ -213,15 +214,18 @@ These are the rules the code follows. The Next.js skill carries them too.
 - **Every connection in the pool is busy.** The check waits two seconds for a
   free one, then fails, so `/health/ready` answers 503. No request's query is
   cut off.
-- **A lazy start failed and nothing asks again.** Each poll of
-  `/health/ready` tries the start again, at most once every five seconds. A
-  try still running reads `starting`, which counts as ready. So a database
-  that hangs instead of refusing the connection answers 200 until that try
-  fails.
-- **An eager start fails at boot.** `register()` throws, and Next.js then
-  answers 500 on every route, the three health routes included. The process
-  does not exit and does not recover when the database returns, so it needs
-  a restart. A `/health/live` that is not 200 is the sign.
+- **The database is down at boot, with an eager start.** `register()` logs
+  `eager start failed` and the app comes up: `/health/ready` answers 503 and
+  `/health/live` 200. It turns ready by itself once the database is back, so
+  it needs no restart. A wrong database address looks the same, so read the
+  fault code in the log line above it. A database that hangs instead of
+  refusing the connection holds every route at boot, `/health/live` too,
+  until the driver stops trying to connect after 30 seconds.
+- **A start failed and nothing asks again.** Each poll of `/health/ready`
+  tries the start again, at most once every five seconds, and so does each
+  API request. A try still running reads `starting`, which counts as ready.
+  So a database that hangs instead of refusing the connection answers 200
+  until that try fails.
 - **The quotes API is down.** The app stays ready, because the core does not
   count a client towards `ready` unless it is marked `required: true`.
 - **Vercel cuts a shutdown at 500 ms.** The Postgres stop gives its pool up
@@ -231,7 +235,8 @@ These are the rules the code follows. The Next.js skill carries them too.
   envelope's error helper rethrows it when `errors.throwOnError` escalates it.
 - **A bad or missing env key throws from `register()` in either mode.** The
   config is read before the start mode is checked, so a lazy service fails
-  its `ConfigError` at boot too, not on the first request.
+  its `ConfigError` at boot too, not on the first request. Next.js then
+  answers 500 on every route until it is restarted with the env fixed.
 
 ## Deploy notes
 
