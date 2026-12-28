@@ -30,10 +30,14 @@ Two more options, both optional, are left for a health runner to read:
   that never use it. Mark only an essential peer `required: true`, and give
   that client a check, so its readiness does not flap at every half-open.
 
-Each is served from the `Dependency` surface only when given; a client
-given neither forwards the two names to the wrapped client, as on 2.x. A
-given `check` is served before a `check` method of the wrapped client. An
-assignment to `required` on the client never changes what it reads.
+Both names always belong to the `Dependency` surface. Left out of the
+options, each reads `undefined`, even when the wrapped client has a member
+of that name: an SDK's own `check` may mean anything, so a health runner
+must never call it by accident. `TypedClient<T>` still types the SDK's
+`check` as present, so call that method on the SDK itself, not on the
+client. To probe through it, say so in the options:
+`check: async () => { await sdk.check(); }`. An assignment to `required`
+on the client never changes what it reads.
 
 Two services that mark each other required, each checking the other's
 ready route, never come back after an outage: avoid a cycle of required
@@ -68,4 +72,6 @@ the signal reaching the given check and not the SDK, a check running once
 while the breaker is open, a rejecting check leaving the status as it was,
 and a given check served before the SDK's own. For `required` it covers
 unset, `true` and `false`, an assignment that changes nothing, and the
-option types.
+option types. Over an SDK with its own `check` and `required` it covers
+both names reading from the options alone, a health run that never calls
+the SDK's `check`, and a given check that calls it on purpose.

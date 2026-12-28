@@ -91,10 +91,9 @@ adapters own that choice.
 
 ## A client's own check
 
-`createHttpClient` serves `check` from its `Dependency` surface only when
-its options set one. A client without one forwards the name `check` to the
-wrapped SDK, so an SDK with its own `check` method is called by the runner
-through the retry and the breaker, with the signal as its argument.
+`createHttpClient` serves `check` from its options alone. A client given
+none reads `check` as `undefined`, so the runner never calls a `check`
+method the wrapped SDK happens to have, and the entry reads its own status.
 
 ## Usage
 

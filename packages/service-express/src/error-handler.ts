@@ -40,8 +40,8 @@ export interface ErrorHandlerOptions {
  * An absorbed error is answered with the formatted status and body. An
  * escalated one (`errors.throwOnError: true`) goes to `next` as the same
  * object, for the host app's own error middleware. Once the response has
- * started, the error goes to `next` with no line, and Express closes the
- * connection.
+ * started, the error is reported the same way, no body is sent, and it goes to
+ * `next`, so Express closes the connection.
  *
  * @param logger - The service logger.
  * @param formatOrOptions - A formatter, as `formatError`; or the service's
@@ -56,10 +56,6 @@ export function createErrorHandler(
     : formatOrOptions ?? {};
   const { errors, formatError, identity } = options;
   return (err, req, res, next) => {
-    if (res.headersSent) {
-      next(err);
-      return;
-    }
     // `req.id` is pino-http's, set by `createService`; a bare app may not have it.
     const traceId: unknown = (req as { id?: unknown }).id;
     const outcome = reportError(err, {
@@ -83,6 +79,11 @@ export function createErrorHandler(
     });
     if (outcome.kind === 'escalated') {
       next(outcome.error);
+      return;
+    }
+    // The status line is already out, so no body can be sent: Express closes the connection.
+    if (res.headersSent) {
+      next(err);
       return;
     }
     res.status(outcome.response.status).json(outcome.response.body);

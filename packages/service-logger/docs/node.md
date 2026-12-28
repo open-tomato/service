@@ -123,7 +123,8 @@ own logger, unwrapped. A malformed filter throws the `TypeError`
 The wrapper's `level` reads and writes pino's own, and its `child` binds
 the filtered bindings on pino's child and wraps that child the same way, so
 a child keeps a settable `level` of its own. A child made by a scope with
-its own filter is the core's wrapper, which has no `level`.
+its own filter is the core's wrapper, whose `level` reads and writes that
+pino child's too.
 
 `withFilter` passes a live `Error` through untouched, so the root filter's
 rules also run inside the `err` serializer: after `serializeError` has set

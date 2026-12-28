@@ -50,7 +50,9 @@ it was given.
 stacked on any rules its parent applies; a child can only add rules and
 narrow an allow list, never undo one. With two arguments, or with a filter
 that holds no rules and no allow list, they return the plain child, exactly
-as before.
+as before. The wrapped child keeps the plain child's `level`: reading it
+gives the child's current one, and setting it sets the child's, where the
+child has one (`log-filter.md`).
 
 ```ts
 import { createConsoleLogger, scoped } from '@open-tomato/service';
@@ -94,7 +96,9 @@ that the constants name the fields `traceId`, `domain`, `scope`, `entryAt` and
 `inDomain` with two arguments, or with an empty filter, return the very child
 `child` returned; through the console logger, that a scope's filter changes
 its own records and not its parent's, and that an allow list on a child
-cannot undo its parent's `redact`. For `createConsoleLogger`'s `filter` it
+cannot undo its parent's `redact`. Over a stub whose child has a `level`, it
+checks that a filtered `scoped` and `inDomain` logger reads that level,
+follows a later change of it, and writes a set one through. For `createConsoleLogger`'s `filter` it
 checks that a live `err` reaches the sink as the same object whatever the
 rules name, that an empty filter wraps nothing, that the bindings, the
 fields and the message are filtered, and that a malformed filter throws a

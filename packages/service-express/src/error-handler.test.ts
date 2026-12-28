@@ -66,20 +66,50 @@ function capturePino(): { logger: Logger; records: () => Record<string, unknown>
 }
 
 describe('createErrorHandler', () => {
-  it('hands the error to Express once the response has started, writing no line', () => {
+  it('reports an error once and hands it to Express when the response has started, sending no body', () => {
     const logger = spyLogger();
+    const onError = vi.fn();
     const next = vi.fn();
     const status = vi.fn();
-    const res = { headersSent: true, status } as unknown as Response;
+    const json = vi.fn();
+    const req = { method: 'GET', path: '/orders' } as Request;
+    const res = { headersSent: true, status, json } as unknown as Response;
     const failure = new Error('late');
 
-    createErrorHandler(logger)(failure, {} as Request, res, next);
+    createErrorHandler(logger, { errors: { onError } })(failure, req, res, next);
 
     expect(next).toHaveBeenCalledTimes(1);
-    expect(next).toHaveBeenCalledWith(failure);
+    expect(next.mock.calls[0]?.[0]).toBe(failure);
     expect(status).not.toHaveBeenCalled();
+    expect(json).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(logger.error).toHaveBeenCalledTimes(1);
+    expect(logger.error).toHaveBeenCalledWith(
+      { err: failure, status: 500, code: 'INTERNAL_ERROR' },
+      'An unexpected error occurred',
+    );
     expect(logger.info).not.toHaveBeenCalled();
     expect(logger.warn).not.toHaveBeenCalled();
+    expect(isEscalated(failure)).toBe(false);
+  });
+
+  it('marks an error escalated after the response has started, with one line', () => {
+    const logger = spyLogger();
+    const next = vi.fn();
+    const req = { method: 'GET', path: '/orders' } as Request;
+    const res = { headersSent: true } as Response;
+    const failure = new Error('late');
+
+    createErrorHandler(logger, { errors: { throwOnError: true } })(failure, req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(next.mock.calls[0]?.[0]).toBe(failure);
+    expect(isEscalated(failure)).toBe(true);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      { err: failure, status: 500, code: 'INTERNAL_ERROR' },
+      'escalating as configured',
+    );
     expect(logger.error).not.toHaveBeenCalled();
   });
 

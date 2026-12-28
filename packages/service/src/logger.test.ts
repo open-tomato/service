@@ -390,6 +390,51 @@ describe('inDomain', () => {
   });
 });
 
+/** A logger whose `child` returns `inner`, a logger with a settable `level`, as pino's is. */
+function levelledStub(level: string) {
+  const inner = { level } as unknown as Logger & { level: string };
+  return { logger: childStub(inner).logger, inner };
+}
+
+describe.each([
+  ['scoped', scoped, 'charge'],
+  ['inDomain', inDomain, 'Users'],
+] as const)('the level of a logger from %s with a filter', (_name, bind, name) => {
+  const filter = { rules: [{ path: 'headers.authorization', action: 'redact' }] } as const;
+
+  /** The filtered logger over `logger`, typed with the `level` the core's `Logger` leaves out. */
+  function filteredOver(logger: Logger) {
+    return bind(logger, name, { filter }) as Logger & { level?: string };
+  }
+
+  it('reads the inner logger\'s level', () => {
+    const { logger, inner } = levelledStub('warn');
+    const log = filteredOver(logger);
+
+    expect(log).not.toBe(inner);
+    expect(log.level).toBe('warn');
+  });
+
+  it('follows a later change of the inner logger\'s level', () => {
+    const { logger, inner } = levelledStub('warn');
+    const log = filteredOver(logger);
+
+    inner.level = 'debug';
+
+    expect(log.level).toBe('debug');
+  });
+
+  it('writes a set level through to the inner logger', () => {
+    const { logger, inner } = levelledStub('warn');
+    const log = filteredOver(logger);
+
+    log.level = 'error';
+
+    expect(inner.level).toBe('error');
+    expect(log.level).toBe('error');
+  });
+});
+
 describe('isTraceId', () => {
   it('holds the documented pattern', () => {
     expect(TRACE_ID_PATTERN.source).toBe('^[A-Za-z0-9._:-]{1,64}$');
