@@ -3,6 +3,7 @@ import type { HttpClientOpts } from './types.js';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import { CircuitOpenError } from './circuit-breaker.js';
+import { createHealthCheck } from './health-check.js';
 import { createHttpClient } from './http-client.js';
 
 // ---------------------------------------------------------------------------
@@ -340,5 +341,56 @@ describe('createHttpClient — required', () => {
     expectTypeOf<HttpClientOpts['required']>().toEqualTypeOf<boolean | undefined>();
     expectTypeOf<HttpClientOpts['check']>()
       .toEqualTypeOf<((signal: AbortSignal) => Promise<void>) | undefined>();
+  });
+});
+
+/** An SDK that carries `check` and `required` members of its own. */
+class SdkWithCheck {
+  check = vi.fn(async (): Promise<string> => 'sdk');
+  readonly required = true;
+}
+
+describe('createHttpClient — over an SDK with its own check and required', () => {
+  it('reads check as undefined when no check is given', () => {
+    const client = createHttpClient(new SdkWithCheck(), { name: 'fake' });
+
+    expect(client.check).toBeUndefined();
+  });
+
+  it('is never probed through the SDK by a health run', async () => {
+    const sdk = new SdkWithCheck();
+    const client = createHttpClient(sdk, { name: 'fake' });
+    const runner = createHealthCheck([{ kind: 'client', target: client }], { cacheMs: 0 });
+
+    const entries = await runner.run();
+
+    expect(sdk.check).not.toHaveBeenCalled();
+    expect(entries).toEqual([{ name: 'fake', status: 'running', required: false }]);
+  });
+
+  it('reaches the SDK check through a given check that calls it', async () => {
+    const sdk = new SdkWithCheck();
+    const client = createHttpClient(sdk, {
+      name: 'fake',
+      async check() {
+        await sdk.check();
+      },
+    });
+    const runner = createHealthCheck([{ kind: 'client', target: client }], { cacheMs: 0 });
+
+    await runner.run();
+
+    expect(sdk.check).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['no check', {}],
+    ['a check', { check: async (): Promise<void> => {} }],
+  ])('serves required from its options and never from the SDK, given %s', (_given, opts) => {
+    const unset = createHttpClient(new SdkWithCheck(), { name: 'fake', ...opts });
+    const given = createHttpClient(new SdkWithCheck(), { name: 'fake', required: false, ...opts });
+
+    expect(unset.required).toBeUndefined();
+    expect(given.required).toBe(false);
   });
 });
