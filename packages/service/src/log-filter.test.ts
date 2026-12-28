@@ -595,6 +595,26 @@ describe('withFilter', () => {
     // truncate then mask: 'abc…' then '…c…'; the child's mask first would give '…ef'.
     expect(recording.calls[0]?.args).toEqual([{ note: '…c…' }]);
   });
+
+  it('ignores a level set over a logger that has none, and reads undefined', () => {
+    const logger = recordingLogger(newRecording());
+    const log = withFilter(logger, { rules: [bearerRule] }) as Logger & { level?: string };
+
+    log.level = 'debug';
+
+    expect(log.level).toBeUndefined();
+    expect('level' in logger).toBe(false);
+  });
+
+  it('throws what the inner logger throws when its level cannot be set', () => {
+    const logger = Object.freeze({ ...recordingLogger(newRecording()), level: 'warn' });
+    const log = withFilter(logger, { rules: [bearerRule] }) as Logger & { level?: string };
+
+    expect(() => {
+      log.level = 'debug';
+    }).toThrow(TypeError);
+    expect(log.level).toBe('warn');
+  });
 });
 
 describe('explainFilter', () => {

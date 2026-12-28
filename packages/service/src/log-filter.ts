@@ -398,8 +398,14 @@ interface FilteredLogger {
 /** The wrappers {@link withFilter} made, so a wrapper given to it again stacks rather than nests. */
 const filteredLoggers = new WeakMap<Logger, FilteredLogger>();
 
-/** Wraps `inner` so each call, and each child's bindings, pass through `filter`. */
-function wrapLogger(inner: Logger, filter: CompiledFilter): Logger {
+/** A {@link Logger} that may carry a `level`, as pino's does; the core's interface declares none. */
+type LevelledLogger = Logger & { level?: unknown };
+
+/**
+ * Wraps `inner` so each call, and each child's bindings, pass through `filter`, and so `level`
+ * reads and writes `inner`'s own.
+ */
+function wrapLogger(inner: LevelledLogger, filter: CompiledFilter): Logger {
   const methodFor = (level: LevelMethod) => (objOrMsg: object | string, msg?: string): void => {
     if (typeof objOrMsg === 'string') {
       inner[level](applyToMessage(filter, objOrMsg));
@@ -417,6 +423,12 @@ function wrapLogger(inner: Logger, filter: CompiledFilter): Logger {
       inner.child(Object.freeze(applyFilter(filter, bindings))),
       filter,
     ),
+    get level(): unknown {
+      return inner.level;
+    },
+    set level(value: unknown) {
+      if ('level' in inner) inner.level = value;
+    },
   } as unknown as Logger;
   filteredLoggers.set(wrapper, { inner, filter });
   return wrapper;
@@ -437,7 +449,12 @@ function wrapLogger(inner: Logger, filter: CompiledFilter): Logger {
  * and a child can never undo them. A filter with no rules and no allow list returns `logger`
  * itself, so a scope without rules costs nothing.
  *
- * It uses only the {@link Logger} interface, so it works the same over the console logger and pino.
+ * The wrapper's `level` reads and writes `logger`'s own. Over a logger with no `level`, such as
+ * the console logger, it reads `undefined` and setting it does nothing; where `logger` refuses the
+ * value, setting it throws what `logger` throws.
+ *
+ * Beyond `level` it uses only the {@link Logger} interface, so it works the same over the console
+ * logger and pino.
  * Fields `logger` bound before it was wrapped are not filtered by it.
  *
  * @param logger - The logger to write through.

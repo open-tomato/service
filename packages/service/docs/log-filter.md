@@ -102,6 +102,15 @@ the object with `applyFilter` and the message with `applyToMessage`. An
 and no allow list returns `logger` itself, so an empty filter costs nothing.
 Fields that `logger` bound before it was wrapped are not filtered.
 
+The wrapper's `level` is an accessor over the logger it wraps, not a copy:
+reading it gives that logger's current `level`, and setting it sets the
+level there. The core's `Logger` interface declares no `level`, but pino and
+`service-logger` have one, and code that reads it must not lose it because a
+scope added a filter. Over a logger with no `level`, such as the console
+logger, it reads `undefined`, and setting it does nothing rather than add a
+property that changes no output. When the wrapped logger refuses the value,
+its error is thrown.
+
 ## Explaining a filter
 
 `explainFilter(filter, sample)` runs the rules over a sample record and
@@ -144,8 +153,9 @@ and each action; the allow list and the reserved fields; stacking, with
 the allow lists intersected; the copy's own keys, `__proto__`, circular
 and deep values, and a live `Error`; `withFilter` over a recording
 `Logger` stub, with the call's object and message filtered, the input
-left unchanged, and a child's bindings filtered once; and `explainFilter`,
-including a misspelled path reported as unmatched.
+left unchanged, a child's bindings filtered once, a `level` set over a
+logger that has none ignored, and one set over a frozen logger throwing;
+and `explainFilter`, including a misspelled path reported as unmatched.
 
 `src/log-filter.integration.test.ts` runs the same rules through
 `createConsoleLogger` into a recording sink. It checks a `Bearer` token in
