@@ -20,9 +20,11 @@ export const dynamic = 'force-dynamic';
  * the start turns it 503 until the database is back. Before the first start it
  * answers 200 and starts nothing, so a lazy start's first request gets through.
  *
- * After a failed start, the poll tries the start again. A try still running
- * reads `starting`, which the core counts as ready, so a database that hangs
- * instead of refusing answers 200 until that try fails.
+ * After a failed lazy start, the poll tries the start again. A try still
+ * running reads `starting`, which the core counts as ready, so a database that
+ * hangs instead of refusing answers 200 until that try fails. A failed eager
+ * start is not retried: once `register()` throws, Next.js answers 500 on every
+ * route until the process restarts.
  *
  * @throws `ConfigError` naming the bad env keys, which Next.js answers with 500.
  */

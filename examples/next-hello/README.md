@@ -213,10 +213,15 @@ These are the rules the code follows. The Next.js skill carries them too.
 - **Every connection in the pool is busy.** The check waits two seconds for a
   free one, then fails, so `/health/ready` answers 503. No request's query is
   cut off.
-- **A start failed and nothing asks again.** Each poll of `/health/ready`
-  tries the start again, at most once every five seconds. A try still running
-  reads `starting`, which counts as ready. So a database that hangs instead
-  of refusing the connection answers 200 until that try fails.
+- **A lazy start failed and nothing asks again.** Each poll of
+  `/health/ready` tries the start again, at most once every five seconds. A
+  try still running reads `starting`, which counts as ready. So a database
+  that hangs instead of refusing the connection answers 200 until that try
+  fails.
+- **An eager start fails at boot.** `register()` throws, and Next.js then
+  answers 500 on every route, the three health routes included. The process
+  does not exit and does not recover when the database returns, so it needs
+  a restart. A `/health/live` that is not 200 is the sign.
 - **The quotes API is down.** The app stays ready, because the core does not
   count a client towards `ready` unless it is marked `required: true`.
 - **Vercel cuts a shutdown at 500 ms.** The Postgres stop gives its pool up

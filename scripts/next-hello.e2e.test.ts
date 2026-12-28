@@ -330,6 +330,9 @@ describe.skipIf(notice !== undefined)('next-hello end to end', () => {
   test('turns unready when Postgres stops after the start, and stays live', async () => {
     const running = await startApp({ ...baseEnv(), START_MODE: 'eager' });
     apps.push(running);
+    // `next start` prints its ready line before register() has settled; the first answer waits for it.
+    // `/health` runs no check, so the ready route below cannot answer from a cached one.
+    expect((await getJson(running, '/health')).body).toMatchObject({ status: 'ok' });
     await stopContainer(requireEnv('NEXT_HELLO_PG_CONTAINER'));
 
     const ready = await getJson(running, '/health/ready');
@@ -340,7 +343,7 @@ describe.skipIf(notice !== undefined)('next-hello end to end', () => {
     expect(ready.body).toMatchObject({ ready: false, dependencies: { postgres: 'error' } });
     expect(live).toEqual({ status: 200, body: { live: true } });
     expect(health.status).toBe(200);
-    expect(running.log.lines.join('\n')).toContain('postgres check failed: ');
+    await running.log.waitFor(/postgres check failed: /, 'the failed check reaching the log', REQUEST_TIMEOUT_MS);
     await terminate(running);
   }, TEST_TIMEOUT_MS);
 
