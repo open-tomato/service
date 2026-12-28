@@ -287,6 +287,15 @@ describe.skipIf(notice !== undefined)('next-hello end to end', () => {
     expect(body).toMatchObject({ status: 'ok' });
   }, TEST_TIMEOUT_MS);
 
+  test('answers ready and live 200 once started', async () => {
+    const ready = await getJson(first, '/health/ready');
+    const live = await getJson(first, '/health/live');
+
+    expect(ready.status).toBe(200);
+    expect(ready.body).toMatchObject({ status: 'ok', ready: true, dependencies: { postgres: 'running' } });
+    expect(live).toEqual({ status: 200, body: { live: true } });
+  }, TEST_TIMEOUT_MS);
+
   test('answers the seeded row at /api/greetings', async () => {
     const { status, body } = await getJson(first, '/api/greetings');
 
@@ -318,6 +327,26 @@ describe.skipIf(notice !== undefined)('next-hello end to end', () => {
     expect(await exitCode).toBe(SIGTERM_EXIT_CODE);
   }, TEST_TIMEOUT_MS);
 
+  test('turns unready when Postgres stops after the start, and stays live', async () => {
+    const running = await startApp({ ...baseEnv(), START_MODE: 'eager' });
+    apps.push(running);
+    // `next start` prints its ready line before register() has settled; the first answer waits for it.
+    // `/health` runs no check, so the ready route below cannot answer from a cached one.
+    expect((await getJson(running, '/health')).body).toMatchObject({ status: 'ok' });
+    await stopContainer(requireEnv('NEXT_HELLO_PG_CONTAINER'));
+
+    const ready = await getJson(running, '/health/ready');
+    const live = await getJson(running, '/health/live');
+    const health = await getJson(running, '/health');
+
+    expect(ready.status).toBe(503);
+    expect(ready.body).toMatchObject({ ready: false, dependencies: { postgres: 'error' } });
+    expect(live).toEqual({ status: 200, body: { live: true } });
+    expect(health.status).toBe(200);
+    await running.log.waitFor(/postgres check failed: /, 'the failed check reaching the log', REQUEST_TIMEOUT_MS);
+    await terminate(running);
+  }, TEST_TIMEOUT_MS);
+
   test('answers the failure envelope and health 503 with Postgres stopped, started lazy', async () => {
     await stopContainer(requireEnv('NEXT_HELLO_PG_CONTAINER'));
     const lazy = await startApp({ ...baseEnv(), START_MODE: 'lazy' });
@@ -325,12 +354,14 @@ describe.skipIf(notice !== undefined)('next-hello end to end', () => {
 
     const greetings = await fetch(`${lazy.url}/api/greetings`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     const health = await getJson(lazy, '/health');
+    const ready = await getJson(lazy, '/health/ready');
 
     expect(greetings.status).toBe(500);
     const envelope: unknown = await greetings.json();
     expect(envelope).toMatchObject({ success: false, error: { name: expect.any(String), message: expect.any(String) } });
     expect(JSON.stringify(envelope)).not.toContain(requireEnv('DATABASE_URL'));
     expect(health.status).toBe(503);
+    expect(ready.status).toBe(503);
     await terminate(lazy);
   }, TEST_TIMEOUT_MS);
 

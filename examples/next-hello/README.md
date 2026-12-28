@@ -2,8 +2,8 @@
 
 The recipe for a Next.js 16 app on `@open-tomato/service`. It is a hello
 world: one database-backed route, one route that calls an HTTP API with
-retry and a breaker, a health route, and an API document that reads the same
-as an Express service's. Every file the recipe names is in this directory,
+retry and a breaker, three health routes, and an API document that reads the
+same as an Express service's. Every file the recipe names is in this directory,
 under the path it gives.
 
 The Next.js runtime this recipe targets is Node only. Nothing here runs on
@@ -16,7 +16,9 @@ The core's three primary parts, which are the same for every framework:
 - **The logger.** `src/service/logger.ts` writes JSON records on a pipe and a
   drawn line at a terminal, named after the service.
 - **The health checks.** `app/health/route.ts` answers the core's report, with
-  the HTTP status the core maps its `status` to.
+  the HTTP status the core maps its `status` to. `ready/` beside it runs the
+  dependencies' checks and says whether to send traffic, and `live/` says the
+  process answers.
 - **The database.** `src/service/postgres.ts` is a dependency with a
   lifecycle: a pool opened on start, checked with `select 1`, ended on stop.
 
@@ -44,9 +46,11 @@ module copy finds the same runtime.
 2. **A database pool started at boot.** Use an eager start: `register()` in
    `instrumentation.ts` awaits `ensureStarted()`, so the pool is up before
    the first request. This is the default, `START_MODE=eager`.
-3. **A self-hosted app behind a probe or a load balancer.** Use the health
-   route. `GET /health` answers the core's report with `Cache-Control:
-   no-store`, and its status code is the one a probe reads.
+3. **A self-hosted app behind a probe or a load balancer.** Point the load
+   balancer or the monitor at `GET /health/ready`. It answers 503 while the
+   database is down and 200 once it is back, so traffic stops and returns
+   with no restart. Point whatever restarts a hung process at `GET
+   /health/live`.
 4. **A Next.js service beside the Express services.** The same database rules,
    log fields, envelope and API docs, so a reader of `/api/docs` cannot tell
    which framework answers. The envelope and the operations list in
@@ -75,6 +79,7 @@ Paths are relative to `examples/next-hello/`.
 | `src/api/` | the envelope, the contracts, the operations list and the API document |
 | `instrumentation.ts` | `register()`, the eager start |
 | `app/health/route.ts` | `GET /health` |
+| `app/health/ready/route.ts`, `app/health/live/route.ts` | `GET /health/ready` and `GET /health/live` |
 | `app/api/**/route.ts` | the API routes, one file per path |
 | `scripts/migrate.ts` | `db:migrate`, applying the migrations |
 | `scripts/export-openapi.ts` | `openapi:export`, writing `.docs/openapi.json` |
@@ -115,7 +120,8 @@ The recipe adds configuration in the order a reader needs it, smallest first.
   is not set here.
 
 `onError`, `requestLog` and the identity detectors are in the core from
-version 2.1.0.
+version 2.1.0. The ready route's `runtime.checkHealth()` and a dependency's
+`check` need a core newer than 2.1.0.
 
 ## Run it
 
@@ -154,7 +160,9 @@ no route registers itself: the API document reads the operations list.
 
 | Method and path | Answers |
 |---|---|
-| `GET /health` | the core's health report, with the status code it maps to |
+| `GET /health` | the core's health report, with the status code it maps to; runs no check |
+| `GET /health/ready` | the same report after the dependencies' checks: 200 when `ready` is true, 503 when not |
+| `GET /health/live` | 200 with `{ live: true }` while the process answers |
 | `GET /api/greetings` | every row of `greetings`, by ascending id, in the envelope |
 | `GET /api/quotes` | one random quote from the upstream, in the envelope |
 | `GET /api/openapi.json` | the OpenAPI 3.1 document, bare |
@@ -178,9 +186,9 @@ These are the rules the code follows. The Next.js skill carries them too.
   message is the core's generic text for a 5xx.
 - **Log only through the logger** from `src/service/logger.ts`, never
   `console`.
-- **A Postgres failure is logged by its fault code alone.** `faultCode` reads
-  the `code` along the `cause` chain. A driver's message can carry the
-  connection's address, so it is never logged.
+- **A Postgres failure is logged by its fault code alone**, a failed check
+  included. `faultCode` reads the `code` along the `cause` chain. A driver's
+  message can carry the connection's address, so it is never logged.
 - **`src/` imports no `next` module.** Only `app/` and `instrumentation.ts`
   import `next`.
 - **No `runtime = 'edge'`** in any file. The target is Node.
@@ -195,7 +203,27 @@ These are the rules the code follows. The Next.js skill carries them too.
 - **A lazy service answers 200 `degraded` before its first request.** The
   health route reads the statuses the runtime holds and starts nothing, so a
   probe before the first start gets 200 with `degraded`. A failed Postgres
-  start answers 503 until a later start succeeds.
+  start answers 503 until a later start succeeds. The ready route also
+  answers 200 before the first start, so the first request gets through.
+- **The database goes down after the start.** `/health` still answers 200,
+  because it reads statuses and runs no check. `/health/ready` runs `select
+  1`, so it answers 503 until the database is back. It reuses a finished
+  check for up to five seconds, and the driver waits between reconnects, so
+  the 200 can come back up to half a minute after the database does.
+- **Every connection in the pool is busy.** The check waits two seconds for a
+  free one, then fails, so `/health/ready` answers 503. No request's query is
+  cut off.
+- **A lazy start failed and nothing asks again.** Each poll of
+  `/health/ready` tries the start again, at most once every five seconds. A
+  try still running reads `starting`, which counts as ready. So a database
+  that hangs instead of refusing the connection answers 200 until that try
+  fails.
+- **An eager start fails at boot.** `register()` throws, and Next.js then
+  answers 500 on every route, the three health routes included. The process
+  does not exit and does not recover when the database returns, so it needs
+  a restart. A `/health/live` that is not 200 is the sign.
+- **The quotes API is down.** The app stays ready, because the core does not
+  count a client towards `ready` unless it is marked `required: true`.
 - **Vercel cuts a shutdown at 500 ms.** The Postgres stop gives its pool up
   to five seconds, and a host that cuts a shutdown sooner ends the process
   first, so the pool is closed by disconnect.
@@ -209,7 +237,7 @@ These are the rules the code follows. The Next.js skill carries them too.
 
 - Target the Node runtime; the routes declare no other.
 - Keep the database and the quotes API reachable from the function. The
-  health route reports them; it does not repair them.
+  health routes report them; they do not repair them.
 - `DATABASE_URL` and `QUOTES_URL` come from env, never a file in the repo.
   A fake connection string in a test uses `example.com` as its host, such as
   `postgres://user:pass@example.com:5432/hello`.
