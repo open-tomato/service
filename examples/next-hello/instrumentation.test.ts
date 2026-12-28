@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { register } from './instrumentation';
 import { ConfigError } from './src/config';
+import { restoreEnv, stubEnv } from './tests/stub-env';
 
 /** The holder, replaced so no dependency starts: its start, its runtime and the runtime's `warn`. */
 const { ensureStarted, getRuntime, warn } = vi.hoisted(() => ({
@@ -21,14 +22,14 @@ beforeEach(() => {
   warn.mockReset();
   getRuntime.mockReset();
   getRuntime.mockReturnValue({ logger: { warn } });
-  vi.stubEnv('NEXT_RUNTIME', 'nodejs');
-  vi.stubEnv('DATABASE_URL', DATABASE_URL);
-  vi.stubEnv('QUOTES_URL', 'https://quotes.example.com');
-  vi.stubEnv('START_MODE', 'eager');
+  stubEnv('NEXT_RUNTIME', 'nodejs');
+  stubEnv('DATABASE_URL', DATABASE_URL);
+  stubEnv('QUOTES_URL', 'https://quotes.example.com');
+  stubEnv('START_MODE', 'eager');
 });
 
 afterEach(() => {
-  vi.unstubAllEnvs();
+  restoreEnv();
 });
 
 describe('register under the Node runtime', () => {
@@ -39,7 +40,7 @@ describe('register under the Node runtime', () => {
   });
 
   it('starts the runtime when START_MODE is unset, its default being eager', async () => {
-    vi.stubEnv('START_MODE', undefined);
+    stubEnv('START_MODE', undefined);
 
     await register();
 
@@ -93,7 +94,7 @@ describe('register under the Node runtime', () => {
   });
 
   it('starts nothing when START_MODE is lazy', async () => {
-    vi.stubEnv('START_MODE', 'lazy');
+    stubEnv('START_MODE', 'lazy');
 
     await register();
 
@@ -101,7 +102,7 @@ describe('register under the Node runtime', () => {
   });
 
   it('throws a ConfigError naming the bad key and never its value', async () => {
-    vi.stubEnv('DATABASE_URL', 'mysql://fake-user:fake-password-abcd@example.com/hello');
+    stubEnv('DATABASE_URL', 'mysql://fake-user:fake-password-abcd@example.com/hello');
 
     const error: unknown = await register().catch((caught: unknown) => caught);
 
@@ -114,7 +115,7 @@ describe('register under the Node runtime', () => {
 
 describe('register under another runtime', () => {
   it('does nothing under the edge runtime, even when eager', async () => {
-    vi.stubEnv('NEXT_RUNTIME', 'edge');
+    stubEnv('NEXT_RUNTIME', 'edge');
 
     await register();
 
@@ -122,8 +123,8 @@ describe('register under another runtime', () => {
   });
 
   it('does nothing when NEXT_RUNTIME is unset, and reads no config', async () => {
-    vi.stubEnv('NEXT_RUNTIME', undefined);
-    vi.stubEnv('DATABASE_URL', undefined);
+    stubEnv('NEXT_RUNTIME', undefined);
+    stubEnv('DATABASE_URL', undefined);
 
     await expect(register()).resolves.toBeUndefined();
     expect(ensureStarted).not.toHaveBeenCalled();

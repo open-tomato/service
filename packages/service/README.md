@@ -254,6 +254,9 @@ export const auth = createHttpClient(authApi, {
 });
 ```
 
+Only the `check` in the options runs: a `check` method on the wrapped client
+is never called by a health run, unless the given `check` calls it.
+
 `required` says whether an entry counts towards `ready`. Unset, a dependency
 counts and a client does not, so a peer that is down does not drain every
 caller. Mark a peer `required: true` only when the service cannot serve

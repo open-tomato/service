@@ -17,7 +17,9 @@ logger at runtime, so the logger must be one; the core `Logger` type alone
 does not promise that.
 
 Each request gets two lines of its own: an entry line when it arrives and a
-`request completed` line when it closes, both under its `traceId`.
+`request completed` line when it closes, both under its `traceId`. A request
+cut before its response ends gets `request aborted` in place of
+`request completed`.
 
 ## The entry line
 
@@ -90,9 +92,10 @@ error, and by default closes it with `request errored` and an `err` key.
 with the same line a successful one does: `info`, `request completed`, `req`,
 `res` with the status, `responseTime` and `traceId`. The error is logged once,
 by the error handler, and its line is the only record of a request that
-carries `err`. An error after the response has started gets no line from the
-handler, so no record carries it; see `error-handler.md`. A successful
-request's closing record is unchanged.
+carries `err`. An error after the response has started gets its line from the
+handler too, but Express then closes the connection, and pino-http closes the
+request with `request aborted`; see `error-handler.md`. A successful request's
+closing record is unchanged.
 
 ## Tests
 
@@ -103,6 +106,12 @@ that a missing, empty, spaced or 65-character one is replaced by a fresh
 UUID the response echoes, that a crumb through `req.log` holds `traceId` and
 no `req`, and that the `request completed` record holds `req`, `res` and
 `responseTime`, with the `"traceId"` key once in its raw JSON line.
+
+Its first block reads that building the stack with the default rate limit
+emits no `WRN_ERL_DEPRECATED_DEFAULT_EXPORT` process warning, with a warning
+raised by the test as the control that the listener hears one. Node reports a
+deprecation code once per process, so the block has to stay ahead of every
+other build in the file.
 
 For the entry line it reads the failures first: a route that throws has its
 entry record before every other record of its trace id; a malformed JSON

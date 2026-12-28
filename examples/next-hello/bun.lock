@@ -14,6 +14,7 @@
         "react": "19.3.1",
         "react-dom": "19.3.1",
         "swagger-ui-dist": "5.36.0",
+        "zod": "^4.6.7",
       },
       "devDependencies": {
         "@types/react": "19.3.3",
@@ -186,9 +187,9 @@
 
     "@next/swc-win32-x64-msvc": ["@next/swc-win32-x64-msvc@16.5.1", "", { "os": "win32", "cpu": "x64" }, "sha512-xWyqkDtS21d3PyKdQSHb6EqLAeCePWSADum3rbkEuYsY/ZYoJtS0dJ+qLum4Z8CAMrGRUvDKru+/+5LOH8BC+A=="],
 
-    "@open-tomato/service": ["@open-tomato/service@.packs/open-tomato-service.tgz", { "dependencies": { "zod": "^4.6.7" } }, "sha512-H6000OTHNzp7uyXYFoDHpkl5Ab8zISgR5NkRA8z2X+BnisArrA6vNyn6UPmOLemhPuZWfxabamSQGgnd4K6NXQ=="],
+    "@open-tomato/service": ["@open-tomato/service@.packs/open-tomato-service.tgz", { "dependencies": { "zod": "^4.6.7" } }, "sha512-tj+dc5zk5z46WvLHBSPFvseyjPBTN9+q+CtnbzME5YEYGvV9h4GAlWSetx7HuyMt9z8MAWQM/PphuZ/fHuYzSg=="],
 
-    "@open-tomato/service-logger": ["@open-tomato/service-logger@.packs/open-tomato-service-logger.tgz", { "dependencies": { "@open-tomato/service": "^2.1.0", "pino": "^10.4.0", "pino-http": "^11.0.0" } }, "sha512-18iVmLOLgUSc2HPMambfedDikWCuIOqpoeLSbaFSL8qf4wZn2Eokn6sDpTMcOIbxvUFrgB7iiolfmns66liJhw=="],
+    "@open-tomato/service-logger": ["@open-tomato/service-logger@.packs/open-tomato-service-logger.tgz", { "dependencies": { "@open-tomato/service": "^2.1.0", "pino": "^10.4.0", "pino-http": "^11.0.0" } }, "sha512-nuPMqR4qcEAawYuKbHeZXwT8wkSmxJ5OBIKsAF2MyRCaWfq69MuKFUqpD8ND6PobBquWPrAJDLiHjcui69LcNQ=="],
 
     "@pinojs/redact": ["@pinojs/redact@0.4.0", "", {}, "sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg=="],
 

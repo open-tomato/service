@@ -11,6 +11,8 @@ import { createMCP } from '../src/create-mcp.js';
 import { startHealthServer } from '../src/health.js';
 import { resolveTransport, wireHttpTransport } from '../src/transport.js';
 
+import { restoreEnv, stubEnv } from './stub-env.js';
+
 const mocks = vi.hoisted(() => {
   const mockChildLogger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const mockLogger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn(() => mockChildLogger) };
@@ -107,7 +109,7 @@ describe('createMCP', () => {
     process.removeAllListeners('SIGTERM');
     vi.clearAllMocks();
     // Each identity source but NODE_ENV, which vitest sets to `test`, so identity.environment is `test`.
-    for (const name of IDENTITY_VARIABLES) vi.stubEnv(name, '');
+    for (const name of IDENTITY_VARIABLES) stubEnv(name, '');
     mocks.serverInstances.length = 0;
     mocks.serverInfos.length = 0;
     mocks.mockTransportClose.mockResolvedValue(undefined);
@@ -116,7 +118,7 @@ describe('createMCP', () => {
 
   afterEach(() => {
     process.removeAllListeners('SIGTERM');
-    vi.unstubAllEnvs();
+    restoreEnv();
   });
 
   // Negative tests
@@ -214,8 +216,8 @@ describe('createMCP', () => {
   });
 
   it('hands each server the variable name when PORT or HEALTH_PORT gave its port', async () => {
-    vi.stubEnv('PORT', '8123');
-    vi.stubEnv('HEALTH_PORT', '3123');
+    stubEnv('PORT', '8123');
+    stubEnv('HEALTH_PORT', '3123');
 
     createMCP(makeConfig());
     await tick();
@@ -373,7 +375,7 @@ describe('createMCP', () => {
   });
 
   it('calls process.exit(1) when start() throws outside NODE_ENV=test', async () => {
-    vi.stubEnv('NODE_ENV', 'production');
+    stubEnv('NODE_ENV', 'production');
     const { wireHttpTransport } = await import('../src/transport.js');
     vi.mocked(wireHttpTransport).mockRejectedValueOnce(new Error('boom'));
 
@@ -388,7 +390,7 @@ describe('createMCP', () => {
   });
 
   it('rejects ready() with the start error and does not exit under NODE_ENV=test', async () => {
-    vi.stubEnv('NODE_ENV', 'test');
+    stubEnv('NODE_ENV', 'test');
     const error = new PortInUseError({ port: 8080, configKey: 'port' });
     vi.mocked(wireHttpTransport).mockRejectedValueOnce(error);
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
@@ -433,7 +435,7 @@ describe('createMCP', () => {
   // ready(), healthUrl() and the banner
 
   it('resolves ready() with the bound ports and URLs in HTTP mode', async () => {
-    vi.stubEnv('INSTANCE_ID', 'orders-1');
+    stubEnv('INSTANCE_ID', 'orders-1');
     pickPorts({ port: 8123 }, { port: 3123 });
 
     const handle = createMCP(makeConfig({ health: { path: '/healthz' } }));
@@ -459,7 +461,7 @@ describe('createMCP', () => {
 
   it('resolves ready() with the transport alone in stdio mode', async () => {
     vi.mocked(resolveTransport).mockReturnValueOnce('stdio');
-    vi.stubEnv('INSTANCE_ID', 'orders-1');
+    stubEnv('INSTANCE_ID', 'orders-1');
 
     const handle = createMCP(makeConfig());
 
@@ -620,7 +622,7 @@ describe('createMCP', () => {
   });
 
   it('passes identity.version to McpServer, over the configured version', async () => {
-    vi.stubEnv('SERVICE_VERSION', '5.0.0');
+    stubEnv('SERVICE_VERSION', '5.0.0');
     createMCP(makeConfig({ version: '3.0.0' }));
     createMCP(makeConfig({ version: '3.0.0', identity: { version: '6.0.0' } }));
     await tick();
@@ -642,7 +644,7 @@ describe('createMCP', () => {
   });
 
   it('puts the identity\'s version, revision, deployId and environment on the started record, never instanceId', async () => {
-    vi.stubEnv('INSTANCE_ID', 'orders-1');
+    stubEnv('INSTANCE_ID', 'orders-1');
     const identity = { revision: 'abc1234', deployId: 'deploy-42', environment: 'staging' };
 
     await createMCP(makeConfig({ version: '2.0.0', identity })).ready();

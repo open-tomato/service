@@ -2,6 +2,8 @@ import type { ServiceLoggerOptions } from './logger';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { restoreEnv, stubEnv } from '../../tests/stub-env';
+
 /**
  * State shared by every module copy the test loads: `vi.resetModules()`
  * re-runs each mock factory, so the counters live here, outside them.
@@ -73,24 +75,24 @@ beforeEach(() => {
   seen.identities = 0;
   seen.lines.length = 0;
   Reflect.deleteProperty(globalThis, KEY);
-  vi.stubEnv('DATABASE_URL', 'postgres://fake-user:fake-password-abcd@example.com:5432/hello');
-  vi.stubEnv('QUOTES_URL', 'https://quotes.example.com');
-  vi.stubEnv('START_MODE', 'eager');
-  vi.stubEnv('LOG_LEVEL', 'info');
-  vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_fake-abcd');
-  vi.stubEnv('VERCEL_ENV', 'preview');
-  vi.stubEnv('VERCEL_GIT_COMMIT_SHA', 'fake-sha-abcd');
+  stubEnv('DATABASE_URL', 'postgres://fake-user:fake-password-abcd@example.com:5432/hello');
+  stubEnv('QUOTES_URL', 'https://quotes.example.com');
+  stubEnv('START_MODE', 'eager');
+  stubEnv('LOG_LEVEL', 'info');
+  stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_fake-abcd');
+  stubEnv('VERCEL_ENV', 'preview');
+  stubEnv('VERCEL_GIT_COMMIT_SHA', 'fake-sha-abcd');
   // The stack's own variables win over a detector; blank ones answer nothing.
-  vi.stubEnv('DEPLOY_ID', '');
-  vi.stubEnv('SERVICE_ENV', '');
-  vi.stubEnv('SERVICE_REVISION', '');
+  stubEnv('DEPLOY_ID', '');
+  stubEnv('SERVICE_ENV', '');
+  stubEnv('SERVICE_REVISION', '');
 });
 
 afterEach(async () => {
   const held = (globalThis as Record<symbol, { runtime?: { stop(): Promise<unknown> } } | undefined>)[KEY];
   await held?.runtime?.stop();
   Reflect.deleteProperty(globalThis, KEY);
-  vi.unstubAllEnvs();
+  restoreEnv();
 });
 
 describe('the runtime holder', () => {
@@ -163,14 +165,14 @@ describe('the runtime holder', () => {
   });
 
   it('throws a ConfigError naming the bad key, keeps no holder, and reads env again on the next call', async () => {
-    vi.stubEnv('DATABASE_URL', 'not-a-url');
+    stubEnv('DATABASE_URL', 'not-a-url');
     const { getRuntime } = await loadCopy();
 
     expect(getRuntime).toThrow('invalid env: DATABASE_URL');
     expect(getRuntime).not.toThrow('not-a-url');
     expect(Reflect.has(globalThis, KEY)).toBe(false);
 
-    vi.stubEnv('DATABASE_URL', 'postgres://fake-user:fake-password-abcd@example.com:5432/hello');
+    stubEnv('DATABASE_URL', 'postgres://fake-user:fake-password-abcd@example.com:5432/hello');
     expect(getRuntime().state).toBe('idle');
   });
 });

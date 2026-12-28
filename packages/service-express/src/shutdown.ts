@@ -2,11 +2,13 @@ import type { Dependency, Logger } from '@open-tomato/service';
 import type { Server } from 'http';
 
 /**
- * Gracefully stops the HTTP server and all dependencies in reverse order.
+ * Gracefully stops the HTTP server and all dependencies in reverse order,
+ * then exits the process with `exitCode`.
  *
  * Closes the server to stop accepting new connections, then waits up to
  * `drainTimeout` ms for existing connections to drain before force-closing.
- * Dependencies are stopped in reverse of the order they were provided.
+ * Dependencies are stopped in reverse of the order they were provided. One that
+ * fails to stop is logged, and changes neither the order nor the exit code.
  *
  * In `NODE_ENV=test` mode, `process.exit` is suppressed so tests can assert
  * without the process terminating.
@@ -15,12 +17,14 @@ import type { Server } from 'http';
  * @param dependencies - Dependencies to stop, in registration order (reversed internally).
  * @param logger - Logger for shutdown events.
  * @param drainTimeout - Milliseconds to wait for connections to drain before forcing close.
+ * @param exitCode - The process exit code once everything has stopped; `0` by default.
  */
 export async function gracefulStop(
   server: Server,
   dependencies: Dependency[],
   logger: Logger,
   drainTimeout = 10_000,
+  exitCode = 0,
 ): Promise<void> {
   logger.info('shutdown: stopping new connections');
   // Armed before waiting: close() resolves only once every open connection
@@ -41,15 +45,18 @@ export async function gracefulStop(
     }
   }
 
-  if (process.env.NODE_ENV !== 'test') process.exit(0);
+  if (process.env.NODE_ENV !== 'test') process.exit(exitCode);
 }
 
 /**
  * Registers `SIGTERM`, `SIGINT`, and `uncaughtException` handlers that trigger
  * a single graceful shutdown sequence.
  *
- * Multiple signals are de-duplicated via the `shutting` flag — only the first
- * signal triggers shutdown.
+ * `SIGTERM` and `SIGINT` exit 0 once the shutdown is done. An uncaught exception
+ * is logged as the error itself, under `err`, and exits 1 after the same shutdown.
+ *
+ * The `shutting` flag keeps it to one shutdown: only the first trigger starts
+ * one, and that trigger sets the exit code.
  *
  * @param server - The HTTP server to shut down.
  * @param dependencies - Dependencies to stop on shutdown.
@@ -63,16 +70,16 @@ export function registerShutdown(
   drainTimeout: number,
 ): void {
   let shutting = false;
-  const once = (signal: string) => async () => {
+  const once = (signal: string, exitCode = 0) => async () => {
     if (shutting) return;
     shutting = true;
     logger.info({ signal }, 'shutdown initiated');
-    await gracefulStop(server, dependencies, logger, drainTimeout);
+    await gracefulStop(server, dependencies, logger, drainTimeout, exitCode);
   };
   process.once('SIGTERM', once('SIGTERM'));
   process.once('SIGINT', once('SIGINT'));
   process.on('uncaughtException', (err) => {
-    logger.error({ err: String(err) }, 'uncaught exception — shutting down');
-    once('uncaughtException')();
+    logger.error({ err }, 'uncaught exception — shutting down');
+    once('uncaughtException', 1)();
   });
 }

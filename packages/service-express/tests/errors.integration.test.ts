@@ -13,12 +13,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createService } from '../src/create-service.js';
 
+import { restoreEnv, stubEnv } from './stub-env.js';
+import { waitFor } from './wait-for.js';
+
 process.env.NODE_ENV = 'test';
 
 const TRACE_ID = 'errors-trace-1';
 const SECRET = 'hunter2-db-password';
 const ESCALATING = 'escalating as configured';
 const CLOSING = 'request completed';
+/** The closing record's message when the connection closed before the response ended. */
+const CLOSING_CUT = 'request aborted';
 
 type Entry = { [key: string]: unknown; msg?: string; level?: number; err?: unknown };
 
@@ -27,7 +32,7 @@ describe('createService — errors option (integration)', () => {
   let records: Entry[];
 
   beforeEach(() => {
-    vi.stubEnv('LOG_FORMAT', 'json');
+    stubEnv('LOG_FORMAT', 'json');
     records = [];
     vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string | Uint8Array) => {
       for (const line of String(chunk).split('\n')) {
@@ -48,13 +53,13 @@ describe('createService — errors option (integration)', () => {
       handle = undefined;
     }
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
+    restoreEnv();
   });
 
   /** The records written for one request: those since `records` was cleared, once its closing one is in. */
-  async function requestRecords(): Promise<Entry[]> {
-    await vi.waitFor(() => {
-      expect(records.some((record) => record.msg === CLOSING)).toBe(true);
+  async function requestRecords(closing = CLOSING): Promise<Entry[]> {
+    await waitFor(() => {
+      expect(records.some((record) => record.msg === closing)).toBe(true);
     });
     return [...records];
   }
@@ -140,6 +145,69 @@ describe('createService — errors option (integration)', () => {
       expect(withErr[0]?.level).toBe(40);
     });
 
+    it('reports an error thrown after the response has started once, and the response ends', async () => {
+      const calls: { error: unknown; ctx: ErrorContext }[] = [];
+      const late = new TypeError(`cannot read ${SECRET}`);
+      const closed = vi.fn();
+      handle = await createService({
+        serviceId: 'errors-test',
+        errors: {
+          onError: (error, ctx) => {
+            calls.push({ error, ctx });
+          },
+        },
+        register(app) {
+          app.get('/stream', (_req, res) => {
+            res.once('close', closed);
+            res.write('partial');
+            throw late;
+          });
+        },
+      });
+      records.length = 0;
+
+      // Express closes the connection, so the client sees no complete response.
+      await expect(Promise.resolve(request(handle.app).get('/stream')
+        .set('x-request-id', TRACE_ID))).rejects.toMatchObject({ code: 'ECONNRESET' });
+      const written = await requestRecords(CLOSING_CUT);
+
+      expect(closed).toHaveBeenCalledOnce();
+      const withErr = written.filter((record) => 'err' in record);
+      expect(withErr).toHaveLength(1);
+      expect(withErr[0]).toMatchObject({
+        level: 50,
+        service: 'errors-test',
+        traceId: TRACE_ID,
+        status: 500,
+        code: 'INTERNAL_ERROR',
+        err: { type: 'TypeError', message: late.message },
+      });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.error).toBe(late);
+      expect(calls[0]?.ctx).toMatchObject({ entry: { method: 'GET', path: '/stream' }, traceId: TRACE_ID, status: 500 });
+      expect(written.filter((record) => record.msg === CLOSING_CUT)).toHaveLength(1);
+    });
+
+    it('writes the one line for an error after the response has started with no onError set', async () => {
+      handle = await createService({
+        serviceId: 'errors-test',
+        register(app) {
+          app.get('/stream', (_req, res) => {
+            res.write('partial');
+            throw new NotFoundError('no such order');
+          });
+        },
+      });
+      records.length = 0;
+
+      await expect(Promise.resolve(request(handle.app).get('/stream'))).rejects.toMatchObject({ code: 'ECONNRESET' });
+      const written = await requestRecords(CLOSING_CUT);
+
+      const withErr = written.filter((record) => 'err' in record);
+      expect(withErr).toHaveLength(1);
+      expect(withErr[0]).toMatchObject({ level: 40, status: 404, code: 'NOT_FOUND' });
+    });
+
     it('answers with errors.format’s body when formatError is set too', async () => {
       handle = await createService({
         serviceId: 'errors-test',
@@ -199,7 +267,7 @@ describe('createService — errors option (integration)', () => {
 
       const first = await request(host).get('/missing');
       const second = await request(host).get('/boom');
-      await vi.waitFor(() => {
+      await waitFor(() => {
         expect(records.filter((record) => record.msg === CLOSING)).toHaveLength(2);
       });
 

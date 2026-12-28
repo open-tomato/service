@@ -67,12 +67,25 @@ thrown, so the host app's error middleware receives it unchanged.
 
 ## Once the response has started
 
-When `res.headersSent` is true, the handler calls `next(err)` and does nothing
-else: no `onError` call, no line and no mark, whatever `throwOnError` says.
-Express then closes the connection. The host's handler, if any, gets the error
-unmarked, so `isEscalated` reads `false` for it. With no host handler, nothing
-writes a line for the error: the closing record of the request is
-`request completed` and carries no `err`, see `middleware.md`.
+A route can throw, or call `next(err)`, after its first `res.write`. The
+error is reported exactly as one before it: `onError` is called once, and one
+line is written with `err`, `status` and `code`, at the level the status
+gives. Only the answer differs. When `res.headersSent` is true the status and
+headers are already out, so the handler sends no body and calls `next` with
+the same error. With no host handler, Express's final handler closes the
+connection, and the client sees a response cut short.
+
+- **The `status` of the line is not the one the client saw.** It is the status
+  the error would have been answered with, such as 500, while the closing
+  record of the request carries the status that was sent, such as 200. A
+  request cut this way closes with pino-http's `request aborted` in place of
+  `request completed`.
+- **An absorbed error reaches `next` here too**, and it is not marked, so
+  `isEscalated` reads `false` for it although the service has written its
+  line. A host handler that starts with `if (res.headersSent) return next(err)`
+  writes no second line for it.
+- **With `throwOnError: true`** the line is `escalating as configured`, at
+  `warn`, and the error is marked, as it is before the response starts.
 
 ## Express's final handler
 
@@ -82,6 +95,13 @@ its `status` or `statusCode`, and with 500 otherwise. Its body is HTML, and it
 holds the error's stack unless `NODE_ENV` is `production`. So a service that
 escalates should either run with `NODE_ENV=production` or mount a host handler
 before it takes traffic.
+
+The final handler also prints every error it receives to stderr with
+`console.error`, `production` included, unless `NODE_ENV` is `test`. So an
+error that reaches it, escalated or raised after the response has started,
+shows up twice in a process's output: the service's line, and Express's plain
+stack on stderr. A host handler that ends the request itself, without calling
+`next`, avoids the second one.
 
 ## Escalation into a host app
 
@@ -102,7 +122,8 @@ still writes its own.
 ## How it is tested
 
 `src/error-handler.test.ts` starts with the late response: once the headers
-are sent, the handler passes the error on and writes nothing. Then the logger
+are sent, the handler writes one line, calls `onError` once, sends no body and
+passes the error on, marked only under `throwOnError`. Then the logger
 choice: on a bare app with no pino-http the line still goes through the
 service logger, and under `applyMiddleware` a route throwing a `NotFoundError`
 writes its one `err` record through `req.log`, with the request's `traceId`
@@ -114,6 +135,11 @@ body as 400, and the formatter forms. Then the precedence of
 `errors.format` over `formatError`, the `onError` context with the trace id
 and the identity, and the escalation to a host handler, which reads the same
 error object and one `escalating as configured` line.
+
+`tests/errors.integration.test.ts` runs the same rules through
+`createService`. For the late response, a route calls `res.write` and throws
+with no host handler mounted: one record carries `err`, `onError` is called
+once, and the connection closes.
 
 ## Usage
 

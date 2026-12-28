@@ -262,9 +262,12 @@ describe('the Postgres check', () => {
     await dependency.start();
     const controller = new AbortController();
 
-    const outcome = expect(dependency.check?.(controller.signal)).rejects.toThrow('postgres check failed: 57014');
+    // The abort comes before the assertion: under `bun test`, `.rejects` waits for the promise before
+    // the next statement runs, so an abort written after it would never happen.
+    const checking = dependency.check?.(controller.signal);
     controller.abort();
-    await outcome;
+
+    await expect(checking).rejects.toThrow('postgres check failed: 57014');
 
     expect(driver.queries).toEqual(['select 1']);
   });

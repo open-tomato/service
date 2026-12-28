@@ -1,13 +1,19 @@
 # Picks
 
-The third-party packages and the Postgres image this example runs on,
-each picked by the maintainer after a health check read live on
-2026-12-15: activity, releases, issue movement, collaborators,
+The third-party packages and the Postgres image this example runs on.
+All but `zod` were picked by the maintainer after a health check read
+live on 2026-12-15: activity, releases, issue movement, collaborators,
 advisories, traction, install scripts and licence.
 
-Versions are exact in `package.json`. Each pick is the newest release at
-least a week old on the day of the check, so a broken or hijacked
-release has time to come to light before it lands here.
+Versions are exact in `package.json`, except `zod`'s. Each pick is the
+newest release at least a week old on the day of the check, so a broken
+or hijacked release has time to come to light before it lands here.
+
+`zod` is not a pick of this example and was not part of that check. It
+is the core's own dependency, listed because the example imports it
+directly, and held at the range `@open-tomato/service` declares, so the
+app and the core can share one copy. `bun.lock` holds the exact version,
+4.6.7.
 
 ## Packages
 
@@ -21,6 +27,7 @@ release has time to come to light before it lands here.
 | `drizzle-kit` | 0.31.11 | 2026-09-21 | the migrations, dev only |
 | `@asteasolutions/zod-to-openapi` | 9.1.0 | 2026-07-19 | the OpenAPI document from the zod contracts |
 | `swagger-ui-dist` | 5.36.0 | 2026-11-23 | the page behind `/api/docs` |
+| `zod` | `^4.6.7` | 2026-10-12 (4.6.7) | the config and contract schemas; the core's own dependency, at the core's range |
 | `typedoc` | 0.28.20 | 2026-07-05 | the code docs, dev only |
 | `@types/react` | 19.3.3 | 2026-11-25 | required by `next build` for TypeScript, dev only |
 

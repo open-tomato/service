@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { applyMiddleware } from '../src/middleware.js';
 
+import { restoreEnv, stubEnv } from './stub-env.js';
+
 const SERVICE_ID = 'terminal-lines-test';
 const MAX_LINE_LENGTH = 200;
 const COMPLETION_TAIL = /POST \/users → 201 \d+ms$/;
@@ -18,7 +20,7 @@ describe('Express terminal lines (integration)', () => {
   let written: string[];
 
   beforeEach(() => {
-    vi.stubEnv('NO_COLOR', '1');
+    stubEnv('NO_COLOR', '1');
     written = [];
     vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string | Uint8Array) => {
       written.push(String(chunk));
@@ -28,7 +30,7 @@ describe('Express terminal lines (integration)', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
+    restoreEnv();
   });
 
   function lines(): string[] {

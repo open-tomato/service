@@ -10,7 +10,7 @@ import { ENTRY_AT_FIELD, isTraceId, requestHeaderFilter, TRACE_ID_FIELD } from '
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
-import expressRateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 
@@ -156,9 +156,10 @@ export function entryAt(req: Request, _res: Response, next: NextFunction): void 
  *    `'[redacted]'`) and `query`, the query string's keys only; it has no `req`.
  *    At the end it writes `request completed` with `req: { method, url }` (no
  *    query string), `res: { statusCode }` and `responseTime` under the same
- *    `traceId`; a failed request (a 5xx, or an error pino-http saw) closes with
- *    the same `info` line and no `err` ({@link dropClosingError}), since the
- *    error handler writes the request's one `err` line
+ *    `traceId`, or `request aborted` when the connection closed before the
+ *    response ended. A failed request (a 5xx, or an error pino-http saw) closes
+ *    with the same `info` line and no `err` ({@link dropClosingError}), since
+ *    the error handler writes the request's one `err` line
  * 2. {@link entryAt} — binds `entryAt` on `req.log`, straight after pino-http,
  *    so a record written through `req.log` carries it and pino-http's entry
  *    and closing lines do not
@@ -210,7 +211,7 @@ export function applyMiddleware(
   app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());
   app.use(
-    expressRateLimit(
+    rateLimit(
       config.rateLimit ?? { max: 100, windowMs: 60_000, standardHeaders: true, legacyHeaders: false },
     ),
   );
