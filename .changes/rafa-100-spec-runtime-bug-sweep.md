@@ -1,7 +1,7 @@
 ---
 plan: rafa-100-spec-runtime-bug-sweep
 title: Runtime bug sweep — five fixes in the core and service-express
-level: patch
+level: none
 ---
 
 - logger: a logger from `scoped` or `inDomain` with a filter keeps the `level` of the logger it wraps, for reading and setting
