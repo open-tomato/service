@@ -36,9 +36,14 @@ now.
   code runs where the packages' users run it.
 - Read a package suite's result from vitest (`bunx vitest run <file>` in the
   package, or the `test` gate), never from `bun test`, `--changed` included.
-  Bun's `vi` has no `stubEnv` or `unstubAllEnvs`, so a suite that calls them
-  fails there with `TypeError: vi.stubEnv is not a function` while it passes
-  under vitest. `bun test` is only for `./scripts`.
+  Bun's `vi` lacks `hoisted`, `resetModules`, `stubGlobal`,
+  `unstubAllGlobals` and `waitFor`, and passes a `vi.mock` factory no
+  `importOriginal`, so a suite that uses one of them fails there while it
+  passes under vitest. `bun test` is only for `./scripts`.
+- Bun's `vi` cannot stub environment variables either, so a test sets them
+  with `stubEnv` from `tests/stub-env.ts` and calls `restoreEnv` from its own
+  `afterEach` or `afterAll`. `service`, `service-express`, `service-mcp` and
+  `examples/next-hello` each hold their own copy of that helper.
 
 ## Why check-node exists
 
