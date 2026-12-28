@@ -2,6 +2,8 @@ import type { Logger, LogSink } from './logger.js';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { restoreEnv, stubEnv } from '../tests/stub-env.js';
+
 import {
   createConsoleLogger,
   DOMAIN_FIELD,
@@ -41,7 +43,7 @@ function childStub(child: Logger) {
 
 describe('createConsoleLogger', () => {
   afterEach(() => {
-    vi.unstubAllEnvs();
+    restoreEnv();
     vi.restoreAllMocks();
   });
 
@@ -117,7 +119,7 @@ describe('createConsoleLogger', () => {
   });
 
   it('reads the level from LOG_LEVEL when the options give none', () => {
-    vi.stubEnv('LOG_LEVEL', 'error');
+    stubEnv('LOG_LEVEL', 'error');
     const { sink, calls } = recordingSink();
     const logger = createConsoleLogger('orders', { sink });
 
@@ -129,7 +131,7 @@ describe('createConsoleLogger', () => {
   });
 
   it('falls back to info when LOG_LEVEL holds no known level', () => {
-    vi.stubEnv('LOG_LEVEL', 'loud');
+    stubEnv('LOG_LEVEL', 'loud');
     const { sink, calls } = recordingSink();
     const logger = createConsoleLogger('orders', { sink });
 

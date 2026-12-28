@@ -67,7 +67,7 @@ Paths are relative to `examples/next-hello/`.
 
 | Path | What it holds |
 |---|---|
-| `package.json` | the scripts and the pinned packages; see `PICKS.md` for the pick |
+| `package.json` | the scripts and the packages; see `PICKS.md` for the picks and their versions |
 | `tsconfig.json`, `next.config.ts` | the TypeScript and Next.js options; the tracing root is this directory |
 | `drizzle.config.ts`, `drizzle/` | drizzle-kit's config, and its one migration, which creates `greetings` and seeds one row |
 | `src/config.ts` | the env contract, extending the core's base config |

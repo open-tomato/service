@@ -43,7 +43,7 @@ The answers set what the files below contain:
   imports `package.json`. The example's `tsconfig.json` is the model.
 - `.gitignore` covers `.next/`, `.docs/` and `node_modules/`.
 - The packages the app needs are in `package.json`. The example's
-  `package.json` pins them, and its `PICKS.md` records the choice. Copy the
+  `package.json` lists them, and its `PICKS.md` records the choice. Copy the
   versions from there.
 
 Installs are the user's. For each package the app lacks, hand the user one
@@ -61,8 +61,10 @@ The core must be newer than 2.1.0, because the ready route calls
 
 The API document needs `@asteasolutions/zod-to-openapi` and `swagger-ui-dist`.
 With Postgres, add `postgres` and `drizzle-orm`, and `drizzle-kit` as a dev
-dependency. `zod` comes with the core. A package that is not in the example's
-`PICKS.md` is not added without the dependency vetting step.
+dependency. Add `zod` too, at the range the example's `package.json` gives: it
+is the core's own dependency, but the app's files import it directly, so the app
+declares it. A package that is not in the example's `PICKS.md` is not added
+without the dependency vetting step.
 
 ## 3. Write the files
 

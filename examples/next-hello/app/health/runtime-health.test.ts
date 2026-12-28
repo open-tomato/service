@@ -2,6 +2,8 @@ import type { HealthReport } from '@open-tomato/service';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { restoreEnv, stubEnv } from '../../tests/stub-env';
+
 /** What the fake postgres.js driver saw and how it answers, shared across module copies. */
 const driver = vi.hoisted(() => ({
   /** Pools opened. */
@@ -69,17 +71,17 @@ beforeEach(() => {
   driver.lines.length = 0;
   Reflect.deleteProperty(globalThis, KEY);
   vi.resetModules();
-  vi.stubEnv('DATABASE_URL', 'postgres://fake-user:fake-password-abcd@example.com:5432/hello');
-  vi.stubEnv('QUOTES_URL', 'https://quotes.example.com');
-  vi.stubEnv('START_MODE', 'lazy');
-  vi.stubEnv('LOG_LEVEL', 'info');
+  stubEnv('DATABASE_URL', 'postgres://fake-user:fake-password-abcd@example.com:5432/hello');
+  stubEnv('QUOTES_URL', 'https://quotes.example.com');
+  stubEnv('START_MODE', 'lazy');
+  stubEnv('LOG_LEVEL', 'info');
 });
 
 afterEach(async () => {
   const held = (globalThis as Record<symbol, { runtime?: { stop(): Promise<unknown> } } | undefined>)[KEY];
   await held?.runtime?.stop();
   Reflect.deleteProperty(globalThis, KEY);
-  vi.unstubAllEnvs();
+  restoreEnv();
 });
 
 describe('the holder, the health route and the Postgres dependency together', () => {

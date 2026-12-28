@@ -12,6 +12,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { createService } from '../src/create-service.js';
 
+import { restoreEnv, stubEnv } from './stub-env.js';
+import { waitFor } from './wait-for.js';
+
 process.env.NODE_ENV = 'test';
 
 const SERVICE_ID = 'middleware-stack-test';
@@ -33,7 +36,7 @@ describe('createService — default middleware stack (integration)', () => {
   // One app for the file. Node reports a deprecation code once per process, so
   // this must stay the file's only build of the middleware.
   beforeAll(async () => {
-    vi.stubEnv('LOG_FORMAT', 'json');
+    stubEnv('LOG_FORMAT', 'json');
     // In place before the logger is made, so pino writes through it.
     vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string | Uint8Array) => {
       for (const line of String(chunk).split('\n')) {
@@ -79,12 +82,12 @@ describe('createService — default middleware stack (integration)', () => {
   afterAll(async () => {
     await handle?.stop();
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
+    restoreEnv();
   });
 
   /** The records of the one request made, once its closing one is in. */
   async function requestRecords(closing: string): Promise<Entry[]> {
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(records.some((record) => record.msg === closing)).toBe(true);
     });
     return [...records];
@@ -97,7 +100,7 @@ describe('createService — default middleware stack (integration)', () => {
 
   it('logs one report for a route that throws after res.write', async () => {
     // Express closes the connection, so the client sees no complete response.
-    await expect(request(handle!.app).get('/stream')).rejects.toMatchObject({ code: 'ECONNRESET' });
+    await expect(Promise.resolve(request(handle!.app).get('/stream'))).rejects.toMatchObject({ code: 'ECONNRESET' });
     const written = await requestRecords(CLOSING_CUT);
 
     const reports = written.filter((record) => 'err' in record);
