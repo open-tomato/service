@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { dockerCommand, gitCommand, QUICK_TIMEOUT_MS, sshCommand, sshConfigCommand } from '../commands.js';
 import { baseImage } from '../input.js';
 
+import { askRegistry, readRegistry } from './registry.js';
 import { ask, cutShort, gap, ok, unanswered, unreachable, warning } from './reply.js';
 
 /** The part of the checked input this machine and the remotes are checked against. */
@@ -19,10 +20,6 @@ type Env = InputSource['env'];
 
 /** `git ls-remote --exit-code` ends with this when the remote answered and holds no such ref. */
 const NO_SUCH_REF = 2;
-
-const NO_SUCH_MANIFEST = /^no such manifest: /m;
-const REFUSED = /\b(?:unauthorized|denied): |no basic auth credentials/;
-const NOT_HTTPS = /server gave HTTP response to HTTPS client/;
 
 /** One line of what the host prints for `dockerConfigKeys`. */
 const KEY_NAME = /^"(.*)"\s*:$/;
@@ -96,26 +93,24 @@ function checkRepoAccess(reply: Reply, env: Env): Finding {
 
 function checkRegistryAccess(reply: Reply, input: LocalInput): Finding {
   const name = 'registry-access';
-  const { exitCode, stderr } = reply.result;
   const lookAgain = `run "docker manifest inspect ${baseImage(input)}" on this machine and repair what it reports, other than an unknown manifest`;
-  const reason = cutShort(reply, 'the registry');
-  if (reason) return gap(name, `the registry could not be checked: ${reason}`, lookAgain);
-  if (exitCode === 0) return ok(name, 'the registry answers this machine, and holds the base image');
-
-  // Docker also reports these two as an unknown manifest, so they are looked for first.
-  if (REFUSED.test(stderr)) {
-    return gap(
+  const answer = readRegistry(reply);
+  switch (answer.state) {
+    case 'held': return ok(name, 'the registry answers this machine, and holds the base image');
+    case 'unknown': return ok(name, 'the registry answers this machine, and does not hold the base image yet');
+    case 'cut-short': return gap(name, `the registry could not be checked: ${answer.reason}`, lookAgain);
+    case 'refused': return gap(
       name,
       'the registry refused this machine',
       `run "docker login ${input.registry}" on this machine, with an account that can read and push the open-tomato images`,
     );
+    case 'not-https': return gap(
+      name,
+      'the registry does not speak https, so Docker did not ask it',
+      'serve the registry over https, or correct the port in DEPLOY_REGISTRY',
+    );
+    case 'unusable': return gap(name, 'the registry gave no usable answer', lookAgain);
   }
-  if (NOT_HTTPS.test(stderr)) {
-    return gap(name, 'the registry does not speak https, so Docker did not ask it', 'serve the registry over https, or correct the port in DEPLOY_REGISTRY');
-  }
-  return NO_SUCH_MANIFEST.test(stderr)
-    ? ok(name, 'the registry answers this machine, and does not hold the base image yet')
-    : gap(name, 'the registry gave no usable answer', lookAgain);
 }
 
 /** The name Docker stores a registry's login under. */
@@ -274,8 +269,7 @@ export async function checkLocal(run: Runner, input: LocalInput, env: Env): Prom
     ask(run, gitCommand(['--version'])),
     ask(run, gitCommand(lookup)),
     ask(run, gitCommand([...withoutLogin(repoUrl), ...lookup])),
-    // Without --debug, Docker reports some refusals as an unknown manifest.
-    ask(run, dockerCommand(['--debug', 'manifest', 'inspect', baseImage(input)], quick)),
+    askRegistry(run, baseImage(input)),
     ask(run, sshCommand(sshHost, 'dockerConfigKeys')),
     checkTrackedFiles(run, input),
     checkLogin(registry, env),

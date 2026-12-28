@@ -45,11 +45,7 @@ this machine's git needs a stored login of its own, or `tag-on-remote` is a gap.
 The registry accepts this machine when the command succeeds, or when it does not
 know the image: the base may not be pushed yet. Everything else is a gap.
 
-Docker ends with 1 for all failures and prints `no such manifest` for more than
-that one. It says the same after a registry took the login and then refused the
-image, and for a registry that speaks only http, which it never asks. With
-`--debug` it also prints the error behind it, so the check asks with that and
-looks for a refusal and for http first.
+How Docker's answer is told apart is in `checks/registry`.
 
 An http registry is a gap even when the host's Docker is set to allow it.
 

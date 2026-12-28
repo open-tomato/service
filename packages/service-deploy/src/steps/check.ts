@@ -7,14 +7,10 @@ import { checkRemote } from '../checks/remote.js';
 import { gap } from '../checks/reply.js';
 import { validateInput } from '../input.js';
 
+import { count, refusedInput } from './refused-input.js';
+
 function record(status: StepRecord['status'], summary: string, findings: readonly Finding[]): StepRecord {
   return { step: 'check', status, summary, findings, images: [] };
-}
-
-function count(amount: number, noun: string): string {
-  return amount === 1
-    ? `1 ${noun}`
-    : `${amount} ${noun}s`;
 }
 
 /** The findings of one group of checks, or one gap named `name` when the group threw. */
@@ -44,10 +40,7 @@ async function settled(name: string, subject: string, checks: Promise<readonly F
  */
 export async function check(run: Runner, source: InputSource): Promise<StepRecord> {
   const checked = validateInput(source);
-  if (!checked.ok) {
-    const { problems } = checked;
-    return record('failed', `${count(problems.length, 'input value')} cannot be used, so nothing was checked`, problems);
-  }
+  if (!checked.ok) return refusedInput('check', checked.problems, 'nothing was checked');
 
   const { input } = checked;
   const findings = (await Promise.all([

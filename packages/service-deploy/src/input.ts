@@ -37,9 +37,12 @@ export interface InputProblem extends Finding {
   readonly fix: string;
 }
 
+/** What {@link validateInputWithoutTag} gives: a {@link DeployInput} with no tag. */
+export type TaglessInput = Omit<DeployInput, 'tag'>;
+
 /** The checked input, or every problem found in it. */
-export type InputResult =
-  | { readonly ok: true; readonly input: DeployInput }
+export type InputResult<Input = DeployInput> =
+  | { readonly ok: true; readonly input: Input }
   | { readonly ok: false; readonly problems: readonly InputProblem[] };
 
 /** One field's checked value, or its problem. */
@@ -174,6 +177,32 @@ function readProxyNetwork(network: string | undefined): Reading {
     : refuse('proxy-network', 'DEPLOY_PROXY_NETWORK is not a Docker network name', fix);
 }
 
+function readTagless({ manifest, env }: Omit<InputSource, 'tag'>): Record<keyof TaglessInput, Reading> {
+  return {
+    appId: readAppId(field(manifest, 'name')),
+    repoUrl: readRepoUrl(field(manifest, 'repository')),
+    sshHost: readSshHost(env['DEPLOY_SSH_HOST']),
+    registry: readRegistry(env['DEPLOY_REGISTRY']),
+    root: readRoot(env['DEPLOY_ROOT']),
+    proxyNetwork: readProxyNetwork(env['DEPLOY_PROXY_NETWORK']),
+  };
+}
+
+/** The frozen values of `readings`, or every problem in them. */
+function collect<Key extends string>(readings: Record<Key, Reading>): InputResult<Readonly<Record<Key, string>>> {
+  const entries = Object.entries<Reading>(readings);
+  const problems = entries.flatMap(([, reading]) => 'problem' in reading
+    ? [reading.problem]
+    : []);
+  if (problems.length > 0) return Object.freeze({ ok: false, problems: Object.freeze(problems) });
+
+  const values = entries.flatMap(([key, reading]) => 'value' in reading
+    ? [[key, reading.value]]
+    : []);
+  const input = Object.freeze(Object.fromEntries(values) as Record<Key, string>);
+  return Object.freeze({ ok: true, input });
+}
+
 /**
  * Checks everything a deploy is asked with, before any command runs.
  *
@@ -182,27 +211,19 @@ function readProxyNetwork(network: string | undefined): Reading {
  * problem names the field and never repeats its value.
  */
 export function validateInput(source: InputSource): InputResult {
-  const { tag, manifest, env } = source;
-  const readings = {
-    tag: readTag(tag),
-    appId: readAppId(field(manifest, 'name')),
-    repoUrl: readRepoUrl(field(manifest, 'repository')),
-    sshHost: readSshHost(env['DEPLOY_SSH_HOST']),
-    registry: readRegistry(env['DEPLOY_REGISTRY']),
-    root: readRoot(env['DEPLOY_ROOT']),
-    proxyNetwork: readProxyNetwork(env['DEPLOY_PROXY_NETWORK']),
-  } satisfies Record<keyof DeployInput, Reading>;
+  return collect({ tag: readTag(source.tag), ...readTagless(source) });
+}
 
-  const problems = Object.values(readings).flatMap((reading) => 'problem' in reading
-    ? [reading.problem]
-    : []);
-  if (problems.length > 0) return Object.freeze({ ok: false, problems: Object.freeze(problems) });
-
-  const values = Object.entries(readings).flatMap(([key, reading]) => 'value' in reading
-    ? [[key, reading.value]]
-    : []);
-  const input = Object.freeze(Object.fromEntries(values) as DeployInput);
-  return Object.freeze({ ok: true, input });
+/**
+ * Checks the same as {@link validateInput} but for the tag, for a step that
+ * needs none.
+ *
+ * @param source - The app's parsed `package.json` and the environment. A tag in
+ * it is not read.
+ * @returns The frozen input without a tag, or every problem in the rest.
+ */
+export function validateInputWithoutTag(source: Omit<InputSource, 'tag'>): InputResult<TaglessInput> {
+  return collect(readTagless(source));
 }
 
 /**

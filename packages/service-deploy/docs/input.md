@@ -13,6 +13,9 @@ is for the checks that run commands.
 so one run names all there is to fix. A problem is a `Finding` with the status
 `gap`, ready to go into a step's record.
 
+`validateInputWithoutTag` checks the rest without the tag, by the same rules.
+It is for `build-base`, which can be run alone and has no tag to ask for.
+
 ## What is accepted
 
 | Value | Read from | Accepted |

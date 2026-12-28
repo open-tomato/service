@@ -2,7 +2,7 @@ import type { DeployInput, InputProblem, InputSource } from './input.js';
 
 import { describe, expect, it } from 'vitest';
 
-import { appImage, BASE_VERSION, baseImage, validateInput } from './input.js';
+import { appImage, BASE_VERSION, baseImage, validateInput, validateInputWithoutTag } from './input.js';
 
 /** The values a deploy reads, all valid and none of them an example a fix quotes. */
 const VALID = {
@@ -124,6 +124,23 @@ describe('validateInput', () => {
 
     expect(result.ok).toBe(true);
     expect(JSON.stringify(result)).not.toContain('fake-token-abcd');
+  });
+});
+
+describe('validateInputWithoutTag', () => {
+  it('returns the other six values, whatever the tag is', () => {
+    const result = validateInputWithoutTag(source({ tag: ';' }));
+
+    expect(result.ok && { tag: VALID.tag, ...result.input }).toEqual(accepted());
+    expect(result.ok && result.input).not.toHaveProperty('tag');
+  });
+
+  it('gives the problems validateInput does, but for the tag', () => {
+    const nothing = { manifest: {}, env: {} };
+    const [tag, ...others] = refused({ tag: undefined, ...nothing });
+
+    expect(tag?.name).toBe('tag');
+    expect(validateInputWithoutTag(nothing)).toEqual({ ok: false, problems: others });
   });
 });
 
