@@ -10,8 +10,8 @@ outside the app's image and has no dependencies.
 
 > **Status: in development.** The package exports the steps `check`,
 > `buildBase`, `build` and `publish`, and `deploy`, which runs all four. The
-> `service-deploy` command around them is not built yet, and no step starts a
-> container.
+> `service-deploy` command runs one step or a whole deploy, and
+> `service-deploy --help` lists its commands. No step starts a container.
 
 ## Records
 
