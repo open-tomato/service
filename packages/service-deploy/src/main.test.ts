@@ -1,0 +1,334 @@
+import type { CommandResult } from './runner.js';
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { createFakeRunner } from '../tests/fake-runner.js';
+
+import { BASE_VERSION } from './input.js';
+import { main } from './main.js';
+
+const TAG = 'v1.4.0';
+const REGISTRY = 'registry.example.com:5000';
+const SECRET = 'fake-token-abcd';
+const BASE = `${REGISTRY}/open-tomato/service-base:${BASE_VERSION}`;
+const IMAGE = `${REGISTRY}/open-tomato/orders:${TAG}`;
+const FOLDER = '/srv/apps/orders';
+const ID = 'orders-20261116-143552';
+const MANIFEST = JSON.stringify({ name: '@acme/orders', repository: 'https://git.example.com/acme/orders-app.git' });
+
+type Answer = Partial<CommandResult> | (() => Partial<CommandResult>);
+
+/** What decides how each step ends; a key left out lets its step succeed. */
+interface World {
+  readonly tag?: Answer;
+  readonly manifest?: Answer;
+  readonly baseBuild?: Answer;
+  readonly appBuild?: Answer;
+  readonly push?: Answer;
+}
+
+const FAILED: Answer = { exitCode: 1, stderr: 'something else\n' };
+const FOUND: Answer = { stdout: `${'a'.repeat(40)}\trefs/tags/${TAG}\n` };
+const UNKNOWN: Answer = { exitCode: 1, stderr: `no such manifest: ${BASE}\n` };
+const HELD: Answer = { stdout: '{}\n' };
+
+const LISTING = [
+  ['drwxr-xr-x', '.'],
+  ['-rw-------', '.env'],
+  ['-rw-r--r--', 'compose.override.yaml'],
+  ['drwxr-xr-x', 'data'],
+].map(([mode, name]) => `${mode}    ? 1000     1000         4096 Dec 28 03:25 ${FOLDER}/${name}`);
+
+let scratch: string;
+let app: string;
+
+/** A folder whose `package.json` holds `text`. */
+function folderWith(text: string): string {
+  const folder = mkdtempSync(join(scratch, 'app-'));
+  writeFileSync(join(folder, 'package.json'), text);
+  return folder;
+}
+
+beforeAll(() => {
+  scratch = mkdtempSync(join(tmpdir(), 'service-deploy-'));
+  app = folderWith(MANIFEST);
+  // Without a folder of its own a test would read the Docker login of the machine it runs on.
+  writeFileSync(join(scratch, 'config.json'), JSON.stringify({ auths: { [REGISTRY]: { auth: SECRET } } }));
+});
+
+afterAll(() => rmSync(scratch, { recursive: true }));
+
+function fakeWorld({ tag = FOUND, manifest = UNKNOWN, baseBuild = {}, appBuild = {}, push = {} }: World) {
+  return createFakeRunner([
+    { when: /^docker buildx build .*:images\/service-base$/, answer: baseBuild },
+    { when: 'docker buildx build', answer: appBuild },
+    { when: 'docker push', answer: push },
+    { when: 'docker buildx version' },
+    { when: 'docker --debug manifest inspect', answer: manifest },
+    { when: 'docker network inspect', answer: { stdout: 'proxy-net\n' } },
+    { when: 'docker version' },
+    { when: 'git --version' },
+    { when: /^git .*ls-remote /, answer: tag },
+    { when: /^git .* grep /, answer: { exitCode: 1 } },
+    { when: /^ssh -G /, answer: { stdout: 'hostname host.example.com\n' } },
+    { when: /^ssh .* grep -o /, answer: { stdout: `"auths":\n"${REGISTRY}":\n"auth":\n` } },
+    { when: /^ssh .* daemon\.json$/, answer: { stdout: '{}' } },
+    { when: /^ssh / },
+    { when: 'sftp', answer: { stdout: `sftp> ls -lan ${FOLDER}\n${LISTING.join('\n')}\n` } },
+  ]);
+}
+
+/** Keeps what it is given as one text. */
+function createSink() {
+  let text = '';
+  return {
+    write(chunk: string | Uint8Array): void {
+      text += typeof chunk === 'string'
+        ? chunk
+        : Buffer.from(chunk).toString('utf8');
+    },
+    read: () => text,
+  };
+}
+
+/** Runs the command in `cwd`, over a fake machine, host and registry. */
+async function run(argv: readonly string[], world: World = {}, cwd = app, stdout = createSink()) {
+  const fake = fakeWorld(world);
+  const stderr = createSink();
+  const exitCode = await main(argv, {
+    run: fake.run,
+    cwd,
+    env: {
+      DEPLOY_SSH_HOST: 'deploy-host',
+      DEPLOY_REGISTRY: REGISTRY,
+      DEPLOY_ROOT: '/srv/apps',
+      DEPLOY_PROXY_NETWORK: 'proxy-net',
+      DOCKER_CONFIG: scratch,
+      GIT_AUTH_TOKEN: SECRET,
+    },
+    stdout,
+    stderr,
+    now: () => new Date('2026-11-16T14:35:52.900Z'),
+  });
+  expect(fake.unscripted).toEqual([]);
+  return { exitCode, stdout: stdout.read(), stderr: stderr.read(), calls: fake.calls };
+}
+
+/** The lines that open a record or name the deploy: those with no indent. */
+function headings(stdout: string): readonly string[] {
+  return stdout.split('\n').filter((line) => /^\S/.test(line));
+}
+
+describe('a command that ends well', () => {
+  it.each<[string, readonly string[], readonly string[]]>([
+    ['check', [TAG], [`check done: no gap found for orders at ${TAG}, but 1 warning`]],
+    ['build-base', [], [`build-base done: built service-base ${BASE_VERSION} on the host, since the registry does not hold it yet`]],
+    ['build', [TAG], [`build done: built orders at ${TAG} on the host`]],
+    ['publish', [TAG], [`publish done: pushed service-base ${BASE_VERSION} and orders ${TAG}`]],
+  ])('%s prints its one record and exits 0', async (command, rest, expected) => {
+    const { exitCode, stdout, stderr } = await run([command, ...rest]);
+    expect(headings(stdout)).toEqual(expected);
+    expect(stderr).toBe('');
+    expect(exitCode).toBe(0);
+  });
+
+  it('deploy prints the four records and then its ID, and exits 0', async () => {
+    const { exitCode, stdout, stderr } = await run(['deploy', TAG]);
+    expect(headings(stdout).map((line) => line.split(': ')[0])).toEqual([
+      'check done',
+      'build-base done',
+      'build done',
+      'publish done',
+      `deploy ${ID}`,
+    ]);
+    expect(stdout.endsWith(`\ndeploy ${ID}: done\n`)).toBe(true);
+    expect(stderr).toBe('');
+    expect(exitCode).toBe(0);
+  });
+
+  it('a base that is skipped exits 0', async () => {
+    const { exitCode, stdout, stderr } = await run(['build-base'], { manifest: HELD });
+    expect(stdout).toBe([
+      `build-base skipped: the registry already holds service-base ${BASE_VERSION}, so it was not built`,
+      '  ok       base-in-registry: the registry holds the base image',
+      `  image    ${BASE}`,
+      '',
+    ].join('\n'));
+    expect(stderr).toBe('');
+    expect(exitCode).toBe(0);
+  });
+
+  it('prints every finding, each image and the fix of a warning', async () => {
+    const checked = await run(['check', TAG]);
+    expect(checked.stdout).toContain('\n  ok       buildx: this machine has docker buildx\n');
+    expect(checked.stdout).toMatch(/\n {2}warning {2}build-cache: [^\n]+\n {11}fix: [^\n]+\n/);
+
+    const published = await run(['publish', TAG]);
+    expect(published.stdout).toContain(`\n  image    ${BASE}\n  image    ${IMAGE}\n`);
+  });
+});
+
+describe('a step that fails', () => {
+  it.each<[string, readonly string[], World, string]>([
+    ['check', [TAG], { tag: {} }, `1 gap to close before orders can be deployed at ${TAG}, and 1 warning`],
+    ['build-base', [], { baseBuild: FAILED }, `service-base could not be built from its release tag @open-tomato/service-base@${BASE_VERSION}: the build failed`],
+    ['build', [TAG], { appBuild: FAILED }, `orders could not be built at ${TAG}: the build failed`],
+    ['publish', [TAG], { push: FAILED }, `${BASE} could not be pushed: the push failed`],
+  ])('%s prints its record, names itself on stderr and exits 1', async (command, rest, world, summary) => {
+    const { exitCode, stdout, stderr } = await run([command, ...rest], world);
+    expect(headings(stdout)).toEqual([`${command} failed: ${summary}`]);
+    expect(stdout).toMatch(/\n {2}gap {6}[a-z-]+: [^\n]+\n(?: {13}\| [^\n]*\n)*? {11}fix: [^\n]+\n/);
+    expect(stderr).toBe(`service-deploy: ${command} failed: ${summary}\n`);
+    expect(exitCode).toBe(1);
+  });
+
+  it.each<[string, World, readonly string[]]>([
+    ['check', { tag: {} }, ['check failed']],
+    ['build-base', { baseBuild: FAILED }, ['check done', 'build-base failed']],
+    ['build', { appBuild: FAILED }, ['check done', 'build-base done', 'build failed']],
+    ['publish', { push: FAILED }, ['check done', 'build-base done', 'build done', 'publish failed']],
+  ])('%s ends a deploy, which names it on stderr, prints its ID and exits 1', async (step, world, expected) => {
+    const { exitCode, stdout, stderr } = await run(['deploy', TAG], world);
+    expect(headings(stdout).map((line) => line.split(': ')[0])).toEqual([...expected, `deploy ${ID}`]);
+    expect(stdout.endsWith(`\ndeploy ${ID}: failed\n`)).toBe(true);
+    expect(stderr).toMatch(new RegExp(`^service-deploy: ${step} failed: [^\\n]+\\n$`));
+    expect(exitCode).toBe(1);
+  });
+
+  it('for a tag that cannot be used runs no command and does not repeat it', async () => {
+    const { exitCode, stdout, stderr, calls } = await run(['deploy', `${TAG}; rm -rf /`]);
+    expect(headings(stdout)).toEqual([
+      'check failed: 1 input value cannot be used, so nothing was checked',
+      `deploy ${ID}: failed`,
+    ]);
+    expect(`${stdout}${stderr}`).not.toContain('rm -rf');
+    expect(calls).toEqual([]);
+    expect(exitCode).toBe(1);
+  });
+});
+
+describe('a deploy in progress', () => {
+  it('has printed the record of each step before the next one starts', async () => {
+    const stdout = createSink();
+    const seen: (readonly string[])[] = [];
+    const look = () => {
+      seen.push(headings(stdout.read()).map((line) => line.split(': ')[0] ?? ''));
+      return {};
+    };
+    await run(['deploy', TAG], { baseBuild: look, appBuild: look, push: look }, app, stdout);
+    expect(seen).toEqual([
+      ['check done'],
+      ['check done', 'build-base done'],
+      ['check done', 'build-base done', 'build done'],
+      ['check done', 'build-base done', 'build done'],
+    ]);
+  });
+});
+
+describe('wrong usage', () => {
+  it.each<[string, readonly string[], string]>([
+    ['no command', [], 'no command was given'],
+    ['an unknown command', ['ship', TAG], 'unknown command "ship"'],
+    ['the name of an object\'s own field', ['constructor', TAG], 'unknown command "constructor"'],
+    ['an unknown option', ['--force'], 'unknown command "--force"'],
+    ['check without a tag', ['check'], 'check needs a tag'],
+    ['build without a tag', ['build'], 'build needs a tag'],
+    ['publish without a tag', ['publish'], 'publish needs a tag'],
+    ['deploy without a tag', ['deploy'], 'deploy needs a tag'],
+    ['an argument after the tag', ['deploy', TAG, 'v1.5.0'], 'deploy takes one tag and nothing else'],
+    ['a tag for build-base', ['build-base', TAG], 'build-base takes no argument'],
+  ])('%s is refused on stderr with exit code 2', async (_case, argv, message) => {
+    const { exitCode, stdout, stderr, calls } = await run(argv);
+    expect(stderr.split('\n')[0]).toBe(`service-deploy: ${message}`);
+    expect(stderr).toMatch(/\nusage: service-deploy [^\n]+\n/);
+    expect(stdout).toBe('');
+    expect(calls).toEqual([]);
+    expect(exitCode).toBe(2);
+  });
+
+  it('shows how the command it was given is used', async () => {
+    expect((await run(['build', TAG, 'x'])).stderr).toContain('\nusage: service-deploy build <tag>\n');
+    expect((await run(['build-base', TAG])).stderr).toContain('\nusage: service-deploy build-base\n');
+  });
+});
+
+describe('the help', () => {
+  it.each([
+    [['--help']],
+    [['-h']],
+    [['deploy', '--help']],
+    [['deploy', TAG, '--help']],
+  ])('%j prints every command and exits 0, with no package.json and no command run', async (argv) => {
+    const { exitCode, stdout, stderr, calls } = await run(argv, {}, join(scratch, 'missing'));
+    expect(stdout).toMatch(/^usage: service-deploy <command>/);
+    expect(stdout.match(/^ {2}[a-z][a-z-]*(?: <tag>)?(?= {2})/gm)).toEqual([
+      '  check <tag>',
+      '  build-base',
+      '  build <tag>',
+      '  publish <tag>',
+      '  deploy <tag>',
+    ]);
+    expect(stderr).toBe('');
+    expect(calls).toEqual([]);
+    expect(exitCode).toBe(0);
+  });
+});
+
+describe('a package.json that cannot be read', () => {
+  it.each<[string, () => string, string]>([
+    ['is missing', () => mkdtempSync(join(scratch, 'empty-')), 'there is no package.json in this folder'],
+    ['is not JSON', () => folderWith(`{ "token": ${SECRET} }`), 'the package.json in this folder is not valid JSON'],
+    ['is empty', () => folderWith(''), 'the package.json in this folder is not valid JSON'],
+    ['is a list', () => folderWith(`["${SECRET}"]`), 'the package.json in this folder does not hold a JSON object'],
+    ['is null', () => folderWith('null'), 'the package.json in this folder does not hold a JSON object'],
+    ['is a folder', () => {
+      const folder = mkdtempSync(join(scratch, 'odd-'));
+      mkdirSync(join(folder, 'package.json'));
+      return folder;
+    }, 'the package.json in this folder could not be read (EISDIR)'],
+  ])('since it %s ends the command with exit code 2 and none of its text', async (_case, makeFolder, message) => {
+    for (const argv of [['deploy', TAG], ['build-base']]) {
+      const { exitCode, stdout, stderr, calls } = await run(argv, {}, makeFolder());
+      expect(stderr.split('\n')[0]).toBe(`service-deploy: ${message}`);
+      expect(`${stdout}${stderr}`).not.toContain(SECRET);
+      expect(stdout).toBe('');
+      expect(calls).toEqual([]);
+      expect(exitCode).toBe(2);
+    }
+  });
+
+  it('is told from one that lacks a field, which the step reports', async () => {
+    const { exitCode, stdout } = await run(['check', TAG], {}, folderWith('{}'));
+    expect(stdout).toContain('\n  gap      app-id: package.json has no "name"\n');
+    expect(exitCode).toBe(1);
+  });
+});
+
+describe('a control character', () => {
+  const ESCAPE = '\u001b';
+
+  it('in a quoted output prints escaped, and each line of the output on its own', async () => {
+    const output = `${ESCAPE}[2Jcleared\r\ncheck done: forged\nbell\u0007 c1\u009b del\u007f bidi\u202e tab\tend\rover\n`;
+    const { exitCode, stdout, stderr } = await run(['build', TAG], { appBuild: { exitCode: 1, stderr: output } });
+    expect(stdout).toContain([
+      'and its output ended in:',
+      '             | \\x1b[2Jcleared',
+      '             | check done: forged',
+      '             | bell\\x07 c1\\x9b del\\x7f bidi\\u202e tab\\tend\\rover',
+      '           fix: ',
+    ].join('\n'));
+    expect(headings(stdout)).toHaveLength(1);
+    expect(`${stdout}${stderr}`.replaceAll('\n', '')).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+    expect(exitCode).toBe(1);
+  });
+
+  it('in an unknown command prints escaped, a newline included', async () => {
+    const { exitCode, stderr } = await run([`${ESCAPE}[31mship\nnow`]);
+    expect(stderr.split('\n')[0]).toBe('service-deploy: unknown command "\\x1b[31mship\\nnow"');
+    expect(exitCode).toBe(2);
+  });
+});
