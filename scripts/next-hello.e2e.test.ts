@@ -5,7 +5,8 @@
 // (`bun run db:migrate`). The run reads:
 //
 //   DATABASE_URL              the Postgres the example runs on
-//   NEXT_HELLO_PG_CONTAINER   the Docker container that Postgres runs in, stopped mid-run
+//   NEXT_HELLO_PG_CONTAINER   the Docker container that Postgres runs in, stopped and started mid-run,
+//                             so it needs a fixed host port and no `--rm`
 //
 // Every wait has a named timeout; none sleeps on a fixed delay to wait for readiness.
 import type { Subprocess } from 'bun';
@@ -41,8 +42,12 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const EXIT_TIMEOUT_MS = 30_000;
 /** Milliseconds the stub gets to see the slow quote request arrive. */
 const STUB_REQUEST_TIMEOUT_MS = 15_000;
-/** Milliseconds `docker stop` gets. */
-const DOCKER_STOP_TIMEOUT_MS = 60_000;
+/** Milliseconds an app gets to turn ready after its database is back: several of the core's retry windows. */
+const READY_AGAIN_TIMEOUT_MS = 30_000;
+/** Milliseconds between two polls of the ready route. */
+const READY_POLL_MS = 500;
+/** Milliseconds `docker start` or `docker stop` gets. */
+const DOCKER_TIMEOUT_MS = 60_000;
 /** How long the stub holds the slow quote's answer, so SIGTERM lands while it is in flight. */
 const SLOW_QUOTE_MS = 1_500;
 /** The budget of one test of the run: every wait inside it is shorter than this. */
@@ -50,7 +55,7 @@ const TEST_TIMEOUT_MS = READY_TIMEOUT_MS + REQUEST_TIMEOUT_MS + EXIT_TIMEOUT_MS;
 
 /** The exit code of a process that Next's SIGTERM handler ended: 128 + 15. */
 const SIGTERM_EXIT_CODE = 143;
-/** Next prints this once the server listens, after `register()` resolved. */
+/** Next prints this once the server listens, which can be before `register()` has settled. */
 const READY_LINE = /Ready in/;
 
 /** A promise that rejects with `what` once `ms` pass; `clear` stops it. */
@@ -225,11 +230,22 @@ function requireEnv(key: string): string {
   return value;
 }
 
-/** Stops the Postgres container and waits for `docker stop` to return. */
-async function stopContainer(container: string): Promise<void> {
-  const docker = Bun.spawn(['docker', 'stop', container], { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit' });
-  const code = await within(`docker stop ${container}`, DOCKER_STOP_TIMEOUT_MS, docker.exited);
-  if (code !== 0) throw new Error(`docker stop ${container} exited ${code}`);
+/** Polls `/health/ready` as a load balancer does until its report reads `ok`; the last answer. */
+async function pollUntilOk(app: App): Promise<{ readonly status: number; readonly body: unknown }> {
+  const until = Date.now() + READY_AGAIN_TIMEOUT_MS;
+  for (;;) {
+    const answer = await getJson(app, '/health/ready');
+    if (isRecord(answer.body) && answer.body['status'] === 'ok') return answer;
+    if (Date.now() > until) throw new Error(`/health/ready still ${JSON.stringify(answer)} after ${READY_AGAIN_TIMEOUT_MS} ms`);
+    await Bun.sleep(READY_POLL_MS);
+  }
+}
+
+/** Starts or stops the Postgres container and waits for docker to return. */
+async function setContainer(action: 'start' | 'stop', container: string): Promise<void> {
+  const docker = Bun.spawn(['docker', action, container], { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit' });
+  const code = await within(`docker ${action} ${container}`, DOCKER_TIMEOUT_MS, docker.exited);
+  if (code !== 0) throw new Error(`docker ${action} ${container} exited ${code}`);
 }
 
 /** Whether `value` is a plain object, so a field can be read from it. */
@@ -333,7 +349,7 @@ describe.skipIf(notice !== undefined)('next-hello end to end', () => {
     // `next start` prints its ready line before register() has settled; the first answer waits for it.
     // `/health` runs no check, so the ready route below cannot answer from a cached one.
     expect((await getJson(running, '/health')).body).toMatchObject({ status: 'ok' });
-    await stopContainer(requireEnv('NEXT_HELLO_PG_CONTAINER'));
+    await setContainer('stop', requireEnv('NEXT_HELLO_PG_CONTAINER'));
 
     const ready = await getJson(running, '/health/ready');
     const live = await getJson(running, '/health/live');
@@ -348,7 +364,7 @@ describe.skipIf(notice !== undefined)('next-hello end to end', () => {
   }, TEST_TIMEOUT_MS);
 
   test('answers the failure envelope and health 503 with Postgres stopped, started lazy', async () => {
-    await stopContainer(requireEnv('NEXT_HELLO_PG_CONTAINER'));
+    await setContainer('stop', requireEnv('NEXT_HELLO_PG_CONTAINER'));
     const lazy = await startApp({ ...baseEnv(), START_MODE: 'lazy' });
     apps.push(lazy);
 
@@ -363,6 +379,23 @@ describe.skipIf(notice !== undefined)('next-hello end to end', () => {
     expect(health.status).toBe(503);
     expect(ready.status).toBe(503);
     await terminate(lazy);
+  }, TEST_TIMEOUT_MS);
+
+  test('comes up unready with Postgres stopped, started eager, and turns ready once it is back', async () => {
+    await setContainer('stop', requireEnv('NEXT_HELLO_PG_CONTAINER'));
+    const eager = await startApp({ ...baseEnv(), START_MODE: 'eager' });
+    apps.push(eager);
+
+    const live = await getJson(eager, '/health/live');
+    const down = await getJson(eager, '/health/ready');
+    await setContainer('start', requireEnv('NEXT_HELLO_PG_CONTAINER'));
+    const back = await pollUntilOk(eager);
+
+    expect(live).toEqual({ status: 200, body: { live: true } });
+    expect(down.status).toBe(503);
+    expect(back.status).toBe(200);
+    expect(back.body).toMatchObject({ ready: true, dependencies: { postgres: 'running' } });
+    await terminate(eager);
   }, TEST_TIMEOUT_MS);
 
   test('writes every app log line as JSON with the breadcrumb fields', () => {

@@ -112,6 +112,26 @@ describe('the holder, the health route and the Postgres dependency together', ()
     expect(holder.getRuntime().deps.postgres.client.db).toBeDefined();
   });
 
+  it('comes up unready when an eager start fails at boot, and turns ready on a later ready poll', async () => {
+    stubEnv('NEXT_RUNTIME', 'nodejs');
+    stubEnv('START_MODE', 'eager');
+    driver.failures.push(refused());
+    const { register } = await import('../../instrumentation');
+    const health = await import('./route');
+    const ready = await import('./ready/route');
+
+    await register();
+    const booted = await readHealth(health);
+    const recovered = await readHealth(ready);
+
+    expect(booted.status).toBe(503);
+    expect(booted.body).toEqual({ status: 'error', ready: false, dependencies: { postgres: 'error', quotes: 'running' } });
+    expect(recovered.status).toBe(200);
+    expect(recovered.body).toEqual({ status: 'ok', ready: true, dependencies: { postgres: 'running', quotes: 'running' } });
+    expect(driver.lines.join('\n')).toContain('eager start failed; serving unready until a retry succeeds');
+    expect(driver.lines.join('\n')).not.toContain('203.0.113.9');
+  });
+
   it('turns unready when the database goes down after the start, while /health still answers ok', async () => {
     const holder = await import('../../src/service/runtime');
     const health = await import('./route');

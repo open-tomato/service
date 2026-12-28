@@ -649,7 +649,9 @@ export async function ensureStarted(): Promise<void> {
 }
 ```
 
-The eager start, with the `START_MODE` check. Only with an eager start.
+The eager start, with the `START_MODE` check. Only with an eager start. When
+the database is down at boot, the app comes up unready, and each poll of
+`/health/ready` tries the start again.
 
 <!-- from: instrumentation.ts -->
 ```ts
@@ -663,12 +665,18 @@ export const NODE_RUNTIME = 'nodejs';
  * with `lazy` it starts nothing and the first route to await
  * `ensureStarted()` starts them. Under any other runtime it does nothing.
  *
+ * A failed start does not fail the boot. Next.js would answer 500 on every
+ * route until a restart, `/health/live` included, and a restart does not
+ * bring a database back. The app comes up unready instead. No timer retries:
+ * the next poll of `/health/ready`, or the next request to a route that
+ * awaits `ensureStarted()`, tries the start again. The runtime has logged the
+ * failure itself by then.
+ *
  * The config and the runtime holder are imported inside the Node branch, so
  * the edge bundle of this file carries neither.
  *
- * @throws `ConfigError` naming the bad env keys, in either mode; in `eager`
- *   mode, the failing dependency's error too, which Next.js rethrows, so the
- *   server does not boot.
+ * @throws `ConfigError` naming the bad env keys, in either mode, and the
+ *   error of a runtime that cannot be created: no retry mends those.
  */
 export async function register(): Promise<void> {
   if (process.env['NEXT_RUNTIME'] !== NODE_RUNTIME) {
@@ -678,8 +686,13 @@ export async function register(): Promise<void> {
   if (loadConfig(process.env).START_MODE === 'lazy') {
     return;
   }
-  const { ensureStarted } = await import('./src/service/runtime');
-  await ensureStarted();
+  const { ensureStarted, getRuntime } = await import('./src/service/runtime');
+  const { logger } = getRuntime();
+  try {
+    await ensureStarted();
+  } catch {
+    logger.warn({ startMode: 'eager' }, 'eager start failed; serving unready until a retry succeeds');
+  }
 }
 ```
 
@@ -746,11 +759,9 @@ export const dynamic = 'force-dynamic';
  * the start turns it 503 until the database is back. Before the first start it
  * answers 200 and starts nothing, so a lazy start's first request gets through.
  *
- * After a failed lazy start, the poll tries the start again. A try still
- * running reads `starting`, which the core counts as ready, so a database that
- * hangs instead of refusing answers 200 until that try fails. A failed eager
- * start is not retried: once `register()` throws, Next.js answers 500 on every
- * route until the process restarts.
+ * After a failed start, eager or lazy, the poll tries the start again. A try
+ * still running reads `starting`, which the core counts as ready, so a
+ * database that hangs instead of refusing answers 200 until that try fails.
  *
  * @throws `ConfigError` naming the bad env keys, which Next.js answers with 500.
  */
