@@ -92,3 +92,13 @@ the exit code and both outputs of every command, done and failed. The builds
 and pushes of one deploy look at what was printed so far, which shows that a
 record is not held back until the end. `src/cli.test.ts` imports the program
 with an unknown command and reads the exit code of the process.
+
+`tests/deploy.integration.test.ts` drives `main` over one fake host, registry
+and git remote that keep what the commands change: a build puts an image on the
+host, a push takes it to the registry, and the next deploy sees both. That is
+how a second deploy is shown to leave the base alone. It also reads every
+command of a history of failed and finished deploys: what runs over ssh is one
+of the constants, `GIT_AUTH_TOKEN` is in no argument and no printed line, and no
+command writes to `.env` or `compose.override.yaml`. "Printed" means what `main`
+writes; the fake streams nothing of its own, so the test says nothing about what
+a real build or push sends to the terminal.
