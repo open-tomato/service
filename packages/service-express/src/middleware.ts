@@ -156,9 +156,10 @@ export function entryAt(req: Request, _res: Response, next: NextFunction): void 
  *    `'[redacted]'`) and `query`, the query string's keys only; it has no `req`.
  *    At the end it writes `request completed` with `req: { method, url }` (no
  *    query string), `res: { statusCode }` and `responseTime` under the same
- *    `traceId`; a failed request (a 5xx, or an error pino-http saw) closes with
- *    the same `info` line and no `err` ({@link dropClosingError}), since the
- *    error handler writes the request's one `err` line
+ *    `traceId`, or `request aborted` when the connection closed before the
+ *    response ended. A failed request (a 5xx, or an error pino-http saw) closes
+ *    with the same `info` line and no `err` ({@link dropClosingError}), since
+ *    the error handler writes the request's one `err` line
  * 2. {@link entryAt} — binds `entryAt` on `req.log`, straight after pino-http,
  *    so a record written through `req.log` carries it and pino-http's entry
  *    and closing lines do not

@@ -17,7 +17,9 @@ logger at runtime, so the logger must be one; the core `Logger` type alone
 does not promise that.
 
 Each request gets two lines of its own: an entry line when it arrives and a
-`request completed` line when it closes, both under its `traceId`.
+`request completed` line when it closes, both under its `traceId`. A request
+cut before its response ends gets `request aborted` in place of
+`request completed`.
 
 ## The entry line
 

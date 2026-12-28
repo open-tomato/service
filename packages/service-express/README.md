@@ -251,7 +251,9 @@ cut from `url`, `res: { statusCode }` and `responseTime`. It has no headers,
 so no credential reaches it. The terminal draws it as a tail such as
 `GET /orders/o-1 → 404 43ms`. A request that fails, with a 5xx or with an
 error, closes with the same `info` line; its error has its own one line from
-the error handler, see [Errors](#errors).
+the error handler, see [Errors](#errors). A request whose connection closes
+before its response ends, a client disconnect included, closes with
+`request aborted` in place of `request completed`.
 
 ### +Nms on a route's lines
 
