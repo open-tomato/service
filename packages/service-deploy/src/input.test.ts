@@ -2,7 +2,7 @@ import type { DeployInput, InputProblem, InputSource } from './input.js';
 
 import { describe, expect, it } from 'vitest';
 
-import { appImage, BASE_VERSION, baseImage, validateInput, validateInputWithoutTag } from './input.js';
+import { appImage, BASE_VERSION, baseImage, readNames, validateInput, validateInputWithoutTag } from './input.js';
 
 /** The values a deploy reads, all valid and none of them an example a fix quotes. */
 const VALID = {
@@ -383,6 +383,18 @@ describe('DEPLOY_PROXY_NETWORK', () => {
 
   it.each(['a', '-proxy', '_proxy', '.proxy', '--help', 'proxy/net', 'proxy:net'])('may not be %s', (network) => {
     expect(onlyProblem({ network }).name).toBe('proxy-network');
+  });
+});
+
+describe('the names alone', () => {
+  it('are read without the environment', () => {
+    const { tag, manifest } = source({ name: '@acme/orders' });
+    expect(readNames({ tag, manifest })).toStrictEqual({ appId: 'orders', tag: 'v1.4.0' });
+  });
+
+  it('are undefined where they cannot be used, each on its own', () => {
+    expect(readNames(source({ tag: 'v1;' }))).toStrictEqual({ appId: 'orders', tag: undefined });
+    expect(readNames(source({ name: 'orders;' }))).toStrictEqual({ appId: undefined, tag: 'v1.4.0' });
   });
 });
 

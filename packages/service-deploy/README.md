@@ -8,10 +8,10 @@ Deploy tooling for apps built on the
 [@open-tomato/service](https://github.com/open-tomato/service) stack. It runs
 outside the app's image and has no dependencies.
 
-> **Status: in development.** The package exports the deploy records so far.
-> The steps `check`, `build-base` and `build` are written but not exported yet.
-> The step `publish`, and the `service-deploy` command that runs all four, are
-> not built yet.
+> **Status: in development.** The package exports the steps `check`,
+> `buildBase`, `build` and `publish`, and `deploy`, which runs all four. The
+> `service-deploy` command around them is not built yet, and no step starts a
+> container.
 
 ## Records
 

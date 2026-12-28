@@ -16,6 +16,10 @@ so one run names all there is to fix. A problem is a `Finding` with the status
 `validateInputWithoutTag` checks the rest without the tag, by the same rules.
 It is for `build-base`, which can be run alone and has no tag to ask for.
 
+`readNames` gives the app's ID and the tag alone, by the same rules, and
+`undefined` for one that cannot be used. A deploy that fails on another value
+is still recorded under its app and its tag.
+
 ## What is accepted
 
 | Value | Read from | Accepted |
@@ -71,4 +75,5 @@ here, so an app takes a newer base by updating this package.
 start, inside and at the end of every field, and expects one problem, under
 that field's name, that does not hold the value. The rest covers each limit at
 its last accepted length and one past it, each missing setting, the refused URL
-schemes and the credentials a URL can hold.
+schemes and the credentials a URL can hold. `readNames` is read without
+the environment, and with one bad name at a time.

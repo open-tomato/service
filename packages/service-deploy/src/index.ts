@@ -1,2 +1,12 @@
+export { deploy, DEPLOY_STEPS } from './deploy.js';
 export { deployId } from './records.js';
+export { createRunner } from './runner.js';
+export { buildBase } from './steps/build-base.js';
+export { build } from './steps/build.js';
+export { check } from './steps/check.js';
+export { publish } from './steps/publish.js';
+export type { DeployOptions, DeployStep } from './deploy.js';
+export type { InputSource } from './input.js';
 export type { DeployRecord, Finding, StepName, StepRecord } from './records.js';
+export type { Command, CommandResult, CreateRunnerOptions, OutputSink, Runner, RunOptions } from './runner.js';
+export type { BuildBaseSource } from './steps/build-base.js';

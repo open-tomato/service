@@ -227,6 +227,19 @@ export function validateInputWithoutTag(source: Omit<InputSource, 'tag'>): Input
 }
 
 /**
+ * Reads what a deploy is known by, whatever else is wrong with its input.
+ *
+ * @param source - The tag and the app's parsed `package.json`.
+ * @returns The app's ID and the tag, each `undefined` when it cannot be used.
+ */
+export function readNames(source: Pick<InputSource, 'tag' | 'manifest'>): { readonly appId: string | undefined; readonly tag: string | undefined } {
+  const [appId, tag] = [readAppId(field(source.manifest, 'name')), readTag(source.tag)].map((reading) => 'value' in reading
+    ? reading.value
+    : undefined);
+  return { appId, tag };
+}
+
+/**
  * Names the base image in the registry.
  *
  * @param input - The checked input, read for its registry.

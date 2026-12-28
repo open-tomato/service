@@ -27,9 +27,11 @@ export interface StepRecord {
 
 /** What one deploy did, step by step. */
 export interface DeployRecord {
-  /** The deploy's ID, from {@link deployId}. */
+  /** The deploy's ID, from {@link deployId}; it opens with `unknown` when the app's ID cannot be used. */
   readonly id: string;
+  /** The app's ID, or empty when it cannot be used. */
   readonly app: string;
+  /** The tag, or empty when it cannot be used. */
   readonly tag: string;
   readonly status: 'done' | 'failed';
   /** The step that stopped the deploy, or `null` when none failed. */
