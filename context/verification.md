@@ -34,6 +34,11 @@ now.
   test is a real assertion.
 - Suites run on Node with no Bun stand-ins, so a passing suite says the
   code runs where the packages' users run it.
+- Read a package suite's result from vitest (`bunx vitest run <file>` in the
+  package, or the `test` gate), never from `bun test`, `--changed` included.
+  Bun's `vi` has no `stubEnv` or `unstubAllEnvs`, so a suite that calls them
+  fails there with `TypeError: vi.stubEnv is not a function` while it passes
+  under vitest. `bun test` is only for `./scripts`.
 
 ## Why check-node exists
 
