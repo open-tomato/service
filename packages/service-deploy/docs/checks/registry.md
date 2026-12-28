@@ -1,9 +1,9 @@
 # checks/registry
 
 Asks a registry whether it holds an image, and reads the answer. The check of
-the registry and the step `build-base` share it, so both read Docker the same
-way. Each decides for itself what an answer means: a refusal stops `check`, and
-only makes `build-base` build.
+the registry and the steps `build-base` and `publish` share it, so all read
+Docker the same way. Each decides for itself what an answer means: a refusal
+stops `check`, and only makes `build-base` build and `publish` push.
 
 The registry is asked from this machine, with this machine's login. The host's
 Docker plays no part in it.
@@ -25,10 +25,11 @@ and a refusal and http are looked for first.
 | `cut-short` | Docker did not start, was stopped, or got no answer in time; comes with the reason |
 | `unusable` | any other failure, an unreachable registry included |
 
-Only `held` and `unknown` say whether the registry holds the image.
+Only `held` and `unknown` say whether the registry holds the image. For the
+others `whyUnasked` gives the reason in words.
 
 ## Tests
 
-Covered through its two users: `src/checks/local.test.ts`, whose answers copy
-what Docker 29.1.3 printed for a scratch registry, and
-`src/steps/build-base.test.ts`.
+Covered through its users: `src/checks/local.test.ts`, whose answers copy
+what Docker 29.1.3 printed for a scratch registry,
+`src/steps/build-base.test.ts` and `src/steps/publish.test.ts`.

@@ -44,3 +44,14 @@ export function readRegistry(reply: Reply): RegistryAnswer {
     ? { state: 'unknown' }
     : { state: 'unusable' };
 }
+
+/** Why the registry left open whether it holds the image, or `undefined` when it gave an answer. */
+export function whyUnasked(answer: RegistryAnswer): string | undefined {
+  switch (answer.state) {
+    case 'cut-short': return answer.reason;
+    case 'refused': return 'it refused this machine';
+    case 'not-https': return 'it does not speak https';
+    case 'unusable': return 'it gave no usable answer';
+    default: return undefined;
+  }
+}

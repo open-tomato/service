@@ -1,9 +1,8 @@
-import type { RegistryAnswer } from '../checks/registry.js';
 import type { InputSource, TaglessInput } from '../input.js';
 import type { Finding, StepRecord } from '../records.js';
 import type { Runner } from '../runner.js';
 
-import { askRegistry, readRegistry } from '../checks/registry.js';
+import { askRegistry, readRegistry, whyUnasked } from '../checks/registry.js';
 import { gap, ok, unanswered, warning } from '../checks/reply.js';
 import { dockerCommand } from '../commands.js';
 import { BASE_VERSION, baseImage, validateInputWithoutTag } from '../input.js';
@@ -19,17 +18,6 @@ const RELEASE_TAG = `@open-tomato/service-base@${BASE_VERSION}`;
 
 function record(status: StepRecord['status'], summary: string, findings: readonly Finding[], images: readonly string[] = []): StepRecord {
   return { step: 'build-base', status, summary, findings, images };
-}
-
-/** Why the registry left open whether it holds the base, or `undefined` when it gave an answer. */
-function whyUnasked(answer: RegistryAnswer): string | undefined {
-  switch (answer.state) {
-    case 'cut-short': return answer.reason;
-    case 'refused': return 'it refused this machine';
-    case 'not-https': return 'it does not speak https';
-    case 'unusable': return 'it gave no usable answer';
-    default: return undefined;
-  }
 }
 
 async function buildUnlessHeld(run: Runner, input: TaglessInput): Promise<StepRecord> {
