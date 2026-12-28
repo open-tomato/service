@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { restartDependency } from './control.js';
 import { createDependency } from './dependency.js';
 import { createHttpClient } from './http-client.js';
-import { createConsoleLogger } from './logger.js';
+import { createConsoleLogger, scoped } from './logger.js';
 import { createRuntime } from './runtime.js';
 
 /** Milliseconds the fake breakers stay open before they go half-open. */
@@ -470,5 +470,27 @@ describe('health check — a client behind a breaker', () => {
     await advance(CACHE_MS);
     await expect(runtime.checkHealth()).resolves.toEqual({ status: 'ok', ready: true, dependencies: { auth: 'running' } });
     expect(linesSaying(lines, 'dependency check failed')).toHaveLength(1);
+  });
+});
+
+describe('health check — a client over an SDK with its own check, logging through a filtered scope', () => {
+  it('reads the client as checkless, never calls the SDK check, and keeps the inner logger level', async () => {
+    const sdkCheck = vi.fn(() => Promise.reject(driverFault('ECONNREFUSED')));
+    const client = createHttpClient({ check: sdkCheck }, { name: 'auth' });
+    const { logger, lines } = recordingLogger();
+    // The recording logger's child is itself, so it is the inner logger the scope wraps.
+    const inner = Object.assign(logger, { level: 'debug' });
+    const filtered = scoped(inner, 'health', { filter: { rules: [{ path: 'err', action: 'remove' }] } });
+    const runtime = createRuntime({ serviceId: 'orders', logger: filtered, dependencies: { auth: client } });
+    await runtime.ensureStarted();
+
+    const report = await runtime.checkHealth();
+
+    expect(client.check).toBeUndefined();
+    expect(report).toEqual({ status: 'ok', ready: true, dependencies: { auth: 'running' } });
+    expect(sdkCheck).toHaveBeenCalledTimes(0);
+    expect(linesSaying(lines, 'dependency check failed')).toEqual([]);
+    expect(filtered).not.toBe(inner);
+    expect((filtered as { level?: unknown }).level).toBe(inner.level);
   });
 });
