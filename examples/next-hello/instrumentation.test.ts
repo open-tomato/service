@@ -4,10 +4,14 @@ import { register } from './instrumentation';
 import { ConfigError } from './src/config';
 import { restoreEnv, stubEnv } from './tests/stub-env';
 
-/** The holder's `ensureStarted`, replaced so no dependency starts. */
-const ensureStarted = vi.hoisted(() => vi.fn<() => Promise<void>>());
+/** The holder, replaced so no dependency starts: its start, its runtime and the runtime's `warn`. */
+const { ensureStarted, getRuntime, warn } = vi.hoisted(() => ({
+  ensureStarted: vi.fn<() => Promise<void>>(),
+  getRuntime: vi.fn<() => { logger: { warn: unknown } }>(),
+  warn: vi.fn(),
+}));
 
-vi.mock('./src/service/runtime', () => ({ ensureStarted }));
+vi.mock('./src/service/runtime', () => ({ ensureStarted, getRuntime }));
 
 /** A connection string whose password a leaked message would show. */
 const DATABASE_URL = 'postgres://fake-user:fake-password-abcd@example.com:5432/hello';
@@ -15,6 +19,9 @@ const DATABASE_URL = 'postgres://fake-user:fake-password-abcd@example.com:5432/h
 beforeEach(() => {
   ensureStarted.mockReset();
   ensureStarted.mockResolvedValue(undefined);
+  warn.mockReset();
+  getRuntime.mockReset();
+  getRuntime.mockReturnValue({ logger: { warn } });
   stubEnv('NEXT_RUNTIME', 'nodejs');
   stubEnv('DATABASE_URL', DATABASE_URL);
   stubEnv('QUOTES_URL', 'https://quotes.example.com');
@@ -60,10 +67,30 @@ describe('register under the Node runtime', () => {
     expect(settled).toBe(true);
   });
 
-  it('rejects with the start error in eager mode', async () => {
+  it('comes up when the start fails in eager mode, and logs one line without the error', async () => {
     ensureStarted.mockRejectedValue(new Error('fake start failure'));
 
-    await expect(register()).rejects.toThrow('fake start failure');
+    await expect(register()).resolves.toBeUndefined();
+
+    // The runtime has already logged the error itself; this line says what the app does about it.
+    expect(warn.mock.calls).toEqual([
+      [{ startMode: 'eager' }, 'eager start failed; serving unready until a retry succeeds'],
+    ]);
+  });
+
+  it('logs nothing when the start succeeds', async () => {
+    await register();
+
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('still rejects when the runtime cannot be created, since no retry would mend it', async () => {
+    getRuntime.mockImplementation(() => {
+      throw new TypeError('createRuntime: duplicate dependency or client name "postgres"');
+    });
+
+    await expect(register()).rejects.toThrow('duplicate dependency');
+    expect(ensureStarted).not.toHaveBeenCalled();
   });
 
   it('starts nothing when START_MODE is lazy', async () => {
