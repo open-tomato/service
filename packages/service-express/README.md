@@ -95,7 +95,7 @@ returns the verified claims. Without `auth`, both are no-ops.
 | rate limit | 100 requests per 60 s by default; set `rateLimit` |
 | body parsing | JSON and URL-encoded, up to `1mb` by default; set `body.limit` |
 | request log | pino-http: an entry line on arrival and a closing line at the end, credential headers redacted; `req.log` carries the request's `traceId` and `entryAt`, see [The request trail](#the-request-trail) |
-| error handler | answers `{ code, message, details? }`, a `5xx` without the error's own text; one log line per error it answers, and none once the response has started; see [Errors](#errors) |
+| error handler | answers `{ code, message, details? }`, a `5xx` without the error's own text; one log line per error, also once the response has started, when no body can be sent; see [Errors](#errors) |
 | `GET /health` | `200 {"status":"ok"}`, or `503` once a dependency or client is in `error` |
 | `GET /health/ready` | runs the dependencies' and clients' checks; `200` when ready, `503` when not, with `Cache-Control: no-store` |
 | `GET /health/live` | `200 {"live":true}`, whenever the process answers |
@@ -358,7 +358,7 @@ The `errors` option sets what the service does with an error. `errors.format`
 sends a body of your own; `formatError` is its alias until the next major, and
 `errors.format` wins when both are set. A formatter that throws gives the
 default rule's answer for that error. `errors.onError` is called once per
-error the handler answers, with its trace id, identity, transport, entry point,
+error the handler reports, with its trace id, identity, transport, entry point,
 status and code. A promise it returns is not awaited, and a throw or a
 rejection writes one `onError failed` line; the client still gets its answer.
 
@@ -417,10 +417,13 @@ service.app.use(teamErrors);
 
 Three cases need care. A thrown string cannot be marked, so `isEscalated`
 reads `false` for it and a host that logs on `false` writes a second line.
-An error after the response has started is passed on with no line and no
-mark, whatever `throwOnError` says. And with no host handler, Express's own
-final handler answers the error: with the status it carries when that is a
-4xx or 5xx, and with its stack in the body unless `NODE_ENV` is `production`.
+An error after the response has started is reported once like any other, but
+no body can be sent: it is passed on whatever `throwOnError` says, and is
+marked only when that is `true`. And with no host handler, Express's own final
+handler answers the error: with the status it carries when that is a 4xx or
+5xx, and with its stack in the body unless `NODE_ENV` is `production`. Once
+the response has started, it closes the connection instead. Either way it also
+prints the error to stderr, unless `NODE_ENV` is `test`.
 
 ## The control plane
 
