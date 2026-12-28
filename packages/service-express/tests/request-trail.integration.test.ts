@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createService } from '../src/create-service.js';
 
 import { restoreEnv, stubEnv } from './stub-env.js';
+import { waitFor } from './wait-for.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -55,7 +56,7 @@ describe('createService — request trail (integration)', () => {
 
   /** The records of the request once its closing one is in. */
   async function written(): Promise<Entry[]> {
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(records.some((record) => record.msg === CLOSING)).toBe(true);
     });
     return [...records];

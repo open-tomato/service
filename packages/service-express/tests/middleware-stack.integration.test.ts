@@ -13,6 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createService } from '../src/create-service.js';
 
 import { restoreEnv, stubEnv } from './stub-env.js';
+import { waitFor } from './wait-for.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -86,7 +87,7 @@ describe('createService — default middleware stack (integration)', () => {
 
   /** The records of the one request made, once its closing one is in. */
   async function requestRecords(closing: string): Promise<Entry[]> {
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(records.some((record) => record.msg === closing)).toBe(true);
     });
     return [...records];
@@ -99,7 +100,7 @@ describe('createService — default middleware stack (integration)', () => {
 
   it('logs one report for a route that throws after res.write', async () => {
     // Express closes the connection, so the client sees no complete response.
-    await expect(request(handle!.app).get('/stream')).rejects.toMatchObject({ code: 'ECONNRESET' });
+    await expect(Promise.resolve(request(handle!.app).get('/stream'))).rejects.toMatchObject({ code: 'ECONNRESET' });
     const written = await requestRecords(CLOSING_CUT);
 
     const reports = written.filter((record) => 'err' in record);

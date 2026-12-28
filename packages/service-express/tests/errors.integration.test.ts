@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createService } from '../src/create-service.js';
 
 import { restoreEnv, stubEnv } from './stub-env.js';
+import { waitFor } from './wait-for.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -57,7 +58,7 @@ describe('createService — errors option (integration)', () => {
 
   /** The records written for one request: those since `records` was cleared, once its closing one is in. */
   async function requestRecords(closing = CLOSING): Promise<Entry[]> {
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(records.some((record) => record.msg === closing)).toBe(true);
     });
     return [...records];
@@ -166,8 +167,8 @@ describe('createService — errors option (integration)', () => {
       records.length = 0;
 
       // Express closes the connection, so the client sees no complete response.
-      await expect(request(handle.app).get('/stream')
-        .set('x-request-id', TRACE_ID)).rejects.toMatchObject({ code: 'ECONNRESET' });
+      await expect(Promise.resolve(request(handle.app).get('/stream')
+        .set('x-request-id', TRACE_ID))).rejects.toMatchObject({ code: 'ECONNRESET' });
       const written = await requestRecords(CLOSING_CUT);
 
       expect(closed).toHaveBeenCalledOnce();
@@ -199,7 +200,7 @@ describe('createService — errors option (integration)', () => {
       });
       records.length = 0;
 
-      await expect(request(handle.app).get('/stream')).rejects.toMatchObject({ code: 'ECONNRESET' });
+      await expect(Promise.resolve(request(handle.app).get('/stream'))).rejects.toMatchObject({ code: 'ECONNRESET' });
       const written = await requestRecords(CLOSING_CUT);
 
       const withErr = written.filter((record) => 'err' in record);
@@ -266,7 +267,7 @@ describe('createService — errors option (integration)', () => {
 
       const first = await request(host).get('/missing');
       const second = await request(host).get('/boom');
-      await vi.waitFor(() => {
+      await waitFor(() => {
         expect(records.filter((record) => record.msg === CLOSING)).toHaveLength(2);
       });
 
