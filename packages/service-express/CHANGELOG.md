@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.0 — 2026-12-28, Readiness and liveness routes; Crash exit code, late error logging and rate limiter start-up fixes
+<!-- rafa:fragments rafa-87-spec-dependency-check-after-service-express rafa-100-spec-runtime-bug-sweep-service-express -->
+
+- health: GET /health/ready runs the dependency and client checks and answers 503 when not ready
+- health: GET /health/live answers whether the process is up
+- config: a health config takes checkTimeoutMs and checkCacheMs
+- shutdown: an uncaught exception logs its stack and exits 1 after the graceful shutdown, not 0 (#96)
+- errors: an error raised after the response has started is logged once (#77)
+- middleware: start-up no longer prints a rate limiter deprecation warning (#97)
+
 ## 2.1.1 — 2026-12-21, Require express-rate-limit 8.7.6, past a rate-limit bypass advisory
 <!-- rafa:fragments dependabot-52 -->
 

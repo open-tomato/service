@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0 — 2026-12-21, Readiness and liveness routes on the HTTP health server
+<!-- rafa:fragments rafa-87-spec-dependency-check-after-service-mcp -->
+
+- health: the health server serves /ready, which runs the checks and answers 503 when not ready
+- health: the health server serves /live, which answers whether the process is up
+- config: the health config takes checkTimeoutMs and checkCacheMs
+
 ## 2.2.0 — 2026-12-14, Service identity at start-up; Scope filter rules, channels and error text; Errors config, onError and escalation; Tool calls for MCP
 <!-- rafa:fragments rafa-28-spec-service-identity-start-service-mcp rafa-29-spec-scope-filter-rules-service-mcp rafa-30-spec-errors-config-onerror-service-mcp rafa-32-spec-tool-calls-mcp-service-mcp -->
 

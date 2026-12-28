@@ -1,9 +1,7 @@
----
-plan: rafa-39-spec-open-tomato-service
-title: First release: check, build-base, build and publish
-level: major
-package: @open-tomato/service-deploy
----
+# Changelog
+
+## 1.0.0 — 2026-12-28, First release: check, build-base, build and publish
+<!-- rafa:fragments rafa-39-spec-open-tomato-service-deploy -->
 
 - command: `service-deploy deploy <tag>` runs the four steps in order and stops at the first that fails; `service-deploy <step>` runs one alone
 - check: reports every gap and warning on this machine, in the registry and on the host, each with its fix, and writes nothing

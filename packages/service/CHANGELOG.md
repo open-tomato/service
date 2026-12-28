@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.0 — 2026-12-28, Dependency and client health checks with readiness; Filtered logger level and client health check fixes
+<!-- rafa:fragments rafa-87-spec-dependency-check-after-service rafa-100-spec-runtime-bug-sweep-service -->
+
+- dependencies: a dependency or HTTP client takes an optional check(signal) and a required flag
+- health: createHealthCheck runs the checks with a timeout (2000 ms) and a cache (5000 ms), logging each failure and recovery
+- health: HealthReport carries ready, and runtime.checkHealth() answers the readiness report
+- health: a client's health check runs only the `check` in its options, never the wrapped SDK's own `check` (#89)
+- logger: a filtered logger keeps the `level` of the logger it wraps, for reading and setting (#74)
+
 ## 2.1.0 — 2026-12-14, Service identity at start-up; Scope filter rules, channels and error text; Errors config, onError and escalation; Environment resolves NODE_ENV after the detectors
 <!-- rafa:fragments rafa-28-spec-service-identity-start-service rafa-29-spec-scope-filter-rules-service rafa-30-spec-errors-config-onerror-service rafa-71-spec-environment-resolves-node-service -->
 
