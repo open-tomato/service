@@ -9,9 +9,9 @@ Deploy tooling for apps built on the
 outside the app's image and has no dependencies.
 
 > **Status: in development.** The package exports the deploy records so far.
-> The steps `check` and `build-base` are written but not exported yet. The steps
-> `build` and `publish`, and the `service-deploy` command that runs all four,
-> are not built yet.
+> The steps `check`, `build-base` and `build` are written but not exported yet.
+> The step `publish`, and the `service-deploy` command that runs all four, are
+> not built yet.
 
 ## Records
 

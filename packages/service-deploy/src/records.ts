@@ -7,7 +7,7 @@ export interface Finding {
   readonly name: string;
   /** `gap` stops a deploy; `warning` is reported and lets it go on. */
   readonly status: 'ok' | 'gap' | 'warning';
-  /** What was found, in one sentence. Never holds a credential or a file's contents. */
+  /** What was found, in one sentence; a failed build adds the end of its output. Never holds a credential or a file's contents. */
   readonly detail: string;
   /** What the operator does to close a gap or clear a warning. */
   readonly fix?: string;
