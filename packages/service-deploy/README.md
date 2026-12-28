@@ -154,7 +154,9 @@ has no part in this fallback.
   command asks for none.
 - A stored Docker login for the registry. `publish` pushes with this machine's
   login, and `check` reads it from Docker's config.
-- For a private app repo, `GIT_AUTH_TOKEN` in the environment.
+- For a private app repo, `GIT_AUTH_TOKEN` in the environment, for the build.
+  The tag lookup runs with this machine's git settings and never uses the
+  token, so git needs a login stored on this machine for that repo too.
 
 ## What the host needs
 
