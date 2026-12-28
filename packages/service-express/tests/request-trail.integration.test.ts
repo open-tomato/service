@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createService } from '../src/create-service.js';
 
+import { restoreEnv, stubEnv } from './stub-env.js';
+
 process.env.NODE_ENV = 'test';
 
 const SERVICE_ID = 'trail-test';
@@ -27,7 +29,7 @@ describe('createService — request trail (integration)', () => {
   let records: Entry[];
 
   beforeEach(() => {
-    vi.stubEnv('LOG_FORMAT', 'json');
+    stubEnv('LOG_FORMAT', 'json');
     records = [];
     vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string | Uint8Array) => {
       for (const line of String(chunk).split('\n')) {
@@ -48,7 +50,7 @@ describe('createService — request trail (integration)', () => {
       handle = undefined;
     }
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
+    restoreEnv();
   });
 
   /** The records of the request once its closing one is in. */
@@ -127,7 +129,7 @@ describe('createService — request trail (integration)', () => {
     let lines: string[];
 
     beforeEach(async () => {
-      vi.stubEnv('NO_COLOR', '1');
+      stubEnv('NO_COLOR', '1');
       handle = await createService({
         serviceId: SERVICE_ID,
         register(app) {

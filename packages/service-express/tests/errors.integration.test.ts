@@ -13,6 +13,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createService } from '../src/create-service.js';
 
+import { restoreEnv, stubEnv } from './stub-env.js';
+
 process.env.NODE_ENV = 'test';
 
 const TRACE_ID = 'errors-trace-1';
@@ -29,7 +31,7 @@ describe('createService — errors option (integration)', () => {
   let records: Entry[];
 
   beforeEach(() => {
-    vi.stubEnv('LOG_FORMAT', 'json');
+    stubEnv('LOG_FORMAT', 'json');
     records = [];
     vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string | Uint8Array) => {
       for (const line of String(chunk).split('\n')) {
@@ -50,7 +52,7 @@ describe('createService — errors option (integration)', () => {
       handle = undefined;
     }
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
+    restoreEnv();
   });
 
   /** The records written for one request: those since `records` was cleared, once its closing one is in. */
