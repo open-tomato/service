@@ -27,6 +27,8 @@ interface FakeDriver {
   readonly sql: Sql;
   /** Every query text the pool was asked to run, in order. */
   readonly queries: string[];
+  /** The connections a check reserved: how many it took and how many it gave back. */
+  readonly reserved: { taken: number; released: number };
   /** The pool's `end` calls. */
   readonly end: ReturnType<typeof vi.fn<(options?: { timeout?: number }) => Promise<void>>>;
 }
@@ -34,22 +36,32 @@ interface FakeDriver {
 /**
  * A fake postgres.js pool: the surface drizzle reads (`options.parsers`,
  * `options.serializers`, `unsafe`) and `end`. `unsafe` answers `rows`, or
- * rejects with `failure` when one is given; a select reads `rows` as value
- * arrays, `select 1` as records.
+ * rejects with `failure` when one is given; a function gives one per query.
+ * A select reads `rows` as value arrays, `select 1` as records.
  */
 function fakeDriver(failure?: unknown, rows: unknown[] = [{ '?column?': 1 }]): FakeDriver {
   const queries: string[] = [];
+  const reserved = { taken: 0, released: 0 };
   const end = vi.fn<(options?: { timeout?: number }) => Promise<void>>(async () => {});
   const unsafe = (query: string) => {
     queries.push(query);
-    const pending = failure === undefined
+    const fault: unknown = typeof failure === 'function'
+      ? failure()
+      : failure;
+    const pending = fault === undefined
       ? Promise.resolve(rows)
-      : Promise.reject(failure);
+      : Promise.reject(fault);
     // postgres.js answers a pending query, which drizzle awaits as rows or reads `.values()` from.
-    return Object.assign(pending, { values: () => pending });
+    return Object.assign(pending, { values: () => pending, signal: () => pending });
   };
-  const sql = { options: { parsers: {}, serializers: {} }, unsafe, end } as unknown as Sql;
-  return { sql, queries, end };
+  const reserve = () => ({
+    signal: async () => {
+      reserved.taken += 1;
+      return { unsafe, release: () => { reserved.released += 1; } };
+    },
+  });
+  const sql = { options: { parsers: {}, serializers: {} }, unsafe, reserve, end } as unknown as Sql;
+  return { sql, queries, reserved, end };
 }
 
 /** A connect that hands out `drivers` in order, one per start. */
@@ -220,6 +232,71 @@ describe('createPostgresDependency', () => {
     const dependency = createPostgresDependency({ databaseUrl: DATABASE_URL, logger, connect });
 
     await expect(dependency.start()).rejects.toMatchObject({ name: 'PostgresStartError', code: 'ERR_INVALID_URL' });
+  });
+});
+
+describe('the Postgres check', () => {
+  it('runs select 1 on a connection of its own, and gives it back', async () => {
+    const driver = fakeDriver();
+    const { logger } = captureLogger();
+    const dependency = createPostgresDependency({ databaseUrl: DATABASE_URL, logger, connect: connectTo(driver) });
+    await dependency.start();
+
+    await expect(dependency.check?.(new AbortController().signal)).resolves.toBeUndefined();
+
+    expect(driver.queries).toEqual(['select 1', 'select 1']);
+    expect(driver.reserved).toEqual({ taken: 1, released: 1 });
+  });
+
+  it('stops waiting for a connection when its signal aborts, and runs no query', async () => {
+    const driver = fakeDriver();
+    // A pool with every connection busy: the wait ends only with the signal, as postgres.js ends it.
+    const reserve = () => ({
+      signal: (signal: AbortSignal) => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(Object.assign(new Error('canceling'), { code: '57014' })));
+      }),
+    });
+    const busy = { ...driver, sql: Object.assign(driver.sql, { reserve }) as unknown as Sql };
+    const { logger } = captureLogger();
+    const dependency = createPostgresDependency({ databaseUrl: DATABASE_URL, logger, connect: connectTo(busy) });
+    await dependency.start();
+    const controller = new AbortController();
+
+    const outcome = expect(dependency.check?.(controller.signal)).rejects.toThrow('postgres check failed: 57014');
+    controller.abort();
+    await outcome;
+
+    expect(driver.queries).toEqual(['select 1']);
+  });
+
+  it('turns the service unready while the database is down, and logs the fault code alone', async () => {
+    const failures: unknown[] = [];
+    const driver = fakeDriver(() => failures.shift());
+    const { logger, lines } = captureLogger();
+    const dependency = createPostgresDependency({ databaseUrl: DATABASE_URL, logger, connect: connectTo(driver) });
+    const runtime = createRuntime({
+      serviceId: 'next-hello',
+      dependencies: { postgres: dependency },
+      logger,
+      health: { checkCacheMs: 0 },
+    });
+    await runtime.ensureStarted();
+
+    failures.push(connectionRefused());
+    const down = await runtime.checkHealth();
+    const back = await runtime.checkHealth();
+
+    expect(down).toEqual({ status: 'error', ready: false, dependencies: { postgres: 'error' } });
+    expect(back).toEqual({ status: 'ok', ready: true, dependencies: { postgres: 'running' } });
+    expect(driver.reserved).toEqual({ taken: 2, released: 2 });
+    const failed = lines.map((line) => JSON.parse(line) as Record<string, unknown>)
+      .find((record) => record['msg'] === 'dependency check failed');
+    expect(failed).toMatchObject({
+      dependency: POSTGRES_DEPENDENCY,
+      err: { message: 'postgres check failed: ECONNREFUSED' },
+    });
+    expect(lines.join('')).not.toContain('example.com');
+    expect(lines.join('')).not.toContain('fake-password');
   });
 });
 

@@ -2,8 +2,8 @@
 
 Bootstrap sets up `@open-tomato/service` in an app that has none of it. It
 writes the runtime holder and its logger, the Postgres dependency when the
-app has a database, the eager start when the user wants one, the health
-route, the migration script and the API document. The example in
+app has a database, the eager start when the user wants one, the three
+health routes, the migration script and the API document. The example in
 `examples/next-hello/` is the finished form of every file below.
 
 ## 1. Ask
@@ -54,6 +54,10 @@ its README for that route:
 ```sh
 bun add @open-tomato/service @open-tomato/service-logger
 ```
+
+The core must be newer than 2.1.0, because the ready route calls
+`runtime.checkHealth()` and 2.1.0 does not have it. If the install gives
+2.1.0 or older, stop and tell the user before writing any file.
 
 The API document needs `@asteasolutions/zod-to-openapi` and `swagger-ui-dist`.
 With Postgres, add `postgres` and `drizzle-orm`, and `drizzle-kit` as a dev
@@ -193,7 +197,8 @@ export function requestLogger(logger: CoreLogger, traceId: string): CoreLogger {
 ### The database, with Postgres only
 
 The Postgres dependency: a pool opened on start, checked with `select 1`, and
-ended on stop. Its start failures are logged by fault code alone.
+ended on stop. The ready route runs the same `select 1` as its check. A
+failed start or check is logged by fault code alone.
 
 <!-- from: src/service/postgres.ts -->
 ```ts
@@ -311,11 +316,29 @@ async function endPool(pool: Sql | undefined, timeoutSeconds: number, logger: Lo
 }
 
 /**
+ * Runs `select 1` on a connection reserved for it. Alone there, a check cut
+ * off by `signal` never takes another query down with it: on a shared
+ * connection the driver would close both. A pool with no connection free in
+ * time fails the check.
+ */
+async function checkPool(pool: Sql, signal: AbortSignal): Promise<void> {
+  const connection = await pool.reserve().signal(signal);
+  try {
+    await connection.unsafe('select 1').signal(signal);
+  } finally {
+    connection.release();
+  }
+}
+
+/**
  * Creates the Postgres dependency. Each start opens a pool and runs
  * `select 1` through drizzle; a failed start ends that pool and throws a
  * {@link PostgresStartError} naming the fault code. A stop ends the pool,
  * so the next start opens a fresh one: postgres.js refuses every query on
  * a pool once it has ended.
+ *
+ * Its check, for the ready route, is {@link checkPool}. A failed check throws
+ * the fault code alone, because the health runner logs the error.
  */
 export function createPostgresDependency(options: PostgresDependencyOptions): TypedDependency<PostgresClient> {
   const { databaseUrl, logger, connect = connectPostgres } = options;
@@ -349,6 +372,13 @@ export function createPostgresDependency(options: PostgresDependencyOptions): Ty
       const db = open;
       open = undefined;
       await db?.$client.end({ timeout: POOL_END_TIMEOUT_SECONDS });
+    },
+    async check(signal) {
+      try {
+        await checkPool(client.db.$client, signal);
+      } catch (error) {
+        throw new Error(`postgres check failed: ${faultCode(error)}`);
+      }
     },
   });
 }
@@ -651,10 +681,10 @@ export async function register(): Promise<void> {
 }
 ```
 
-### The health route
+### The health routes
 
-`GET /health` answers the runtime's report with the status code the core maps
-its `status` to. It starts nothing and probes nothing.
+Write all three. `GET /health` answers the runtime's report with the status
+code the core maps its `status` to. It starts nothing and probes nothing.
 
 <!-- from: app/health/route.ts -->
 ```ts
@@ -684,6 +714,71 @@ export function GET(): Response {
     status: HEALTH_HTTP_STATUS[report.status],
     headers: { 'Cache-Control': 'no-store' },
   });
+}
+```
+
+`GET /health/ready` says whether the instance should take traffic, so it is
+the one a monitor or a load balancer polls. It runs the dependencies' checks.
+
+<!-- from: app/health/ready/route.ts -->
+```ts
+import { getRuntime } from '../../../src/service/runtime';
+
+/** The status answered when the service should take traffic. */
+const READY_HTTP_STATUS = 200;
+/** The status answered when it should not. */
+const NOT_READY_HTTP_STATUS = 503;
+
+/** Every request asks the runtime afresh; Next.js never renders this route at build time. */
+export const dynamic = 'force-dynamic';
+
+/**
+ * `GET /health/ready`: whether this instance should take traffic, for a
+ * monitor or a load balancer to poll. It answers 200 when the report's
+ * `ready` is true and 503 when it is false, with `Cache-Control: no-store`.
+ * The body is the core's health report, never the envelope, so it reads the
+ * same as an Express service's `/health/ready`.
+ *
+ * It runs the dependencies' checks through `runtime.checkHealth()`, which
+ * reuses a finished run for a few seconds, so a database that went down after
+ * the start turns it 503 until the database is back. Before the first start it
+ * answers 200 and starts nothing, so a lazy start's first request gets through.
+ *
+ * After a failed start, the poll tries the start again. A try still running
+ * reads `starting`, which the core counts as ready, so a database that hangs
+ * instead of refusing answers 200 until that try fails.
+ *
+ * @throws `ConfigError` naming the bad env keys, which Next.js answers with 500.
+ */
+export async function GET(): Promise<Response> {
+  const report = await getRuntime().checkHealth();
+  return Response.json(report, {
+    status: report.ready
+      ? READY_HTTP_STATUS
+      : NOT_READY_HTTP_STATUS,
+    headers: { 'Cache-Control': 'no-store' },
+  });
+}
+```
+
+`GET /health/live` says the process answers, and reads no dependency. Point
+whatever restarts the app at this one, never at the ready route: a restart
+does not bring a database back.
+
+<!-- from: app/health/live/route.ts -->
+```ts
+/** Every request is answered by the process; Next.js never renders this route at build time. */
+export const dynamic = 'force-dynamic';
+
+/**
+ * `GET /health/live`: 200 with `{ live: true }` while the process answers,
+ * for whatever restarts a hung one. It reads neither the runtime nor its
+ * dependencies, because a restart does not bring a database back: that is
+ * `/health/ready`'s to report. `Cache-Control: no-store` keeps a cache from
+ * answering for a process that is gone.
+ */
+export function GET(): Response {
+  return Response.json({ live: true }, { headers: { 'Cache-Control': 'no-store' } });
 }
 ```
 
@@ -1308,6 +1403,9 @@ Add two scripts to the app's `package.json` `scripts` object: `"db:migrate":
 - Start the app and request `GET /health`. With an eager start, it answers 200
   once the start has succeeded. With a lazy start, it answers 200 `degraded`
   until the first route starts the runtime.
+- Request `GET /health/ready` and `GET /health/live`. Both answer 200, before
+  the first start too. With Postgres, stop the database after the start and
+  request both again: ready answers 503 and live still answers 200.
 - Report the files written, the answers the user gave, and anything the
   check left open.
 

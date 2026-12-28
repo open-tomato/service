@@ -22,7 +22,7 @@ example's file, copied, or a template the action fills in.
 
 | The user asks for | Action |
 |---|---|
-| set up the core in an app that has none of it: the runtime, the logger, a database, a start, the health route, the API document | [bootstrap.md](bootstrap.md) |
+| set up the core in an app that has none of it: the runtime, the logger, a database, a start, the health routes, the API document | [bootstrap.md](bootstrap.md) |
 | one more route or endpoint in an app already set up | [create-route.md](create-route.md) |
 
 If the request fits neither, ask which one the user wants before any file is
