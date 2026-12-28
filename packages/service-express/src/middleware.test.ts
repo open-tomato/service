@@ -3,6 +3,7 @@ import type { Logger } from '@open-tomato/service';
 import type { Logger as PinoLogger } from 'pino';
 
 import { Writable } from 'node:stream';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import express from 'express';
 import pino from 'pino';
@@ -82,6 +83,29 @@ function entryRecord(records: Record<string, unknown>[]): Record<string, unknown
 function ofTrace(records: Record<string, unknown>[], traceId: string): Record<string, unknown>[] {
   return records.filter((r) => r['traceId'] === traceId);
 }
+
+// Stays the first block of the file: Node reports a deprecation code once per
+// process, so after an earlier build this case would pass whatever the source does.
+describe('applyMiddleware — deprecation warnings', () => {
+  it('builds the default rate limiter without the default-export deprecation warning', async () => {
+    const codes: unknown[] = [];
+    const onWarning = (warning: Error & { code?: string }): void => {
+      codes.push(warning.code);
+    };
+    process.on('warning', onWarning);
+    try {
+      buildApp(captureLogger().logger);
+      // The control: a warning raised after the build, which the listener must hear.
+      process.emitWarning('control warning', { code: 'FAKE_CONTROL_WARNING' });
+      await nextTurn();
+    } finally {
+      process.off('warning', onWarning);
+    }
+
+    expect(codes).toContain('FAKE_CONTROL_WARNING');
+    expect(codes).not.toContain('WRN_ERL_DEPRECATED_DEFAULT_EXPORT');
+  });
+});
 
 describe('applyMiddleware — request logging', () => {
   let captured: Captured;

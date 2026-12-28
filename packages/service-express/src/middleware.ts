@@ -10,7 +10,7 @@ import { ENTRY_AT_FIELD, isTraceId, requestHeaderFilter, TRACE_ID_FIELD } from '
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
-import expressRateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 
@@ -210,7 +210,7 @@ export function applyMiddleware(
   app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());
   app.use(
-    expressRateLimit(
+    rateLimit(
       config.rateLimit ?? { max: 100, windowMs: 60_000, standardHeaders: true, legacyHeaders: false },
     ),
   );

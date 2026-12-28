@@ -105,6 +105,12 @@ UUID the response echoes, that a crumb through `req.log` holds `traceId` and
 no `req`, and that the `request completed` record holds `req`, `res` and
 `responseTime`, with the `"traceId"` key once in its raw JSON line.
 
+Its first block reads that building the stack with the default rate limit
+emits no `WRN_ERL_DEPRECATED_DEFAULT_EXPORT` process warning, with a warning
+raised by the test as the control that the listener hears one. Node reports a
+deprecation code once per process, so the block has to stay ahead of every
+other build in the file.
+
 For the entry line it reads the failures first: a route that throws has its
 entry record before every other record of its trace id; a malformed JSON
 body and a request over `rateLimit: { max: 1, windowMs: 60000 }` each get an
