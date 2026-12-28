@@ -112,11 +112,29 @@ async function endPool(pool: Sql | undefined, timeoutSeconds: number, logger: Lo
 }
 
 /**
+ * Runs `select 1` on a connection reserved for it. Alone there, a check cut
+ * off by `signal` never takes another query down with it: on a shared
+ * connection the driver would close both. A pool with no connection free in
+ * time fails the check.
+ */
+async function checkPool(pool: Sql, signal: AbortSignal): Promise<void> {
+  const connection = await pool.reserve().signal(signal);
+  try {
+    await connection.unsafe('select 1').signal(signal);
+  } finally {
+    connection.release();
+  }
+}
+
+/**
  * Creates the Postgres dependency. Each start opens a pool and runs
  * `select 1` through drizzle; a failed start ends that pool and throws a
  * {@link PostgresStartError} naming the fault code. A stop ends the pool,
  * so the next start opens a fresh one: postgres.js refuses every query on
  * a pool once it has ended.
+ *
+ * Its check, for the ready route, is {@link checkPool}. A failed check throws
+ * the fault code alone, because the health runner logs the error.
  */
 export function createPostgresDependency(options: PostgresDependencyOptions): TypedDependency<PostgresClient> {
   const { databaseUrl, logger, connect = connectPostgres } = options;
@@ -150,6 +168,13 @@ export function createPostgresDependency(options: PostgresDependencyOptions): Ty
       const db = open;
       open = undefined;
       await db?.$client.end({ timeout: POOL_END_TIMEOUT_SECONDS });
+    },
+    async check(signal) {
+      try {
+        await checkPool(client.db.$client, signal);
+      } catch (error) {
+        throw new Error(`postgres check failed: ${faultCode(error)}`);
+      }
     },
   });
 }

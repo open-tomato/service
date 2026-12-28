@@ -23,11 +23,12 @@ vi.mock('postgres', () => ({
       const pending = failure === undefined
         ? Promise.resolve([{ '?column?': 1 }])
         : Promise.reject(failure);
-      return Object.assign(pending, { values: () => pending });
+      return Object.assign(pending, { values: () => pending, signal: () => pending });
     };
     return {
       options: { parsers: {}, serializers: {} },
       unsafe,
+      reserve: () => ({ signal: async () => ({ unsafe, release: () => undefined }) }),
       end: async () => {
         driver.ends += 1;
       },
@@ -55,9 +56,9 @@ function refused(): Error {
   return Object.assign(new Error('connect ECONNREFUSED 203.0.113.9:5432'), { code: 'ECONNREFUSED' });
 }
 
-/** The health route's answer, read. */
-async function readHealth(route: typeof import('./route')): Promise<{ status: number; body: HealthReport }> {
-  const response = route.GET();
+/** The health or the ready route's answer, read. */
+async function readHealth(route: { GET(): Response | Promise<Response> }): Promise<{ status: number; body: HealthReport }> {
+  const response = await route.GET();
   return { status: response.status, body: await response.json() as HealthReport };
 }
 
@@ -107,6 +108,30 @@ describe('the holder, the health route and the Postgres dependency together', ()
     expect(running.body.status).toBe('ok');
     expect(running.body.dependencies.postgres).toBe('running');
     expect(holder.getRuntime().deps.postgres.client.db).toBeDefined();
+  });
+
+  it('turns unready when the database goes down after the start, while /health still answers ok', async () => {
+    const holder = await import('../../src/service/runtime');
+    const health = await import('./route');
+    const ready = await import('./ready/route');
+    await holder.ensureStarted();
+
+    driver.failures.push(refused());
+    const down = await readHealth(ready);
+    const plain = await readHealth(health);
+
+    expect(down).toEqual({
+      status: 503,
+      body: { status: 'error', ready: false, dependencies: { postgres: 'error', quotes: 'running' } },
+    });
+    expect(plain).toEqual({
+      status: 200,
+      body: { status: 'ok', ready: true, dependencies: { postgres: 'running', quotes: 'running' } },
+    });
+    // The check never stops the pool: the dependency is still running for the requests in flight.
+    expect(driver.ends).toBe(0);
+    expect(driver.lines.join('\n')).toContain('postgres check failed: ECONNREFUSED');
+    expect(driver.lines.join('\n')).not.toContain('203.0.113.9');
   });
 
   it('never logs the driver address or the connection string of a failed start', async () => {
