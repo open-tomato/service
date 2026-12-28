@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { restoreEnv, stubEnv } from '../tests/stub-env.js';
 
 import {
   AppError,
@@ -91,17 +93,17 @@ describe('the error classes', () => {
 
 describe('InternalError details', () => {
   afterEach(() => {
-    vi.unstubAllEnvs();
+    restoreEnv();
   });
 
   it('keeps its details outside production', () => {
-    vi.stubEnv('NODE_ENV', 'development');
+    stubEnv('NODE_ENV', 'development');
 
     expect(new InternalError('boom', { trace: 'x' }).details).toEqual({ trace: 'x' });
   });
 
   it('drops its details in production, read when the error is made', () => {
-    vi.stubEnv('NODE_ENV', 'production');
+    stubEnv('NODE_ENV', 'production');
 
     expect(new InternalError('boom', { trace: 'secret' }).toJSON()).toStrictEqual({ code: 'INTERNAL_ERROR', message: 'boom' });
   });
