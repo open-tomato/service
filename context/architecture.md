@@ -30,6 +30,11 @@ This table shows each concern's home today and where it is moving.
 | Config contracts | core `BaseServiceConfigSchema`; each adapter still has its own schema | the base schema, extended by each adapter |
 | Identity | core `resolveIdentity` and the detectors in `packages/service/src/detectors`; the Node git runners in `packages/service-express/src/git.ts` and `packages/service-mcp/src/git.ts` | core resolves and runs the detectors; each adapter keeps its own git runner, since the core starts no process |
 | OpenAPI | not built | core describes the routes, adapters render the document |
+| Deploy | the records and the deploy ID in `packages/service-deploy/src/records.ts`; the steps are not built | `service-deploy`: the steps and the `service-deploy` command |
+
+`service-deploy` is neither the core nor an adapter. It runs outside an app's
+image, on the machine that starts the deploy, so it depends on no other
+package here and none depends on it.
 
 ## Keeping the core portable
 

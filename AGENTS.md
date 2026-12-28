@@ -14,6 +14,7 @@ mostly configuration and the wiring of its endpoints.
 | `packages/service-express` | `@open-tomato/service-express` | Express 5 adapter |
 | `packages/service-mcp` | `@open-tomato/service-mcp` | Model Context Protocol adapter |
 | `packages/service-logger` | `@open-tomato/service-logger` | pino logger, Node and browser entries |
+| `packages/service-deploy` | `@open-tomato/service-deploy` | deploy steps and the `service-deploy` command, in development |
 
 The core never imports a framework, and an adapter never re-implements what
 the core can own. `context/architecture.md` has the layering, where each

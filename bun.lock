@@ -23,6 +23,13 @@
         "zod": "^4.6.7",
       },
     },
+    "packages/service-deploy": {
+      "name": "@open-tomato/service-deploy",
+      "version": "0.0.0",
+      "bin": {
+        "service-deploy": "./dist/cli.js",
+      },
+    },
     "packages/service-express": {
       "name": "@open-tomato/service-express",
       "version": "2.1.1",
@@ -166,6 +173,8 @@
     "@open-tomato/eslint-plugin": ["@open-tomato/eslint-plugin@0.2.0", "", { "peerDependencies": { "eslint": "^9.39.0" } }, "sha512-kc2opkT2zCJxdlQfkBEqXTzugTqVYq1TI4s2yH+u+FIK7fC5+pxErl36ZgGsV7z1yetEjyxUjDw8L0kSRAc7Wg=="],
 
     "@open-tomato/service": ["@open-tomato/service@workspace:packages/service"],
+
+    "@open-tomato/service-deploy": ["@open-tomato/service-deploy@workspace:packages/service-deploy"],
 
     "@open-tomato/service-express": ["@open-tomato/service-express@workspace:packages/service-express"],
 
