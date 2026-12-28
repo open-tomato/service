@@ -1,0 +1,86 @@
+# checks/remote
+
+Checks the host a deploy goes to: its Docker, its Compose, the proxy's network,
+the app's folder and the build cache. `checkRemote` answers with findings and
+writes nothing.
+
+## What it asks
+
+| Finding | Asked with |
+|---|---|
+| `docker` | `docker version`, through `DOCKER_HOST` |
+| `compose` | `docker compose version`, a constant over ssh |
+| `proxy-network` | `docker network inspect`, through `DOCKER_HOST` |
+| `app-folder`, `env-file`, `compose-override`, `unfinished-deploy`, `data-folder` | one sftp listing of `<root>/<app>` |
+| `data-folder`, when the listing shows an owner by name | `getent passwd 1000`, a constant over ssh |
+| `build-cache` | the host's `/etc/docker/daemon.json`, by a constant over ssh |
+
+The commands run at once, so a host that never answers costs one time limit and
+not six. The order of the findings does not depend on which ends first.
+
+No finding quotes what a command printed. An error can name the host's address,
+and `daemon.json` can hold a proxy's password, so even the reason a JSON parser
+gives is left out: it quotes the text.
+
+## A host that cannot be reached
+
+Each check is then a gap that says it could not run, `build-cache` included. The
+five findings of the folder shrink to one, `app-folder`, since nothing is known
+about the files. The same holds for a folder the login may not read.
+
+A folder that does not exist is different: its files are known to be missing, so
+each one is reported with its own fix.
+
+ssh and sftp end with 255 when the connection fails. Docker's client ends with 1
+for that and for a missing network alike, so only its text tells the two apart.
+
+## Reading the listing
+
+`parseListing` reads the mode and the owner. sftp prints each entry with its
+whole path, and a name cannot hold a slash, so the folder's own path marks where
+a name starts. That keeps a file called `old .env` from passing for `.env`.
+
+sftp ends with 0 for a path that is a file or a dangling link, and prints that
+one line. No entry in the listing therefore means the path is not a folder,
+since a real one always shows `.`.
+
+## Who can write `data`
+
+The app runs as uid 1000. The owner is shown by name when the host has an account
+for it, even though the listing asks for numbers, and by number when it has none.
+A number is compared with `1000`, and a name with the account `getent` gives for
+that uid. On a host without such an account, no name is uid 1000.
+
+The mode counts too. An owner is held to the owner's letters, so a folder of uid
+1000 without them needs a `chmod` and not a `chown`. A folder everyone can write
+passes whoever owns it.
+
+## Weaker than they look
+
+- The group is not read. A folder that uid 1000 can write only through its group
+  is reported as a gap.
+- What is inside `data` is not read. A file there can belong to another account,
+  which is why the `chown` in the fix is recursive.
+- A `data` that is a link is a warning. The listing shows the link's owner and
+  not that of the folder it points to.
+- `.env` and `compose.override.yaml` only have to exist. A dangling link passes,
+  and what they hold is not read.
+- With a relative `DEPLOY_ROOT`, the paths in a fix start at the login's home
+  folder.
+- `build-cache` reads one file. A Docker started with another file or other
+  options is not seen, and neither is a change made since Docker last started.
+
+## The build cache's size
+
+A size counts when it is under `builder.gc`, as `defaultKeepStorage`,
+`defaultReservedSpace` or `defaultMaxUsedSpace`, or in a rule of `policy`, as
+`keepStorage`, `reservedSpace` or `maxUsedSpace`. Docker takes these as text and
+reads the names in any case. `"enabled": false` cancels them; without `enabled`
+the size counts. A minimum of free space alone is not a size, so it still warns.
+
+## Tests
+
+`src/checks/remote.test.ts` drives every check with a fake runner that answers as
+a host without a gap, and changes one answer per case. Its listings copy what the
+OpenSSH 10.2 client prints. A last case plants a fake credential in every answer
+and expects it in no finding.
