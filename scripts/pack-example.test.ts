@@ -1,13 +1,16 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
+import { REPO_ROOT } from './pack';
 import {
   EXAMPLE_LOCKFILE,
   EXAMPLE_PACKAGES,
   EXAMPLE_PACKS_DIR,
+  exampleBuildCommand,
+  exampleInstallLine,
   packExample,
   stableTarballName,
   tarballIntegrity,
@@ -16,6 +19,8 @@ import {
 
 const LICENSE = 'fixture license';
 const NOTICE = 'fixture notice';
+
+const INSTALL_LINE = 'cache="$(mktemp -d)" && (cd examples/next-hello && BUN_INSTALL_CACHE_DIR="$cache" bun install --frozen-lockfile --force); rm -rf "$cache"';
 
 const OLD_SERVICE_HASH = 'sha512-oldServiceHash==';
 const OLD_LOGGER_HASH = 'sha512-oldLoggerHash==';
@@ -89,6 +94,31 @@ describe('the example defaults', () => {
   });
 });
 
+describe('exampleInstallLine', () => {
+  test('installs the example from an empty cache folder, replacing the core, and removes the folder', () => {
+    expect(exampleInstallLine()).toBe(INSTALL_LINE);
+  });
+
+  test('is the line the example README gives', () => {
+    const readme = readFileSync(join(REPO_ROOT, 'examples', 'next-hello', 'README.md'), 'utf8');
+
+    expect(readme.split('\n')).toContain(INSTALL_LINE);
+  });
+});
+
+describe('exampleBuildCommand', () => {
+  test('builds each example package with turbo\'s cache off', () => {
+    expect(exampleBuildCommand()).toEqual([
+      'bun',
+      'run',
+      'build',
+      '--force',
+      '--filter=./packages/service',
+      '--filter=./packages/service-logger',
+    ]);
+  });
+});
+
 describe('tarballIntegrity', () => {
   test('is the SHA-512 of the bytes in base64, the form bun.lock records', () => {
     // `printf '' | openssl dgst -sha512 -binary | base64` prints this hash.
@@ -142,7 +172,7 @@ describe('packExample', () => {
 
   test('writes each package under its stable name, with workspace ranges filled in', () => {
     // Act
-    const packs = packExample({ root });
+    const { packs } = packExample({ root });
 
     // Assert
     expect(packs).toEqual([
@@ -162,7 +192,7 @@ describe('packExample', () => {
     writePackage(root, 'service', { name: '@open-tomato/service', version: '2.2.0' });
 
     // Act
-    const packs = packExample({ root, packages: ['service'] });
+    const { packs } = packExample({ root, packages: ['service'] });
 
     // Assert
     expect(packs).toEqual([{ name: '@open-tomato/service', version: '2.2.0', path: join(outDir, 'open-tomato-service.tgz') }]);
@@ -199,6 +229,22 @@ describe('packExample', () => {
     expect(readFileSync(lockPath, 'utf8')).toBe(lockText(serviceHash, loggerHash));
   });
 
+  test('tells a lockfile whose hashes changed from one that kept them', () => {
+    // Arrange
+    const lockPath = join(root, EXAMPLE_LOCKFILE);
+    mkdirSync(join(root, 'examples', 'next-hello'), { recursive: true });
+    writeFileSync(lockPath, lockText(OLD_SERVICE_HASH, OLD_LOGGER_HASH));
+
+    // Act: the second run packs the same files, the third a changed core.
+    const first = packExample({ root });
+    const same = packExample({ root });
+    writeFileSync(join(root, 'packages', 'service', 'dist', 'index.js'), 'export const changed = true;\n');
+    const changed = packExample({ root });
+
+    // Assert
+    expect([first.lockfile, same.lockfile, changed.lockfile]).toEqual(['changed', 'unchanged', 'changed']);
+  });
+
   test('refuses a lockfile with no entry for a packed package, and writes neither tarball nor lockfile', () => {
     // Arrange: the lockfile names the core's tarball only.
     const lockPath = join(root, EXAMPLE_LOCKFILE);
@@ -218,17 +264,68 @@ describe('packExample', () => {
   });
 
   test('writes no lockfile when the example has none, since bun install will', () => {
-    packExample({ root });
+    const { lockfile } = packExample({ root });
 
+    expect(lockfile).toBe('absent');
     expect(existsSync(join(root, EXAMPLE_LOCKFILE))).toBe(false);
   });
 
   test('packs into a caller-chosen folder when one is given', () => {
     const elsewhere = join(root, 'elsewhere');
 
-    const packs = packExample({ root, outDir: elsewhere, packages: ['service'] });
+    const { packs } = packExample({ root, outDir: elsewhere, packages: ['service'] });
 
     expect(packs.map((pack) => pack.path)).toEqual([join(elsewhere, 'open-tomato-service.tgz')]);
     expect(existsSync(outDir)).toBe(false);
+  });
+
+  describe('run as a script', () => {
+    /**
+     * Runs a copy of the script from `<root>/scripts`, so its root is the
+     * fixture, with `build` as the root's build script.
+     */
+    function runScript(build: string): { exitCode: number | null; stdout: string; stderr: string } {
+      mkdirSync(join(root, 'scripts'), { recursive: true });
+      for (const file of ['pack.ts', 'pack-example.ts']) {
+        copyFileSync(join(import.meta.dir, file), join(root, 'scripts', file));
+      }
+      writeFileSync(join(root, 'build.ts'), build);
+      writeFileSync(join(root, 'package.json'), JSON.stringify({ private: true, scripts: { build: 'bun build.ts' } }));
+      const proc = Bun.spawnSync(['bun', join(root, 'scripts', 'pack-example.ts')], { cwd: tmpdir(), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+      return { exitCode: proc.exitCode, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
+    }
+
+    beforeEach(() => {
+      mkdirSync(join(root, 'examples', 'next-hello'), { recursive: true });
+      writeFileSync(join(root, EXAMPLE_LOCKFILE), lockText(OLD_SERVICE_HASH, OLD_LOGGER_HASH));
+    });
+
+    test('packs what the build wrote, and prints the install line after a new hash only', () => {
+      // Arrange
+      const build = 'await Bun.write(\'packages/service/dist/index.js\', \'export const fresh = true;\\n\');\n';
+
+      // Act
+      const first = runScript(build);
+      const second = runScript(build);
+
+      // Assert
+      expect([first.exitCode, second.exitCode]).toEqual([0, 0]);
+      expect(run(['tar', '-xOzf', join(outDir, 'open-tomato-service.tgz'), 'package/dist/index.js'])).toBe('export const fresh = true;\n');
+      expect(first.stdout.split('\n')).toContain(INSTALL_LINE);
+      expect(second.stdout).toContain('open-tomato-service.tgz');
+      expect(second.stdout).not.toContain('bun install');
+    });
+
+    test('exits 1 and packs nothing when the build fails', () => {
+      // Act
+      const { exitCode, stdout, stderr } = runScript('process.exit(3);\n');
+
+      // Assert
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain('exited 3, so nothing was packed');
+      expect(stdout).not.toContain('bun install');
+      expect(existsSync(outDir)).toBe(false);
+      expect(readFileSync(join(root, EXAMPLE_LOCKFILE), 'utf8')).toBe(lockText(OLD_SERVICE_HASH, OLD_LOGGER_HASH));
+    });
   });
 });

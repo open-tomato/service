@@ -140,9 +140,22 @@ bun run serve
 two `@open-tomato/*` packages come from tarballs in `.packs/`, which the
 repository's `scripts/pack-example.ts` writes. It also writes each
 tarball's hash into this directory's `bun.lock`, because bun pins a tarball
-by its hash. To refresh them, run from the repository root `bun run build`
-and then `bun run scripts/pack-example.ts`, and run `bun install` inside
-this directory again.
+by its hash. To refresh them, run the script from the repository root:
+
+```sh
+bun run scripts/pack-example.ts
+```
+
+It builds both packages afresh before it packs them. When a hash changed, it
+prints this line, to run from the repository root too:
+
+```sh
+cache="$(mktemp -d)" && (cd examples/next-hello && BUN_INSTALL_CACHE_DIR="$cache" bun install --frozen-lockfile --force); rm -rf "$cache"
+```
+
+The cache folder is empty so that no earlier copy of a tarball can be
+installed, and `--force` is there because an install without it leaves a
+stale core that is already in `node_modules`.
 
 The example's own tests run with the root's vitest:
 

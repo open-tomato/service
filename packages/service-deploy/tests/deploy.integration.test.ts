@@ -23,7 +23,7 @@ const TOKEN = 'fake-token-abcd';
 /** The header value BuildKit logs in with, which holds the token too. */
 const TOKEN_HEADER = Buffer.from(`x-access-token:${TOKEN}`).toString('base64');
 const BASE = `${REGISTRY}/open-tomato/service-base:${BASE_VERSION}`;
-const BASE_URL = `https://github.com/open-tomato/service.git#@open-tomato/service-base@${BASE_VERSION}:images/service-base`;
+const BASE_URL = `https://github.com/open-tomato/service.git#refs/tags/@open-tomato/service-base@${BASE_VERSION}:images/service-base`;
 const ID = 'orders-20261116-143552';
 const UNKNOWN_ID = 'unknown-20261116-143552';
 
@@ -55,7 +55,7 @@ function buildApp(tag: string): readonly string[] {
     `APP_VERSION=${tag}`,
     '--tag',
     appImage(tag),
-    `${REPO}#${tag}`,
+    `${REPO}#refs/tags/${tag}`,
   ];
 }
 
@@ -116,6 +116,11 @@ function after({ args }: Command, flag: string): string {
   return args[args.indexOf(flag) + 1] ?? '';
 }
 
+/** Whether the app's remote has a tag whose full ref is `ref`. A bare tag is no ref, since a branch may share its name. */
+function holdsRef({ tags }: State, ref: string): boolean {
+  return [...tags].some((tag) => ref === `refs/tags/${tag}`);
+}
+
 /**
  * One host, registry and git remote, ready for a first deploy, and the command
  * run against them. Each run sees what the ones before it left.
@@ -154,7 +159,7 @@ function createStack() {
           if (!state.hostImages.has(base) && !state.registry.has(base)) {
             return { exitCode: 1, stderr: `${base}: not found\n` };
           }
-          if (!state.tags.has(url.slice(url.indexOf('#') + 1))) {
+          if (!holdsRef(state, url.slice(url.indexOf('#') + 1))) {
             return { exitCode: 1, stderr: 'repository does not contain ref\n' };
           }
         }
@@ -176,9 +181,9 @@ function createStack() {
     {
       when: /^git .*ls-remote /,
       answer: (command) => {
-        const tag = last(command).replace('refs/tags/', '');
-        return state.tags.has(tag)
-          ? { stdout: `${'a'.repeat(40)}\trefs/tags/${tag}\n` }
+        const ref = last(command);
+        return holdsRef(state, ref)
+          ? { stdout: `${'a'.repeat(40)}\t${ref}\n` }
           : { exitCode: 2 };
       },
     },

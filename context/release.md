@@ -59,9 +59,10 @@ The workflow's job runs only while the repository variable
 The `pack` gate packs every public package from a staged copy whose
 `workspace:` ranges are filled in from each sibling's own `package.json`,
 then checks the tarball: `LICENSE` and `NOTICE` equal to the root copies,
-every path the `exports` map names, every range for a workspace package
-satisfied by its version, and nothing outside `dist/` besides
-`package.json`, `README.md`, `LICENSE` and `NOTICE`.
+every path the `exports` map names, every file `bin` names, which must also
+open with `#!`, every range for a workspace package satisfied by its
+version, and nothing outside `dist/` besides `package.json`, `README.md`,
+`LICENSE` and `NOTICE`.
 
 It stages because `bun pm pack` fills `workspace:^` in from `bun.lock`,
 and `rafa release settle` moves the manifests, not the lockfile. The

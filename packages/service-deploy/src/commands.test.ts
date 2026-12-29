@@ -127,12 +127,63 @@ describe('sftpListCommand', () => {
 });
 
 describe('gitCommand', () => {
-  it('turns every prompt off and carries no token', () => {
+  it('turns every prompt off and carries no token without a login', () => {
     expect(gitCommand(['ls-remote', '--exit-code', '--tags', 'https://git.example.com/acme/orders.git'])).toStrictEqual({
       program: 'git',
       args: ['ls-remote', '--exit-code', '--tags', 'https://git.example.com/acme/orders.git'],
       env: { GIT_AUTH_TOKEN: undefined, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '' },
       timeoutMs: QUICK_TIMEOUT_MS,
     });
+  });
+
+  const REPO = 'https://git.example.com/acme/orders.git';
+  const LOOKUP = ['ls-remote', '--exit-code', '--tags', '--', REPO, 'refs/tags/v1.4.0'];
+  const TOKEN_HEADER = Buffer.from(`x-access-token:${TOKEN}`).toString('base64');
+
+  it('logs in to one repo through the environment, and leaves the arguments alone', () => {
+    const command = gitCommand(LOOKUP, { login: { repoUrl: REPO, env: { GIT_AUTH_TOKEN: TOKEN } } });
+
+    expect(command).toStrictEqual({
+      ...gitCommand(LOOKUP),
+      env: {
+        GIT_AUTH_TOKEN: undefined,
+        GIT_TERMINAL_PROMPT: '0',
+        GIT_ASKPASS: '',
+        GIT_CONFIG_COUNT: '3',
+        GIT_CONFIG_KEY_0: 'credential.helper',
+        GIT_CONFIG_VALUE_0: '',
+        GIT_CONFIG_KEY_1: `http.${REPO}.extraHeader`,
+        GIT_CONFIG_VALUE_1: '',
+        GIT_CONFIG_KEY_2: `http.${REPO}.extraHeader`,
+        GIT_CONFIG_VALUE_2: `Authorization: Basic ${TOKEN_HEADER}`,
+      },
+    });
+  });
+
+  it('numbers the login after the operator\'s own settings, and repeats none of those', () => {
+    const env = { GIT_AUTH_TOKEN: TOKEN, GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'http.proxy', GIT_CONFIG_VALUE_0: 'http://proxy.example.com' };
+    const command = gitCommand(LOOKUP, { login: { repoUrl: REPO, env } });
+
+    expect(Object.entries(command.env ?? {}).filter(([name]) => name.startsWith('GIT_CONFIG_'))).toEqual([
+      ['GIT_CONFIG_COUNT', '5'],
+      ['GIT_CONFIG_KEY_2', 'credential.helper'],
+      ['GIT_CONFIG_VALUE_2', ''],
+      ['GIT_CONFIG_KEY_3', `http.${REPO}.extraHeader`],
+      ['GIT_CONFIG_VALUE_3', ''],
+      ['GIT_CONFIG_KEY_4', `http.${REPO}.extraHeader`],
+      ['GIT_CONFIG_VALUE_4', `Authorization: Basic ${TOKEN_HEADER}`],
+    ]);
+  });
+
+  it.each(['', 'two', '-1', '1.5'])('numbers the login from 0 when the operator\'s count is "%s"', (count) => {
+    const { env } = gitCommand(LOOKUP, { login: { repoUrl: REPO, env: { GIT_AUTH_TOKEN: TOKEN, GIT_CONFIG_COUNT: count } } });
+
+    expect(env).toMatchObject({ GIT_CONFIG_COUNT: '3', GIT_CONFIG_KEY_0: 'credential.helper' });
+  });
+
+  it.each([['empty', ''], ['unset', undefined]])('is the plain command when the token is %s', (_how, token) => {
+    const env = { GIT_AUTH_TOKEN: token, GIT_CONFIG_COUNT: '2' };
+
+    expect(gitCommand(LOOKUP, { login: { repoUrl: REPO, env } })).toStrictEqual(gitCommand(LOOKUP));
   });
 });

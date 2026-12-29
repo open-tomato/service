@@ -6,8 +6,8 @@ writes nothing on the host, the registry or this machine.
 
 `check(run, source)` takes the runner and what `validateInput` reads: the tag,
 the app's parsed `package.json` and the operator's whole environment. The
-environment is also read for `GIT_AUTH_TOKEN`, which only has to be set, and for
-where Docker's config is.
+environment is also read for `GIT_AUTH_TOKEN`, which the tag's lookup logs in
+with, for `GIT_CONFIG_COUNT`, and for where Docker's config is.
 
 ## The record
 
@@ -40,7 +40,7 @@ this order.
 |---|---|
 | `buildx` | this machine's Docker cannot run the build |
 | `git` | this machine has no working git |
-| `tag-on-remote` | the tag was not pushed, or the app's remote did not answer |
+| `tag-on-remote` | the tag was not pushed, or the app's remote did not answer or refused `GIT_AUTH_TOKEN` |
 | `repo-access` | the build would need a login for the app's repo, and `GIT_AUTH_TOKEN` is not set |
 | `registry-access` | the registry refused this machine or gave no usable answer |
 | `registry-login` | this machine has no stored login for the registry |
@@ -77,7 +77,8 @@ hold an argument.
   that the host reaches the registry, or that a large layer gets through a proxy
   in front of it.
 - **`repo-access` does not try the token.** A `GIT_AUTH_TOKEN` that is set but
-  wrong passes, and fails at the build.
+  wrong passes there, and is a gap of `tag-on-remote`. That one tries it from
+  this machine, while the build uses it from the host.
 - **The files only have to exist.** What `.env` and `compose.override.yaml` hold
   is not read.
 - **`data-folder` reads the folder itself.** A file inside it can belong to

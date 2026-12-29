@@ -30,6 +30,10 @@ The version is `BASE_VERSION`, pinned in this package, so an app takes a newer
 base by updating it. The source is the folder `images/service-base` of this
 repo at the release tag `@open-tomato/service-base@<version>`.
 
+The tag goes in as its full ref, `refs/tags/@open-tomato/service-base@<version>`.
+Given the bare tag, BuildKit builds a branch of the same name when the repo has
+one.
+
 The host's Docker fetches that from GitHub itself. Nothing is sent from this
 machine, so the app's folder and its local changes cannot end up in the base.
 The image gets its registry name at once, which `build` then names as its base.

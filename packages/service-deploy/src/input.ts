@@ -49,7 +49,7 @@ export type InputResult<Input = DeployInput> =
 type Reading = { readonly value: string } | { readonly problem: InputProblem };
 
 const TAG = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
-const APP_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const APP_ID = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const NPM_SCOPE = /^@[a-z0-9~-][a-z0-9._~-]*\//;
 const SSH_ALIAS = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}$/;
 const NETWORK = /^[a-zA-Z0-9][a-zA-Z0-9_.-]+$/;
@@ -103,7 +103,7 @@ function readTag(tag: string | undefined): Reading {
 }
 
 function readAppId(name: unknown): Reading {
-  const fix = 'set "name" in package.json to at most 63 lowercase letters, digits and "-", opening with a letter or a digit; a scope before it is dropped';
+  const fix = 'set "name" in package.json to at most 63 lowercase letters, digits and "-", opening and closing with a letter or a digit; a scope before it is dropped';
   if (typeof name !== 'string' || name === '') return refuse('app-id', 'package.json has no "name"', fix);
   const appId = name.replace(NPM_SCOPE, '');
   return APP_ID.test(appId)

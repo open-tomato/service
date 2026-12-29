@@ -1,14 +1,17 @@
-import type { CommandResult } from '../runner.js';
+import type { Command, CommandResult, Runner } from '../runner.js';
+import type { AddressInfo } from 'node:net';
 
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createFakeRunner } from '../../tests/fake-runner.js';
-import { QUICK_TIMEOUT_MS, REMOTE_COMMANDS } from '../commands.js';
+import { gitCommand, QUICK_TIMEOUT_MS, REMOTE_COMMANDS } from '../commands.js';
+import { createRunner } from '../runner.js';
 
 import { checkLocal } from './local.js';
 
@@ -17,6 +20,9 @@ const REGISTRY = 'registry.example.com:5000';
 const IMAGE = `${REGISTRY}/open-tomato/service-base:1.0.0`;
 const INPUT = { tag: 'v1.4.0', repoUrl: REPO, sshHost: 'deploy-host', registry: REGISTRY } as const;
 const SECRET = 'fake-token-abcd';
+/** The form a token takes in the header that logs in with it. */
+const encoded = (token: string) => Buffer.from(`x-access-token:${token}`).toString('base64');
+const LOOKUP = ['ls-remote', '--exit-code', '--tags', '--', REPO, 'refs/tags/v1.4.0'];
 const LOGIN = { auths: { [REGISTRY]: { auth: SECRET } } };
 
 type Answer = Partial<CommandResult>;
@@ -118,15 +124,14 @@ describe('checkLocal', () => {
     ]);
   });
 
-  it('only asks, each time with a limit and without the token', async () => {
+  it('only asks, each time with a limit and with the token in no argument', async () => {
     const { calls } = await run({ token: SECRET });
-    const lookup = ['ls-remote', '--exit-code', '--tags', '--', REPO, 'refs/tags/v1.4.0'];
 
     expect(calls.map(({ program, args }) => [program, ...args]).slice(0, -1)).toEqual([
       ['docker', 'buildx', 'version'],
       ['git', '--version'],
-      ['git', ...lookup],
-      ['git', '-c', 'credential.helper=', '-c', `http.${REPO}.extraHeader=`, '-c', `url.${REPO}.insteadOf=${REPO}`, ...lookup],
+      ['git', ...LOOKUP],
+      ['git', '-c', 'credential.helper=', '-c', `http.${REPO}.extraHeader=`, '-c', `url.${REPO}.insteadOf=${REPO}`, ...LOOKUP],
       ['docker', '--debug', 'manifest', 'inspect', IMAGE],
       ['ssh', '-T', '-o', 'BatchMode=yes', '--', 'deploy-host', REMOTE_COMMANDS.dockerConfigKeys],
       ['ssh', '-G', '-o', 'BatchMode=yes', '--', 'deploy-host'],
@@ -135,7 +140,9 @@ describe('checkLocal', () => {
     expect(calls.every(({ timeoutMs }) => timeoutMs === QUICK_TIMEOUT_MS)).toBe(true);
     expect(calls.filter(({ program }) => program === 'git').every(({ env }) => env?.['GIT_TERMINAL_PROMPT'] === '0')).toBe(true);
     expect(calls.some(({ env }) => env !== undefined && 'DOCKER_HOST' in env)).toBe(false);
-    expect(JSON.stringify(calls)).not.toContain(SECRET);
+    const spoken = JSON.stringify(calls.map(({ args, stdin }) => [args, stdin]));
+    for (const form of [SECRET, encoded(SECRET)]) expect(spoken).not.toContain(form);
+    expect(calls.every(({ env }) => env !== undefined && 'GIT_AUTH_TOKEN' in env && env['GIT_AUTH_TOKEN'] === undefined)).toBe(true);
   });
 
   it('names every gap in one run, each with a fix', async () => {
@@ -218,6 +225,126 @@ describe('the tag on the remote', () => {
     const slow: Answer = { exitCode: 124, stderr: 'git: stopped after 30000 ms without an end\n' };
 
     expect((await finding('tag-on-remote', { tag: slow })).detail).toContain('the app\'s remote did not answer in time');
+  });
+});
+
+describe('the tag\'s lookup with GIT_AUTH_TOKEN', () => {
+  /** The lookup with this machine's settings, and the one without a login. */
+  async function lookups(env: Readonly<Record<string, string | undefined>>) {
+    const fake = fakeMachine();
+    await checkLocal(fake.run, INPUT, { ...envOf({}), ...env });
+    const asked = fake.calls.filter(({ args }) => args.includes('ls-remote'));
+    expect(asked).toHaveLength(2);
+    return { tag: asked[0]!, anonymous: asked[1]!, others: fake.calls.filter((call) => !asked.includes(call)) };
+  }
+
+  it('logs in through the environment, after the operator\'s own git settings', async () => {
+    const env = { GIT_AUTH_TOKEN: SECRET, GIT_CONFIG_COUNT: '1' };
+    const { tag } = await lookups(env);
+
+    expect(tag).toStrictEqual(gitCommand(LOOKUP, { login: { repoUrl: REPO, env } }));
+    expect(tag.args).toEqual(LOOKUP);
+    expect(tag.env).toMatchObject({
+      GIT_AUTH_TOKEN: undefined,
+      GIT_CONFIG_COUNT: '4',
+      GIT_CONFIG_KEY_3: `http.${REPO}.extraHeader`,
+      GIT_CONFIG_VALUE_3: `Authorization: Basic ${encoded(SECRET)}`,
+    });
+  });
+
+  it.each([['empty', ''], ['unset', undefined]])('is the plain one when the variable is %s', async (_how, token) => {
+    expect((await lookups({ GIT_AUTH_TOKEN: token })).tag).toStrictEqual(gitCommand(LOOKUP));
+  });
+
+  it('gives the header to no other command, the lookup without a login included', async () => {
+    const plain = await lookups({});
+    const { tag, anonymous, others } = await lookups({ GIT_AUTH_TOKEN: SECRET });
+
+    expect(anonymous).toStrictEqual(plain.anonymous);
+    // The same search finds the header in the tag's lookup, so it can find one.
+    expect(JSON.stringify(tag)).toContain(encoded(SECRET));
+    expect(JSON.stringify([anonymous, ...others])).not.toContain(encoded(SECRET));
+  });
+
+  it('is a gap whose fix names the variable when the remote refuses the token', async () => {
+    const machine: Machine = { tag: NO_ANSWER, anonymous: NO_ANSWER, token: SECRET };
+    const { findings } = await run(machine);
+
+    expect(await troubles(machine)).toEqual(['tag-on-remote: gap']);
+    const found = await finding('tag-on-remote', machine);
+    expect(found.detail).toContain('could not be checked');
+    expect(found.fix).toContain('GIT_AUTH_TOKEN');
+    for (const form of [SECRET, encoded(SECRET)]) expect(JSON.stringify(findings)).not.toContain(form);
+  });
+
+  it('does not name the variable when it is not set', async () => {
+    expect((await finding('tag-on-remote', { tag: NO_ANSWER })).fix).not.toContain('GIT_AUTH_TOKEN');
+  });
+
+  it('opens a private repo with the right token only, whatever login git has stored', async () => {
+    const seen: (string | undefined)[] = [];
+    const line = (text: string) => `${(text.length + 4).toString(16).padStart(4, '0')}${text}`;
+    const refs = `${line('# service=git-upload-pack\n')}0000${line(`${'a'.repeat(40)} refs/tags/v1.4.0\0\n`)}0000`;
+    const server = createServer(({ headers }, response) => {
+      seen.push(headers.authorization);
+      if (headers.authorization === `Basic ${encoded(SECRET)}`) {
+        response.writeHead(200, { 'content-type': 'application/x-git-upload-pack-advertisement' }).end(refs);
+      } else {
+        response.writeHead(401, { 'www-authenticate': 'Basic realm="fake"' }).end();
+      }
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, 'localhost', resolve);
+    });
+
+    try {
+      const repoUrl = `http://localhost:${(server.address() as AddressInfo).port}/acme/orders.git`;
+      const home = scratch();
+      // A stored login that the server accepts, so a lookup that still used it would pass with any token.
+      writeFileSync(join(home, 'config'), `[credential]\n\thelper = "!f() { echo username=x-access-token; echo password=${SECRET}; }; f"\n`);
+      const real = createRunner();
+      const fake = fakeMachine();
+      const runner: Runner = (command: Command) => command.args.includes('ls-remote')
+        ? real({
+          ...command,
+          env: {
+            // Nothing of the machine that runs the test: no git settings, no hook's repo, no proxy.
+            HOME: home,
+            GIT_CONFIG_GLOBAL: join(home, 'config'),
+            GIT_CONFIG_NOSYSTEM: '1',
+            GIT_CONFIG_COUNT: undefined,
+            GIT_CONFIG_PARAMETERS: undefined,
+            GIT_DIR: undefined,
+            no_proxy: 'localhost',
+            ...command.env,
+          },
+        })
+        : fake.run(command);
+      const tagWith = async (token: string | undefined) => {
+        seen.length = 0;
+        const findings = await checkLocal(runner, { ...INPUT, repoUrl }, envOf({ token }));
+        for (const form of [SECRET, encoded(SECRET), 'fake-token-wrong', encoded('fake-token-wrong')]) {
+          expect(JSON.stringify(findings)).not.toContain(form);
+        }
+        return findings.find(({ name }) => name === 'tag-on-remote');
+      };
+
+      expect(await tagWith(SECRET)).toMatchObject({ status: 'ok' });
+      // One request logged in at once; the other lookup had no login to send.
+      expect(seen.map(String).sort()).toEqual([`Basic ${encoded(SECRET)}`, 'undefined']);
+
+      expect(await tagWith('fake-token-wrong')).toMatchObject({ status: 'gap', fix: expect.stringContaining('GIT_AUTH_TOKEN') });
+      expect(seen).toContain(`Basic ${encoded('fake-token-wrong')}`);
+      expect(seen).not.toContain(`Basic ${encoded(SECRET)}`);
+
+      // The control: without a token, the stored login does open the repo.
+      expect(await tagWith(undefined)).toMatchObject({ status: 'ok' });
+    } finally {
+      await new Promise((resolve) => {
+        server.close(resolve);
+        server.closeAllConnections();
+      });
+    }
   });
 });
 
@@ -454,7 +581,8 @@ describe('the tracked files', () => {
 });
 
 describe('a credential in what a command printed', () => {
-  const planted: Answer = { stdout: `${SECRET}\n`, stderr: `${SECRET}\n` };
+  const text = `${SECRET}\nAuthorization: Basic ${encoded(SECRET)}\n`;
+  const planted: Answer = { stdout: text, stderr: text };
 
   it.each([0, 1, 2, 124, 128, 255])('reaches no finding when every command ends with %i', async (exitCode) => {
     const answer = { ...planted, exitCode };
@@ -466,7 +594,7 @@ describe('a credential in what a command printed', () => {
     });
 
     expect(findings).toHaveLength(8);
-    expect(JSON.stringify(findings)).not.toContain(SECRET);
+    for (const form of [SECRET, encoded(SECRET)]) expect(JSON.stringify(findings)).not.toContain(form);
   });
 
   it('reaches no finding beside the text a check looks for', async () => {

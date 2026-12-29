@@ -1,4 +1,4 @@
-import type { PackedTarball } from './pack';
+import type { PackedManifest, PackedTarball } from './pack';
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,6 +21,7 @@ function tarball(overrides: Partial<PackedTarball> = {}): PackedTarball {
     },
     license: LEGAL.license,
     notice: LEGAL.notice,
+    binOpenings: {},
     ...overrides,
   };
 }
@@ -82,6 +83,48 @@ describe('tarballProblems', () => {
     });
 
     expect(tarballProblems(packed, LEGAL)).toEqual(['peerDependencies @open-tomato/service is workspace:^']);
+  });
+});
+
+describe('tarballProblems on bin', () => {
+  const BIN_FORMS: ReadonlyArray<readonly [string, PackedManifest['bin']]> = [
+    ['a string', './dist/cli.js'],
+    ['a map', { example: './dist/cli.js' }],
+  ];
+
+  function binTarball(bin: PackedManifest['bin'], opening?: string): PackedTarball {
+    const base = tarball();
+    return tarball({
+      manifest: { ...base.manifest, bin },
+      ...(opening === undefined
+        ? {}
+        : { entries: [...base.entries, 'dist/cli.js'], binOpenings: { 'dist/cli.js': opening } }),
+    });
+  }
+
+  test.each(BIN_FORMS)('names a target the tarball lacks once, for %s', (_form, bin) => {
+    expect(tarballProblems(binTarball(bin), LEGAL)).toEqual(['bin dist/cli.js, which the tarball lacks']);
+  });
+
+  test.each(BIN_FORMS)('names a shipped file that does not open with #!, for %s', (_form, bin) => {
+    expect(tarballProblems(binTarball(bin, 'im'), LEGAL)).toEqual(['bin dist/cli.js, which does not open with #!']);
+  });
+
+  test.each(BIN_FORMS)('passes a shipped file that opens with #!, for %s', (_form, bin) => {
+    expect(tarballProblems(binTarball(bin, '#!'), LEGAL)).toEqual([]);
+  });
+
+  test('reports a missing file once when two commands name it', () => {
+    const packed = binTarball({ example: './dist/cli.js', ex: 'dist/cli.js' });
+
+    expect(tarballProblems(packed, LEGAL)).toEqual(['bin dist/cli.js, which the tarball lacks']);
+  });
+
+  test('passes a manifest with no bin', () => {
+    const packed = tarball();
+
+    expect(packed.manifest).not.toHaveProperty('bin');
+    expect(tarballProblems(packed, LEGAL)).toEqual([]);
   });
 });
 
@@ -183,5 +226,53 @@ describe('packPackage', () => {
     // Assert
     expect(packed.manifest.dependencies).toEqual({ sibling: '^1.0.1' });
     expect(JSON.parse(readFileSync(join(pkg, 'package.json'), 'utf8'))).toEqual(manifest);
+  });
+
+  test('reads back the opening of each shipped bin file, and of no other', () => {
+    // Arrange
+    const pkg = join(dir, 'pkg');
+    mkdirSync(join(pkg, 'dist'), { recursive: true });
+    const bin = { good: './dist/good.js', bare: './dist/bare.js', gone: './dist/gone.js' };
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: 'pack-fixture', version: '1.0.0', files: ['dist'], bin }));
+    writeFileSync(join(pkg, 'dist', 'good.js'), '#!/usr/bin/env node\nexport {};\n');
+    writeFileSync(join(pkg, 'dist', 'bare.js'), 'export {};\n');
+    writeFileSync(join(pkg, 'dist', 'index.js'), 'export {};\n');
+
+    // Act
+    const { packed } = packPackage(pkg, join(dir, 'out'));
+
+    // Assert
+    expect(packed.binOpenings).toEqual({ 'dist/good.js': '#!', 'dist/bare.js': 'ex' });
+  });
+
+  test('gives a tarball that passes for a package shaped like service-deploy', () => {
+    // Arrange
+    const pkg = join(dir, 'pkg');
+    mkdirSync(join(pkg, 'dist'), { recursive: true });
+    mkdirSync(join(pkg, 'src'));
+    const manifest = {
+      name: 'deploy-fixture',
+      version: '1.0.0',
+      type: 'module',
+      exports: { '.': { types: './dist/index.d.ts', import: './dist/index.js', default: './dist/index.js' } },
+      bin: { 'deploy-fixture': './dist/cli.js' },
+      files: ['dist', 'NOTICE'],
+    };
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify(manifest));
+    writeFileSync(join(pkg, 'README.md'), '# fixture\n');
+    writeFileSync(join(pkg, 'LICENSE'), LEGAL.license);
+    writeFileSync(join(pkg, 'NOTICE'), LEGAL.notice);
+    writeFileSync(join(pkg, 'src', 'cli.ts'), '#!/usr/bin/env node\n');
+    writeFileSync(join(pkg, 'dist', 'index.js'), 'export {};\n');
+    writeFileSync(join(pkg, 'dist', 'index.d.ts'), 'export {};\n');
+    writeFileSync(join(pkg, 'dist', 'cli.js'), '#!/usr/bin/env node\nexport {};\n');
+    writeFileSync(join(pkg, 'dist', 'cli.d.ts'), '#!/usr/bin/env node\nexport {};\n');
+
+    // Act
+    const { packed } = packPackage(pkg, join(dir, 'out'));
+
+    // Assert
+    expect(packed.entries).toContain('dist/cli.js');
+    expect(tarballProblems(packed, LEGAL)).toEqual([]);
   });
 });

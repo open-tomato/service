@@ -67,7 +67,7 @@ function expectedBuild(secretArgs: readonly string[], token: string | undefined)
       `APP_VERSION=${TAG}`,
       '--tag',
       IMAGE,
-      `${REPO}#${TAG}`,
+      `${REPO}#refs/tags/${TAG}`,
     ],
     env: {
       DOCKER_HOST: `ssh://${ALIAS}`,

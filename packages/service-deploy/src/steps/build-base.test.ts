@@ -74,7 +74,7 @@ describe('a base the registry does not hold', () => {
         'default',
         '--tag',
         IMAGE,
-        `https://github.com/open-tomato/service.git#${RELEASE_TAG}:images/service-base`,
+        `https://github.com/open-tomato/service.git#refs/tags/${RELEASE_TAG}:images/service-base`,
       ],
       env: {
         DOCKER_HOST: `ssh://${ALIAS}`,
