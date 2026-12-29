@@ -7,8 +7,11 @@ the `Mcp-Session-Id` header.
 
 `createHttpSessions` returns a session table with three operations:
 `handleRequest`, `count` and `closeAll`. `wireHttpTransport` in
-`transport.ts` hands every request of its Node HTTP server to
-`handleRequest`, which routes it in one of three ways.
+`transport.ts` hands each request of its Node HTTP server to
+`handleRequest`, once its optional `authorize` check has let the request
+through. The table itself checks no credential: a server of your own around
+`createHttpSessions` puts its check in front of `handleRequest`.
+`handleRequest` routes a request in one of three ways.
 
 - A request with an `Mcp-Session-Id` header goes to the transport stored
   under that id. An id the table does not hold answers `404` with the
