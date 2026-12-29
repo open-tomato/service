@@ -50,7 +50,7 @@ const LISTING = [
 /** The commands that change something, by the step that runs them. */
 const WRITES = {
   baseBuild: /^docker buildx build .*:images\/service-base$/,
-  appBuild: /^docker buildx build .*orders-app\.git#v1\.4\.0$/,
+  appBuild: /^docker buildx build .*orders-app\.git#refs\/tags\/v1\.4\.0$/,
   basePush: new RegExp(`^docker push ${BASE}$`),
   appPush: new RegExp(`^docker push ${IMAGE}$`),
 } as const;

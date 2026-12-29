@@ -69,7 +69,8 @@ async function buildApp(run: Runner, input: DeployInput, token: string | undefin
     `APP_VERSION=${tag}`,
     '--tag',
     image,
-    `${repoUrl}#${tag}`,
+    // The full ref: BuildKit takes a bare name for a branch first.
+    `${repoUrl}#refs/tags/${tag}`,
   ], { sshHost, ...(token && { gitAuthToken: token }) });
 
   const result = await run(command, { stream: true });

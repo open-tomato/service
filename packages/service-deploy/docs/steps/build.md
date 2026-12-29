@@ -20,9 +20,14 @@ The one finding is `app-build`, or the input's problems.
 
 ## What is built
 
-The host's Docker fetches `<repository>.git#<tag>` itself and builds the
-`Dockerfile` at the root of the repo. Nothing is sent from this machine, so a
-local change that was not committed and pushed under the tag is not in the image.
+The host's Docker fetches `<repository>.git#refs/tags/<tag>` itself and builds
+the `Dockerfile` at the root of the repo. Nothing is sent from this machine, so
+a local change that was not committed and pushed under the tag is not in the
+image.
+
+The tag goes in as its full ref. Given the bare tag, BuildKit builds a branch of
+the same name when the repo has one, and the image would then hold the branch's
+code under the tag's name.
 
 | Build argument | Value |
 |---|---|

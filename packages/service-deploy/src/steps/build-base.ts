@@ -53,7 +53,8 @@ async function buildUnlessHeld(run: Runner, input: TaglessInput): Promise<StepRe
     'default',
     '--tag',
     image,
-    `${BASE_REPO}#${RELEASE_TAG}:${BASE_FOLDER}`,
+    // The full ref: BuildKit takes a bare name for a branch first.
+    `${BASE_REPO}#refs/tags/${RELEASE_TAG}:${BASE_FOLDER}`,
   ], { sshHost: input.sshHost });
   const result = await run(build, { stream: true });
   if (result.exitCode === 0) {
