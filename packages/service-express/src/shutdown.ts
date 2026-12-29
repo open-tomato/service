@@ -45,7 +45,9 @@ async function drainAndStop(
  * Dependencies are stopped in reverse of the order they were provided. One that
  * fails to stop is logged, and changes neither the order nor the exit code.
  *
- * This call exits with `exitCode` even when an exception lands during the stop.
+ * An exception that lands during the stop does not change `exitCode` here. With
+ * the handlers of `registerShutdown` installed, it starts their shutdown
+ * alongside, and the process exits with the code of whichever ends first.
  *
  * In `NODE_ENV=test` mode, `process.exit` is suppressed so tests can assert
  * without the process terminating.
