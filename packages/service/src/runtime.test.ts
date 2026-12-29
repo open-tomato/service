@@ -548,7 +548,7 @@ describe('createRuntime — checkHealth outside running', () => {
     ]);
   });
 
-  it('answers a start retry that outlasts checkTimeoutMs from own statuses, and leaves it running', async () => {
+  it('is not ready while a start retry outlasts checkTimeoutMs, and leaves it running', async () => {
     const link = { down: true };
     const gate = deferred();
     const db = createDependency({
@@ -568,11 +568,135 @@ describe('createRuntime — checkHealth outside running', () => {
     expect(settled).toBeUndefined();
     await advance(1);
 
-    expect(settled).toEqual({ status: 'degraded', ready: true, dependencies: { db: 'starting' } });
+    expect(settled).toEqual({ status: 'error', ready: false, dependencies: { db: 'error' } });
     expect(runtime.state).toBe('starting');
+    await expect(runtime.checkHealth()).resolves.toEqual({ status: 'error', ready: false, dependencies: { db: 'error' } });
+    expect(runtime.health()).toEqual({ status: 'degraded', ready: true, dependencies: { db: 'starting' } });
+
     gate.resolve();
     await flush();
     expect(runtime.state).toBe('running');
+    await expect(runtime.checkHealth()).resolves.toEqual({ status: 'ok', ready: true, dependencies: { db: 'running' } });
+  });
+
+  it('is not ready while a request retries the failed start, though no poll began it', async () => {
+    const link = { down: true };
+    const gate = deferred();
+    const db = createDependency({
+      name: 'db',
+      async onStart() {
+        if (link.down) throw new Error('fault');
+        await gate.promise;
+      },
+    });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db } });
+    await expect(runtime.ensureStarted()).rejects.toThrow('fault');
+    link.down = false;
+
+    const starting = runtime.ensureStarted();
+
+    await expect(runtime.checkHealth()).resolves.toEqual({ status: 'error', ready: false, dependencies: { db: 'error' } });
+    gate.resolve();
+    await starting;
+    await expect(runtime.checkHealth()).resolves.toMatchObject({ ready: true });
+  });
+
+  it('is not ready while the retry hangs on a later dependency than the one that failed', async () => {
+    const link = { down: true };
+    const queue = createDependency({ name: 'queue', onStart: () => new Promise<void>(() => undefined) });
+    const runtime = createRuntime({
+      serviceId: 'orders',
+      logger: silent,
+      dependencies: { db: flaky('db', link, { count: 0 }), queue },
+      health: { checkTimeoutMs: 50 },
+    });
+    await expect(runtime.ensureStarted()).rejects.toThrow('fault');
+    link.down = false;
+
+    const poll = runtime.checkHealth();
+    await advance(50);
+
+    await expect(poll).resolves.toEqual({ status: 'error', ready: false, dependencies: { db: 'running', queue: 'error' } });
+  });
+
+  it('is not ready after a failed start until one succeeds, though the entry that fails is optional', async () => {
+    const link = { down: true };
+    const gate = deferred();
+    const cache = createDependency({
+      name: 'cache',
+      required: false,
+      async onStart() {
+        if (link.down) throw new Error('fault');
+        await gate.promise;
+      },
+    });
+    const runtime = createRuntime({
+      serviceId: 'orders',
+      logger: silent,
+      dependencies: { cache, db: flaky('db', { down: false }, { count: 0 }) },
+      health: { checkTimeoutMs: 50, checkCacheMs: 100 },
+    });
+    const notReady = { status: 'error', ready: false, dependencies: { cache: 'error', db: 'stopped' } };
+    await expect(runtime.ensureStarted()).rejects.toThrow('fault');
+
+    await expect(runtime.checkHealth()).resolves.toEqual(notReady);
+    expect(runtime.state).toBe('idle');
+
+    link.down = false;
+    await advance(100);
+    const poll = runtime.checkHealth();
+    await advance(50);
+    await expect(poll).resolves.toEqual(notReady);
+    expect(runtime.state).toBe('starting');
+
+    gate.resolve();
+    await flush();
+    await expect(runtime.checkHealth()).resolves.toEqual({ status: 'ok', ready: true, dependencies: { cache: 'running', db: 'running' } });
+  });
+
+  it('forgets a failed start once one succeeds, so a slow start after a stop is ready', async () => {
+    const gate = deferred();
+    const starts: (() => Promise<void>)[] = [
+      () => Promise.reject(new Error('fault')),
+      () => Promise.resolve(),
+      () => gate.promise,
+    ];
+    const db = createDependency({ name: 'db', onStart: () => starts.shift()!() });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db } });
+    await expect(runtime.ensureStarted()).rejects.toThrow('fault');
+    await runtime.ensureStarted();
+    await runtime.stop();
+
+    const slow = runtime.ensureStarted();
+
+    await expect(runtime.checkHealth()).resolves.toEqual({ status: 'degraded', ready: true, dependencies: { db: 'starting' } });
+    gate.resolve();
+    await slow;
+  });
+
+  it('stays ready through a slow first start, and through a restart after a stop', async () => {
+    const gates = [deferred(), deferred()];
+    let starts = 0;
+    const db = createDependency({
+      name: 'db',
+      onStart() {
+        starts += 1;
+        return gates[starts - 1]!.promise;
+      },
+    });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db } });
+    const starting = { status: 'degraded', ready: true, dependencies: { db: 'starting' } };
+
+    const first = runtime.ensureStarted();
+    await expect(runtime.checkHealth()).resolves.toEqual(starting);
+    gates[0]!.resolve();
+    await first;
+    await runtime.stop();
+
+    const second = runtime.ensureStarted();
+    await expect(runtime.checkHealth()).resolves.toEqual(starting);
+    gates[1]!.resolve();
+    await second;
   });
 
   it('does not retry the start of a runtime that started and stopped', async () => {

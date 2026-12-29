@@ -292,8 +292,9 @@ dependency only while it is `running`, and a client in every breaker state but
 `stopped`.
 
 While the runtime is `idle` after a failed start, the poll first retries the
-start, at most once per window. Outside `running` it runs no check: a lazy
-runtime is ready before its first start, and a stopping one is not ready.
+start, at most once per window, and the runtime is not ready until a start
+succeeds. Outside `running` it runs no check: a lazy runtime is ready before
+its first start, and a stopping one is not ready.
 
 The adapters serve the answers:
 
@@ -324,6 +325,10 @@ The adapters serve the answers:
 - A dependency whose start failed stays `error` until a start succeeds. A
   passing check does not revive it: the ready poll retries the start instead,
   at most once per cache window.
+- A start the poll retried that hangs, as one to a database that drops
+  packets does, reads `error` in the ready report until it settles. It is not
+  retried meanwhile, so give `onStart` a connect timeout. An operator's restart
+  through the control routes reads `starting` instead, and stays ready.
 - A check that hangs counts as failed after `checkTimeoutMs`.
 - A dead peer that is not required shows `error` in `status` while `ready`
   stays true.

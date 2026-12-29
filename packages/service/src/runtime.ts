@@ -101,8 +101,10 @@ export interface Runtime<D extends DependencyRecord, C extends DependencyRecord>
    * The readiness report: while running, runs every check (shared with
    * concurrent calls and cached for `checkCacheMs`) and answers with a
    * failing entry read as `error`. While `idle` after a failed start,
-   * retries `ensureStarted()` at most once per cache window first. In every
-   * other state it answers {@link Runtime.health}. Never rejects.
+   * retries `ensureStarted()` at most once per cache window first. After a
+   * failed start it is not ready until a start succeeds, and an entry whose
+   * start is being retried reads `error`. In every other state it answers
+   * {@link Runtime.health}. Never rejects.
    */
   checkHealth(): Promise<HealthReport>;
 }
@@ -351,6 +353,24 @@ export function createRuntime<
     return aggregateHealth(found, { started: STARTED_STATES.has(state), stopping: STOPPING_STATES.has(state) });
   }
 
+  /**
+   * The readiness report outside `running`, where no check runs. After a
+   * failed start the service is not ready until a start succeeds, whichever
+   * entry failed, and an entry whose start is being retried reads `error`.
+   */
+  function reportNotRunning(): HealthReport {
+    const own = ownEntries();
+    if (!startFailed) return report(own);
+    const found = own.map(({ name, status, required }): HealthEntry => ({
+      name,
+      status: status === 'starting'
+        ? 'error'
+        : status,
+      required,
+    }));
+    return { ...report(found), ready: false };
+  }
+
   /** Whether a poll now may retry the failed start: `idle` after one, and the window since the last retry over. */
   function mayRetryStart(): boolean {
     if (state !== 'idle' || !startFailed) return false;
@@ -370,7 +390,7 @@ export function createRuntime<
 
   async function poll(): Promise<HealthReport> {
     if (mayRetryStart()) await retryStart();
-    if (state !== 'running') return report(ownEntries());
+    if (state !== 'running') return reportNotRunning();
     return report(await runner.run());
   }
 

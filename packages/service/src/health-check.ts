@@ -50,9 +50,9 @@ export interface HealthCheck {
    * the call shares, or one finished less than `cacheMs` ago, whose marks
    * the call reuses. Never rejects.
    *
-   * @returns Each entry's name, its status with a failing mark read as
-   *   `error`, and its `required` filled in by kind, in entry order: the
-   *   input `aggregateHealth` takes.
+   * @returns Each entry's name, its status with a failing mark, or a start
+   *   retry still running, read as `error`, and its `required` filled in by
+   *   kind, in entry order: the input `aggregateHealth` takes.
    */
   run(): Promise<readonly HealthEntry[]>;
 }
@@ -131,6 +131,8 @@ export function createHealthCheck(entries: readonly HealthCheckEntry[], options:
   const all = [...entries];
 
   const failing = new Set<HealthCheckEntry>();
+  /** The entries whose start this runner is retrying: their last start failed. */
+  const retrying = new Set<HealthCheckEntry>();
   let inFlight: Promise<readonly HealthEntry[]> | null = null;
   let lastRunAt: number | undefined;
 
@@ -138,9 +140,10 @@ export function createHealthCheck(entries: readonly HealthCheckEntry[], options:
     return all.map((entry) => {
       const { name, status } = entry.target;
       const marked = failing.has(entry) && isCheckable(entry.kind, status);
+      const stillFailed = retrying.has(entry) && status === 'starting';
       return {
         name,
-        status: marked
+        status: marked || stillFailed
           ? 'error'
           : status,
         required: isRequired(entry),
@@ -161,7 +164,9 @@ export function createHealthCheck(entries: readonly HealthCheckEntry[], options:
   }
 
   /** Retries a dependency's start; resolves whether it started. A rejection is logged at debug. */
-  async function restart(target: Dependency): Promise<boolean> {
+  async function restart(entry: HealthCheckEntry): Promise<boolean> {
+    const { target } = entry;
+    retrying.add(entry);
     try {
       await target.start();
       logger.info({ dependency: target.name }, 'dependency restarted by health check');
@@ -169,12 +174,16 @@ export function createHealthCheck(entries: readonly HealthCheckEntry[], options:
     } catch (err) {
       logger.debug({ dependency: target.name, err }, 'dependency restart by health check failed');
       return false;
+    } finally {
+      retrying.delete(entry);
     }
   }
 
   /** Restarts the entry when it is a dependency in `error`, then checks it, all within one timeout. */
   async function visit(entry: HealthCheckEntry): Promise<void> {
     const { kind, target } = entry;
+    // Another start brought it back, so a retry of the runner's that still hangs no longer speaks for it.
+    if (target.status === 'running') retrying.delete(entry);
     const controller = new AbortController();
     const timeoutError = new Error(`health check timed out after ${timeoutMs} ms`);
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -187,7 +196,7 @@ export function createHealthCheck(entries: readonly HealthCheckEntry[], options:
 
     try {
       if (kind === 'dependency' && target.status === 'error') {
-        const started = await Promise.race([restart(target), timedOut]);
+        const started = await Promise.race([restart(entry), timedOut]);
         if (started !== true) return;
       }
       const { check } = target;

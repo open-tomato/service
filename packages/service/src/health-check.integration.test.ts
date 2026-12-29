@@ -268,6 +268,52 @@ describe('health check — a start that failed', () => {
     expect(starts.count).toBe(4);
     expect(db.status).toBe('running');
   });
+
+  it('stays not ready while the retry of a failed control restart hangs, and turns ready once it starts', async () => {
+    const gate = deferred();
+    const starts: (() => Promise<void>)[] = [
+      () => Promise.resolve(),
+      () => Promise.reject(driverFault('ECONNREFUSED')),
+      () => gate.promise,
+    ];
+    const db = createDependency({ name: 'db', onStart: () => starts.shift()!() });
+    const runtime = createRuntime({
+      serviceId: 'orders',
+      logger: silent,
+      dependencies: { db },
+      health: { checkCacheMs: CACHE_MS, checkTimeoutMs: 50 },
+    });
+    await runtime.ensureStarted();
+    expect((await restartDependency(runtime, 'db')).status).toBe(500);
+    const notReady = { status: 'error', ready: false, dependencies: { db: 'error' } };
+
+    const poll = runtime.checkHealth();
+    await advance(50);
+    await expect(poll).resolves.toEqual(notReady);
+    await advance(CACHE_MS);
+    await expect(runtime.checkHealth()).resolves.toEqual(notReady);
+    expect(db.status).toBe('starting');
+    expect(starts).toHaveLength(0);
+
+    gate.resolve();
+    await flush();
+    await expect(runtime.checkHealth()).resolves.toEqual({ status: 'ok', ready: true, dependencies: { db: 'running' } });
+  });
+
+  it('stays ready through a slow planned restart', async () => {
+    const gate = deferred();
+    const starts: (() => Promise<void>)[] = [() => Promise.resolve(), () => gate.promise];
+    const db = createDependency({ name: 'db', onStart: () => starts.shift()!() });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db } });
+    await runtime.ensureStarted();
+
+    const restart = restartDependency(runtime, 'db');
+    await flush();
+
+    await expect(runtime.checkHealth()).resolves.toEqual({ status: 'degraded', ready: true, dependencies: { db: 'starting' } });
+    gate.resolve();
+    expect((await restart).status).toBe(200);
+  });
 });
 
 describe('health check — timing and sharing', () => {
