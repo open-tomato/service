@@ -1,4 +1,4 @@
-import type { HttpClientOpts } from './types.js';
+import type { HttpClientOpts, TypedClient } from './types.js';
 
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
@@ -312,7 +312,7 @@ describe('createHttpClient — check', () => {
     const check = vi.fn<(signal: AbortSignal) => Promise<void>>(async () => {});
     const client = createHttpClient(sdk, { name: 'fake', check });
 
-    await client.check(new AbortController().signal);
+    await client.check?.(new AbortController().signal);
 
     expect(check).toHaveBeenCalledTimes(1);
     expect(sdk.check).not.toHaveBeenCalled();
@@ -392,5 +392,58 @@ describe('createHttpClient — over an SDK with its own check and required', () 
 
     expect(unset.required).toBeUndefined();
     expect(given.required).toBe(false);
+  });
+});
+
+/** An SDK whose own `required` holds something other than a flag. */
+class SdkWithRequiredField {
+  readonly required = 'id' as string;
+}
+
+/** An SDK with a private member and neither `check` nor `required`. */
+class SdkWithPrivateMember {
+  private readonly region = 'eu';
+
+  async describe(): Promise<string> {
+    return `region ${this.region}`;
+  }
+}
+
+describe('createHttpClient — the type over an SDK with its own check or required', () => {
+  it('refuses an unguarded call of check and accepts a guarded one', async () => {
+    const sdk = new SdkWithCheck();
+    const client = createHttpClient(sdk, { name: 'fake' });
+    const unguarded = async (signal: AbortSignal) => {
+      // @ts-expect-error -- check is optional here, whatever the SDK declares
+      await client.check(signal);
+    };
+
+    await client.check?.(new AbortController().signal);
+
+    expectTypeOf(unguarded).toBeFunction(); // never called: it would throw
+    expectTypeOf(client.check).toEqualTypeOf<HttpClientOpts['check']>();
+    expect(sdk.check).not.toHaveBeenCalled();
+  });
+
+  it('reads required as an optional flag, not as the type the SDK gives it', () => {
+    const client = createHttpClient(new SdkWithRequiredField(), { name: 'fake' });
+
+    expectTypeOf(client.required).toEqualTypeOf<boolean | undefined>();
+    expect(client.required).toBeUndefined();
+  });
+
+  it('keeps a client over an SDK with neither key assignable to the SDK class', async () => {
+    const sdk: SdkWithPrivateMember = createHttpClient(new SdkWithPrivateMember(), { name: 'fake' });
+
+    await expect(sdk.describe()).resolves.toBe('region eu');
+  });
+
+  it('accepts clients over both kinds of SDK in one list', () => {
+    const clients: TypedClient<unknown>[] = [
+      createHttpClient(new SdkWithPrivateMember(), { name: 'neither' }),
+      createHttpClient(new SdkWithCheck(), { name: 'own-check' }),
+    ];
+
+    expect(clients.map(client => client.name)).toEqual(['neither', 'own-check']);
   });
 });

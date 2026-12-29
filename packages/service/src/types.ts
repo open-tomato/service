@@ -184,6 +184,9 @@ export interface DepsMap {
   get<T extends Dependency>(dep: T): InferInstance<T>;
 }
 
+/** The `Dependency` keys a client serves from its options alone, never from its SDK. */
+type DependencyOwned = 'check' | 'required';
+
 /**
  * A Proxy-wrapped client instance of type `T` paired with a `Dependency`.
  *
@@ -193,6 +196,10 @@ export interface DepsMap {
  * underlying client. The `Dependency` side provides the standard lifecycle
  * surface (`status`, `start`, `stop`) so the client can be managed alongside
  * other dependencies in a uniform way.
+ *
+ * `check` and `required` always have their `Dependency` types. When `T` has
+ * either key, both names are left out of the `T` side; when it has neither,
+ * the type is exactly `T & Dependency`, which stays assignable to `T`.
  *
  * @typeParam T - The type of the underlying HTTP client or SDK instance whose
  *   methods are being proxied.
@@ -214,7 +221,9 @@ export interface DepsMap {
  * await apiClient.stop();
  * ```
  */
-export type TypedClient<T> = T & Dependency;
+export type TypedClient<T> = [Extract<keyof T, DependencyOwned>] extends [never]
+  ? T & Dependency
+  : Omit<T, DependencyOwned> & Dependency;
 
 /**
  * A map of named HTTP clients, keyed by string identifier.

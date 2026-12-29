@@ -33,11 +33,20 @@ Two more options, both optional, are left for a health runner to read:
 Both names always belong to the `Dependency` surface. Left out of the
 options, each reads `undefined`, even when the wrapped client has a member
 of that name: an SDK's own `check` may mean anything, so a health runner
-must never call it by accident. `TypedClient<T>` still types the SDK's
-`check` as present, so call that method on the SDK itself, not on the
-client. To probe through it, say so in the options:
-`check: async () => { await sdk.check(); }`. An assignment to `required`
-on the client never changes what it reads.
+must never call it by accident. An assignment to `required` on the client
+never changes what it reads.
+
+`TypedClient<T>` says the same. Over an SDK with a `check` or a `required` of
+its own, it leaves both names out of the SDK's side, so `client.check` is the
+optional probe from the options and an unguarded `client.check(signal)` does
+not compile. Call the SDK's own method on the SDK itself, not on the client.
+To probe through it, say so in the options:
+`check: async () => { await sdk.check(); }`.
+
+Such a client does not stand in for the SDK's class where that class's own
+`check` or `required` is expected. A client over an SDK with neither name is
+typed `T & Dependency` and stays assignable to the class, private members
+included.
 
 Two services that mark each other required, each checking the other's
 ready route, never come back after an outage: avoid a cycle of required
@@ -75,3 +84,9 @@ unset, `true` and `false`, an assignment that changes nothing, and the
 option types. Over an SDK with its own `check` and `required` it covers
 both names reading from the options alone, a health run that never calls
 the SDK's `check`, and a given check that calls it on purpose.
+
+The type has cases of its own, which `check-types` proves rather than the
+test run: over such an SDK an unguarded `check` call is refused and a guarded
+one compiles, and `required` reads as an optional flag even where the SDK's
+is a string. A client over a class with a private member and neither name is
+assignable to that class, and one `TypedClient<unknown>[]` holds both kinds.
