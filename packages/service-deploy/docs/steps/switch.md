@@ -79,6 +79,100 @@ streamed to the terminal.
 - The template is the one of this clone. A tag that was moved on the remote and not fetched
   again gives the older file.
 
+## The live run
+
+Nothing on this page has been seen on a host. The live run is still open: the steps here
+are what the operator does for it, and what it should show. Until its record is on the
+issue, the switch is checked by the fake host of the tests only.
+
+### What it needs
+
+- A host that `service-deploy check <tag>` passes, for each tag the run deploys.
+- An app with `deploy/compose.yaml` at two pushed tags, both fetched into the clone the
+  deploy runs from. The template is read from that clone, so a tag moved on the remote
+  and not fetched again gives the older file. Each tag's image is in the registry.
+- Docker's buildx plugin on the machine that builds. `check` names it when it is missing.
+
+### Poll the app once a second
+
+Start the loop in its own terminal before the deploy, and stop it with Ctrl-C after the
+drain. Give each deploy its own file, so that its answers can be counted alone:
+
+```sh
+FILE=poll-v1.5.0.txt
+while :; do
+  printf '%s %s\n' "$(date -u +%FT%T)" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 https://orders.example.com/health/ready)"
+  sleep 1
+done >> "$FILE"
+```
+
+Each line is the UTC time and the status code. `000` means that no answer came at all. The
+path is one the proxy passes on to the app, and it answers `200` while the app serves.
+The drain is the switch's last phase, so the loop stops when the switch has printed its
+record.
+
+### Deploy a tag that fails to start
+
+With a loop running, switch to a pushed tag whose app does not get healthy:
+
+```sh
+service-deploy switch v1.6.0-broken
+```
+
+`verify` polls twelve times, five seconds apart, so the phase fails about a minute after
+the containers start. The step then clears the new slot and prints its reason. Then check:
+
+1. The record is `failed` at `verify`, and names the instance, such as
+   `orders-serve-k3f9a2 did not get healthy within 12 polls`.
+2. The saved logs are in `<DEPLOY_ROOT>/<APP_ID>/deploy-logs/`: `<deploy id>.json` holds
+   the phases, and `<deploy id>-<instance>.log` holds the log of each container. A log can
+   hold a secret, so read it on the host and keep it out of anything that is shared.
+3. `compose.next.yaml` is gone from `<DEPLOY_ROOT>/<APP_ID>`, and
+   `docker ps --all --filter label=open-tomato.deploy=<deploy id>` lists nothing.
+4. The first line of `compose.yaml` still names the old slot, and the poll file should hold
+   no failed answer: the old version keeps answering through the whole deploy. A failed
+   answer there goes into the record.
+
+### Roll back under the loop
+
+Start a loop, then run the rollback. It goes back to the tag in `compose.previous.yaml`:
+
+```sh
+service-deploy deploy:rollback
+```
+
+It prints `going back to <tag>` before its phases, and `deploy <id>: <status>` at the end.
+The ID on that line is the deploy's ID for the record. A second rollback goes forward
+again, as `rollback` says.
+
+### What to look at in the proxy
+
+Look at the app's pool in the host's proxy while each deploy runs. The live run has to show
+these, and has not yet:
+
+- while the new slot's `verify` runs, the pool holds only the containers of the running
+  slot;
+- after the cut-over, the pool holds the containers of both slots, and a container that is
+  not healthy is not in it;
+- after the drain, the stopped containers are gone from the pool.
+
+### What to record on the issue
+
+Write the record in plain text, and keep out any host name, address or path. The app's ID,
+the tags, the deploy IDs and `example.com` names are enough.
+
+- Both tags, and the tag of each deploy and rollback, including the failing one.
+- The deploy IDs. `deploy:rollback` prints its ID. For `switch` the ID is the name of the
+  file in `deploy-logs/`, and the `deploy` field of its JSON.
+- For each loop, the number of answers and the number of failed ones: any status but `200`,
+  `000` included.
+- The answers in the drain window of each deploy, with their times. The window runs from
+  the rename that made the new file `compose.yaml` to the stop of the old containers.
+- How long each phase took, by the operator's clock. The output has no time for a phase,
+  and neither has the deploy log: the start of the command is the start of `stage`, and the
+  first moment `docker ps --filter label=open-tomato.deploy=<deploy id>` shows both
+  instances healthy is the end of `verify`.
+
 ## Tests
 
 `src/steps/switch.test.ts` runs the real phases over the fake host. The helper that calls
