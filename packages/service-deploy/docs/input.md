@@ -14,7 +14,8 @@ so one run names all there is to fix. A problem is a `Finding` with the status
 `gap`, ready to go into a step's record.
 
 `validateInputWithoutTag` checks the rest without the tag, by the same rules.
-It is for `build-base`, which can be run alone and has no tag to ask for.
+It is for `build-base`, which can be run alone and has no tag to ask for, and for
+a rollback, which reads its tag from the host.
 
 `readNames` gives the app's ID and the tag alone, by the same rules, and
 `undefined` for one that cannot be used. A deploy that fails on another value
@@ -31,6 +32,9 @@ is still recorded under its app and its tag.
 | `registry` | `DEPLOY_REGISTRY` | a lowercase `host[:port]` |
 | `root` | `DEPLOY_ROOT` | plain segments between single slashes, at most 1024 characters |
 | `proxyNetwork` | `DEPLOY_PROXY_NETWORK` | Docker's name grammar, at least two characters |
+
+`TAG_PATTERN` and `APP_ID_PATTERN` are exported, so a tag or an app ID that is read
+back from the host is held to the same rule.
 
 An empty value counts as missing. Nothing is trimmed: a value with a space or
 a newline at either end is refused, since the same text would reach a command.

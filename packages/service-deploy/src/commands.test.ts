@@ -1,7 +1,8 @@
-import type { RemoteCommand } from './commands.js';
+import type { FolderCommand, RemoteCommand } from './commands.js';
+import type { Command } from './runner.js';
 
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,16 +10,24 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   dockerCommand,
+  FOLDER_COMMANDS,
   gitCommand,
   QUICK_TIMEOUT_MS,
   REMOTE_COMMANDS,
   sftpListCommand,
+  sftpListHooksCommand,
+  sftpRemoveNextCommand,
+  sftpRenameCommand,
+  sftpUploadCommand,
+  sftpUploadLogCommand,
   sshCommand,
   sshConfigCommand,
+  sshFolderCommand,
 } from './commands.js';
 
 const HOST = 'deploy-host';
 const TOKEN = 'fake-token-abcd';
+const FOLDER = '/srv/apps/orders';
 
 describe('dockerCommand', () => {
   it('reaches the host through DOCKER_HOST and drops what would override it', () => {
@@ -103,6 +112,96 @@ describe('the constant that reads the host\'s registry logins', () => {
   });
 });
 
+/** Each folder command as the host's shell gets it, written out rather than read from the source. */
+const FOLDER_TEXTS: readonly (readonly [FolderCommand, string])[] = [
+  ['composeFile', 'cd /srv/apps/orders && cat compose.yaml'],
+  ['previousComposeFile', 'cd /srv/apps/orders && cat compose.previous.yaml'],
+  ['preSwitchHook', 'cd /srv/apps/orders && ./hooks/pre-switch'],
+  ['pull', 'cd /srv/apps/orders && env COMPOSE_PROJECT_NAME= docker compose -f compose.next.yaml -f compose.override.yaml pull'],
+  ['up', 'cd /srv/apps/orders && env COMPOSE_PROJECT_NAME= docker compose -f compose.next.yaml -f compose.override.yaml up -d'],
+  ['startHook', 'cd /srv/apps/orders && env COMPOSE_PROJECT_NAME= ./hooks/start compose.next.yaml'],
+];
+
+describe('sshFolderCommand', () => {
+  it.each(FOLDER_TEXTS)('runs %s in the folder, with no prompt and no time limit of its own', (name, text) => {
+    expect(sshFolderCommand(HOST, FOLDER, name)).toStrictEqual({
+      program: 'ssh',
+      args: ['-T', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', '--', HOST, text],
+      env: { GIT_AUTH_TOKEN: undefined },
+    });
+  });
+
+  it('takes the caller\'s time limit', () => {
+    expect(sshFolderCommand(HOST, FOLDER, 'up', { timeoutMs: 180_000 })).toStrictEqual({
+      ...sshFolderCommand(HOST, FOLDER, 'up'),
+      timeoutMs: 180_000,
+    });
+  });
+
+  it('has a closed set of commands that cannot be changed', () => {
+    // @ts-expect-error -- only a name in FOLDER_COMMANDS is accepted
+    const { args } = sshFolderCommand(HOST, FOLDER, 'rm -rf .');
+
+    expect(args.join(' ')).not.toContain('rm -rf');
+    expect(Object.isFrozen(FOLDER_COMMANDS)).toBe(true);
+    expect(Object.keys(FOLDER_COMMANDS)).toEqual(FOLDER_TEXTS.map(([name]) => name));
+  });
+});
+
+describe('the folder commands in a shell', () => {
+  /** Prints its name, the folder it runs in, the project variable and each argument, one per line. */
+  const REPORT = `#!/bin/sh
+printf '%s\\n' "\${0##*/}" "$(pwd -P)" "project=[\${COMPOSE_PROJECT_NAME-unset}]" "$@"
+`;
+  const scratch: string[] = [];
+
+  /** A scratch app folder with both hooks, and a folder with the fake `docker`. */
+  function makeHost(): { readonly folder: string; readonly bin: string } {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'service-deploy-')));
+    scratch.push(root);
+    const folder = join(root, 'orders');
+    const bin = join(root, 'bin');
+    mkdirSync(join(folder, 'hooks'), { recursive: true });
+    mkdirSync(bin);
+    for (const file of [join(bin, 'docker'), join(folder, 'hooks', 'pre-switch'), join(folder, 'hooks', 'start')]) {
+      writeFileSync(file, REPORT, { mode: 0o755 });
+    }
+    return { folder, bin };
+  }
+
+  /** What the text ssh would send does in `/bin/sh`, for a login whose shell already sets a project name. */
+  function run(name: FolderCommand, folder: string, bin: string) {
+    const text = sshFolderCommand(HOST, folder, name).args.at(-1)!;
+    const env = { ...process.env, PATH: `${bin}:${process.env['PATH']}`, COMPOSE_PROJECT_NAME: 'orders-a' };
+    const { status, stdout } = spawnSync('/bin/sh', ['-c', text], { env, encoding: 'utf8' });
+    return { status, lines: stdout.split('\n').slice(0, -1) };
+  }
+
+  afterEach(() => {
+    for (const root of scratch.splice(0)) rmSync(root, { recursive: true });
+  });
+
+  it.each<[FolderCommand, string, string, readonly string[]]>([
+    ['pull', 'docker', 'project=[]', ['compose', '-f', 'compose.next.yaml', '-f', 'compose.override.yaml', 'pull']],
+    ['up', 'docker', 'project=[]', ['compose', '-f', 'compose.next.yaml', '-f', 'compose.override.yaml', 'up', '-d']],
+    ['startHook', 'start', 'project=[]', ['compose.next.yaml']],
+    // Runs no Compose command of ours, so it shows that the variable was set for this login.
+    ['preSwitchHook', 'pre-switch', 'project=[orders-a]', []],
+  ])('%s starts %s in the folder', (name, program, project, args) => {
+    const { folder, bin } = makeHost();
+
+    expect(run(name, folder, bin)).toEqual({ status: 0, lines: [program, folder, project, ...args] });
+  });
+
+  it.each(FOLDER_TEXTS)('%s runs nothing when the folder is missing', (name) => {
+    const { folder, bin } = makeHost();
+    const { status, lines } = run(name, `${folder}-gone`, bin);
+
+    expect(status).not.toBe(0);
+    expect(lines).toEqual([]);
+  });
+});
+
 describe('sshConfigCommand', () => {
   it('asks this machine what the alias stands for, and runs nothing on the host', () => {
     expect(sshConfigCommand(HOST)).toStrictEqual({
@@ -123,6 +222,112 @@ describe('sftpListCommand', () => {
       env: { GIT_AUTH_TOKEN: undefined },
       timeoutMs: QUICK_TIMEOUT_MS,
     });
+  });
+});
+
+const LOCAL = '/tmp/service-deploy-k3f9a2/compose.yaml';
+const LOG = 'orders-20261116-143552-orders-serve-k3f9a2.log';
+
+/** The one sftp command that sends `lines`. */
+function batch(...lines: readonly string[]): Command {
+  return {
+    program: 'sftp',
+    args: ['-b', '-', '-o', 'BatchMode=yes', '--', HOST],
+    stdin: lines.map((line) => `${line}\n`).join(''),
+    env: { GIT_AUTH_TOKEN: undefined },
+    timeoutMs: QUICK_TIMEOUT_MS,
+  };
+}
+
+describe('the sftp batches of the switch', () => {
+  it('list the folder\'s hooks', () => {
+    expect(sftpListHooksCommand(HOST, FOLDER)).toStrictEqual(batch('ls -lan /srv/apps/orders/hooks'));
+  });
+
+  it('upload a local file under a name in the folder', () => {
+    expect(sftpUploadCommand(HOST, FOLDER, LOCAL, 'compose.next.yaml'))
+      .toStrictEqual(batch('cd /srv/apps/orders', `put "${LOCAL}" compose.next.yaml`));
+  });
+
+  it('make deploy-logs, which may be there already, and upload into it', () => {
+    expect(sftpUploadLogCommand(HOST, FOLDER, LOCAL, LOG))
+      .toStrictEqual(batch('cd /srv/apps/orders', '-mkdir deploy-logs', `put "${LOCAL}" deploy-logs/${LOG}`));
+  });
+
+  it('keep the running file as the previous one, then put the next in its place', () => {
+    expect(sftpRenameCommand(HOST, FOLDER, { keepCurrent: true })).toStrictEqual(batch(
+      'cd /srv/apps/orders',
+      'rename compose.yaml compose.previous.yaml',
+      'rename compose.next.yaml compose.yaml',
+    ));
+  });
+
+  it('rename only the next file when there is no running one', () => {
+    expect(sftpRenameCommand(HOST, FOLDER, { keepCurrent: false }))
+      .toStrictEqual(batch('cd /srv/apps/orders', 'rename compose.next.yaml compose.yaml'));
+  });
+
+  it('remove the next file', () => {
+    expect(sftpRemoveNextCommand(HOST, FOLDER)).toStrictEqual(batch('cd /srv/apps/orders', 'rm compose.next.yaml'));
+  });
+});
+
+describe.each([
+  ['sftpUploadCommand', sftpUploadCommand],
+  ['sftpUploadLogCommand', sftpUploadLogCommand],
+])('the local path of %s', (_name, upload) => {
+  it.each([
+    ['a space', '/tmp/my files/f', '"/tmp/my files/f"'],
+    ['a double quote', '/tmp/a"b/f', '"/tmp/a\\"b/f"'],
+    ['a backslash', '/tmp/a\\b/f', '"/tmp/a\\\\b/f"'],
+    ['a backslash before a quote', '/tmp/a\\"b/f', '"/tmp/a\\\\\\"b/f"'],
+    ['what sftp would read as a pattern', '/tmp/[a]*?/f', '"/tmp/[a]*?/f"'],
+  ])('is quoted with %s in it', (_what, path, quoted) => {
+    expect(upload(HOST, FOLDER, path, 'f').stdin).toContain(`\nput ${quoted} `);
+  });
+
+  it.each([
+    ['a newline', '\n'],
+    ['a carriage return', '\r'],
+    ['a tab', '\t'],
+    ['a NUL', '\0'],
+    ['a DEL', '\u007f'],
+    ['a C1 control', '\u0085'],
+  ])('is refused with %s in it, and not repeated', (_what, control) => {
+    expect(() => upload(HOST, FOLDER, `/tmp/secret-name${control}!id`, 'f'))
+      .toThrow(/^the local path holds a control character$/);
+  });
+
+  it('is refused when its line is longer than sftp reads at once', () => {
+    const lineOf = (path: string) => upload(HOST, FOLDER, path, 'f').stdin!.split('\n').at(-2)!;
+    const room = 2046 - Buffer.byteLength(lineOf('/'));
+
+    expect(Buffer.byteLength(lineOf(`/${'a'.repeat(room)}`))).toBe(2046);
+    expect(() => lineOf(`/${'a'.repeat(room + 1)}`)).toThrow(/^the local path is too long for sftp$/);
+    // sftp counts bytes, and this letter has two.
+    expect(() => lineOf(`/${'ü'.repeat(room)}`)).toThrow(/^the local path is too long for sftp$/);
+  });
+});
+
+describe('the operator\'s token', () => {
+  const commands: readonly Command[] = [
+    ...FOLDER_TEXTS.map(([name]) => sshFolderCommand(HOST, FOLDER, name)),
+    sftpListHooksCommand(HOST, FOLDER),
+    sftpUploadCommand(HOST, FOLDER, LOCAL, 'compose.next.yaml'),
+    sftpUploadLogCommand(HOST, FOLDER, LOCAL, LOG),
+    sftpRenameCommand(HOST, FOLDER, { keepCurrent: true }),
+    sftpRenameCommand(HOST, FOLDER, { keepCurrent: false }),
+    sftpRemoveNextCommand(HOST, FOLDER),
+  ];
+  /** Whether the program would find `GIT_AUTH_TOKEN` in an environment that holds it, as the runner lays it out. */
+  const reaches = ({ env }: Command) => ({ GIT_AUTH_TOKEN: TOKEN, ...env }).GIT_AUTH_TOKEN !== undefined;
+
+  it('reaches no command of the switch', () => {
+    expect(commands.filter(reaches)).toEqual([]);
+    expect(JSON.stringify(commands)).not.toContain('GIT_AUTH_TOKEN');
+    // The same reading finds it where it is given, and where it is only left alone.
+    expect(reaches(dockerCommand(['buildx', 'build'], { gitAuthToken: TOKEN }))).toBe(true);
+    expect(reaches({ program: 'ssh', args: [] })).toBe(true);
   });
 });
 

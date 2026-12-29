@@ -1,28 +1,31 @@
-import type { CommandResult, DeployStep, InputSource, StepName, StepRecord } from './index.js';
+import type { CommandResult, DeployOptions, DeployStep, InputSource, RandomSource, StepContext, StepName, StepRecord } from './index.js';
+import type { FakeHost } from '../tests/fake-host.js';
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { createFakeHost, FAKE_SSH_HOST, healthySlots } from '../tests/fake-host.js';
 import { createFakeRunner } from '../tests/fake-runner.js';
 
+import { loginName } from './deploy.js';
 import { BASE_VERSION } from './input.js';
 
 import * as entry from './index.js';
 
-const { build, buildBase, check, deploy, DEPLOY_STEPS, publish } = entry;
+const { build, buildBase, check, deploy, DEPLOY_STEPS, publish, switchVersion } = entry;
 
 const TAG = 'v1.4.0';
+const TEMPLATE = readFileSync(new URL('../tests/fixtures/compose.yaml', import.meta.url), 'utf8');
 const REGISTRY = 'registry.example.com:5000';
 const SECRET = 'fake-token-abcd';
 const BASE = `${REGISTRY}/open-tomato/service-base:${BASE_VERSION}`;
 const IMAGE = `${REGISTRY}/open-tomato/orders:${TAG}`;
-const FOLDER = '/srv/apps/orders';
 const STARTED = new Date('2026-11-16T14:35:52.900Z');
 const ID = 'orders-20261116-143552';
-const ALL: readonly StepName[] = ['check', 'build-base', 'build', 'publish'];
+const ALL: readonly StepName[] = ['check', 'build-base', 'build', 'publish', 'switch'];
 
 type Answer = Partial<CommandResult>;
 
@@ -33,6 +36,8 @@ interface World {
   readonly baseBuild?: Answer;
   readonly appBuild?: Answer;
   readonly push?: Answer;
+  /** The host the deploy goes to. Defaults to one that never had a deploy. */
+  readonly host?: FakeHost;
 }
 
 const FAILED: Answer = { exitCode: 1, stderr: 'something else\n' };
@@ -40,19 +45,13 @@ const FOUND: Answer = { stdout: `${'a'.repeat(40)}\trefs/tags/${TAG}\n` };
 const UNKNOWN: Answer = { exitCode: 1, stderr: `no such manifest: ${BASE}\n` };
 const HELD: Answer = { stdout: '{}\n' };
 
-const LISTING = [
-  ['drwxr-xr-x', '.'],
-  ['-rw-------', '.env'],
-  ['-rw-r--r--', 'compose.override.yaml'],
-  ['drwxr-xr-x', 'data'],
-].map(([mode, name]) => `${mode}    ? 1000     1000         4096 Dec 28 03:25 ${FOLDER}/${name}`);
-
 /** The commands that change something, by the step that runs them. */
 const WRITES = {
   baseBuild: /^docker buildx build .*:images\/service-base$/,
   appBuild: /^docker buildx build .*orders-app\.git#refs\/tags\/v1\.4\.0$/,
   basePush: new RegExp(`^docker push ${BASE}$`),
   appPush: new RegExp(`^docker push ${IMAGE}$`),
+  start: /^ssh .* up -d$/,
 } as const;
 
 let dockerConfig: string;
@@ -70,7 +69,7 @@ function sourceOf(changes: Partial<InputSource> = {}): InputSource {
     tag: TAG,
     manifest: { name: '@acme/orders', repository: 'https://git.example.com/acme/orders-app.git' },
     env: {
-      DEPLOY_SSH_HOST: 'deploy-host',
+      DEPLOY_SSH_HOST: FAKE_SSH_HOST,
       DEPLOY_REGISTRY: REGISTRY,
       DEPLOY_ROOT: '/srv/apps',
       DEPLOY_PROXY_NETWORK: 'proxy-net',
@@ -80,7 +79,7 @@ function sourceOf(changes: Partial<InputSource> = {}): InputSource {
   };
 }
 
-function fakeWorld({ tag = FOUND, manifest = UNKNOWN, baseBuild = {}, appBuild = {}, push = {} }: World) {
+function fakeWorld({ tag = FOUND, manifest = UNKNOWN, baseBuild = {}, appBuild = {}, push = {} }: World, host: FakeHost) {
   return createFakeRunner([
     { when: WRITES.baseBuild, answer: baseBuild },
     { when: WRITES.appBuild, answer: appBuild },
@@ -90,27 +89,38 @@ function fakeWorld({ tag = FOUND, manifest = UNKNOWN, baseBuild = {}, appBuild =
     { when: 'docker network inspect', answer: { stdout: 'proxy-net\n' } },
     { when: 'docker version' },
     { when: 'git --version' },
+    { when: 'git rev-parse' },
+    { when: 'git show', answer: { stdout: TEMPLATE } },
     { when: /^git .*ls-remote /, answer: tag },
     { when: /^git .* grep /, answer: { exitCode: 1 } },
     { when: /^ssh -G /, answer: { stdout: 'hostname host.example.com\n' } },
     { when: /^ssh .* grep -o /, answer: { stdout: `"auths":\n"${REGISTRY}":\n"auth":\n` } },
-    { when: /^ssh .* daemon\.json$/, answer: { stdout: '{}' } },
-    { when: /^ssh / },
-    { when: 'sftp', answer: { stdout: `sftp> ls -lan ${FOLDER}\n${LISTING.join('\n')}\n` } },
+    { when: /^ssh .* cat \/etc\/docker\/daemon\.json$/, answer: { stdout: '{}' } },
+    { when: /^ssh .* docker compose version$/ },
+    { when: /^ssh .* getent passwd 1000$/ },
+    ...host.script,
   ]);
 }
 
 /** Runs the package's own steps, and names the writing commands they ran, in order. */
 async function run(world: World = {}, changes: Partial<InputSource> = {}) {
-  const fake = fakeWorld(world);
-  const record = await deploy({ run: fake.run, now: () => STARTED, ...sourceOf(changes) });
-  expect(fake.unscripted).toEqual([]);
+  const { host = createFakeHost() } = world;
+  const fake = fakeWorld(world, host);
+  const record = await deploy({
+    run: fake.run,
+    now: () => STARTED,
+    wait: host.wait,
+    random: () => 0,
+    actor: 'casey',
+    ...sourceOf(changes),
+  });
+  expect([...fake.unscripted, ...host.unscripted]).toEqual([]);
 
   const lines = fake.calls.map(({ program, args }) => [program, ...args].join(' '));
   const writes = lines.flatMap((line) => Object.entries(WRITES)
     .filter(([, pattern]) => pattern.test(line))
     .map(([name]) => name));
-  return { record, writes, calls: fake.calls };
+  return { record, writes, calls: fake.calls, host };
 }
 
 /** Each step of a record with its status. */
@@ -127,34 +137,70 @@ function stub(name: StepName, status: StepRecord['status'] = 'done') {
 }
 
 /** Runs the given steps instead of the package's own. */
-async function runSteps(steps: readonly DeployStep[]) {
+async function runSteps(steps: readonly DeployStep[], options: Partial<DeployOptions> = {}) {
   const { run: runner } = createFakeRunner([]);
-  return deploy({ run: runner, now: () => STARTED, steps, ...sourceOf() });
+  return deploy({ run: runner, now: () => STARTED, steps, ...sourceOf(), ...options });
+}
+
+/** The context that a deploy with these options gives its steps. */
+async function contextOf(options: Partial<DeployOptions> = {}): Promise<StepContext> {
+  const step = stub('switch');
+  await runSteps([step], options);
+  const [, , context] = step.run.mock.calls[0] ?? [];
+  if (!context) throw new Error('the step got no context');
+  return context;
+}
+
+/** What one deploy kept on the host. */
+function logOf({ files }: FakeHost, id = ID): unknown {
+  return JSON.parse(files.get(`deploy-logs/${id}.json`) ?? 'null');
 }
 
 describe('a deploy', () => {
-  it('runs the four steps in order and records each', async () => {
-    const { record, writes } = await run();
+  it('runs the five steps in order and records each', async () => {
+    const { record, writes, host } = await run();
     expect(record).toMatchObject({ id: ID, app: 'orders', tag: TAG, status: 'done', failedStep: null });
-    expect(outcomes(record.steps)).toEqual(['check done', 'build-base done', 'build done', 'publish done']);
-    expect(record.steps.at(-1)?.images).toEqual([BASE, IMAGE]);
-    expect(writes).toEqual(['baseBuild', 'appBuild', 'basePush', 'appPush']);
+    expect(outcomes(record.steps)).toEqual(['check done', 'build-base done', 'build done', 'publish done', 'switch done']);
+    expect(record.steps.at(-2)?.images).toEqual([BASE, IMAGE]);
+    expect(record.steps.at(-1)?.images).toEqual([IMAGE]);
+    expect(writes).toEqual(['baseBuild', 'appBuild', 'basePush', 'appPush', 'start']);
+    expect(healthySlots(host.containers())).toEqual(['a']);
   });
 
   it('goes on after a base that was skipped', async () => {
     const { record, writes } = await run({ manifest: HELD });
     expect(record).toMatchObject({ status: 'done', failedStep: null });
-    expect(outcomes(record.steps)).toEqual(['check done', 'build-base skipped', 'build done', 'publish done']);
-    expect(writes).toEqual(['appBuild', 'appPush']);
+    expect(outcomes(record.steps)).toEqual(['check done', 'build-base skipped', 'build done', 'publish done', 'switch done']);
+    expect(writes).toEqual(['appBuild', 'appPush', 'start']);
+  });
+
+  it('switches under its own ID, with the actor, the waiting and the randomness it was given', async () => {
+    const { host } = await run();
+    expect(new Set(host.containers().map(({ deploy: id }) => id))).toEqual(new Set([ID]));
+    expect(logOf(host)).toMatchObject({
+      deploy: ID,
+      actor: 'casey',
+      instances: ['orders-serve-aaaaaa', 'orders-mcp-aaaaaa'],
+    });
+    // The fake host's own clock moved, so no time was slept.
+    expect(host.now()).toBeGreaterThan(0);
   });
 });
 
 describe('a failed step', () => {
+  /** A host on which nothing can be pulled. */
+  function hostWithoutPull(): FakeHost {
+    const host = createFakeHost();
+    host.fail({ step: 'pull' });
+    return host;
+  }
+
   it.each<[StepName, World, readonly string[]]>([
     ['check', { tag: {} }, []],
     ['build-base', { baseBuild: FAILED }, ['baseBuild']],
     ['build', { appBuild: FAILED }, ['baseBuild', 'appBuild']],
     ['publish', { push: FAILED }, ['baseBuild', 'appBuild', 'basePush']],
+    ['switch', { host: hostWithoutPull() }, ['baseBuild', 'appBuild', 'basePush', 'appPush']],
   ])('%s is named and no later step runs', async (name, world, expected) => {
     const { record, writes } = await run(world);
     expect(record).toMatchObject({ id: ID, status: 'failed', failedStep: name });
@@ -195,27 +241,83 @@ describe('a step that throws', () => {
 });
 
 describe('the step list', () => {
-  it('holds the four steps, in order, and cannot be changed in place', () => {
+  it('holds the five steps, in order, and cannot be changed in place', () => {
     expect(DEPLOY_STEPS.map(({ name, run: step }) => [name, step])).toEqual([
       ['check', check],
       ['build-base', buildBase],
       ['build', build],
       ['publish', publish],
+      ['switch', switchVersion],
     ]);
     expect(Object.isFrozen(DEPLOY_STEPS)).toBe(true);
     expect(DEPLOY_STEPS.every((step) => Object.isFrozen(step))).toBe(true);
   });
 
-  it('can be extended by a step, which gets the runner and the source and can fail the deploy', async () => {
-    const fake = fakeWorld({});
+  it('can be extended by a step, which gets the runner, the source and the context and can fail the deploy', async () => {
+    const host = createFakeHost();
+    const fake = fakeWorld({}, host);
     const source = sourceOf();
-    // The set of names is closed until the package has a fifth step.
-    const extra = stub('switch' as StepName, 'failed');
-    const record = await deploy({ run: fake.run, now: () => STARTED, steps: [...DEPLOY_STEPS, extra], ...source });
+    const context = { wait: host.wait, random: () => 0, actor: 'casey' };
+    const extra = stub('switch', 'failed');
+    const record = await deploy({ run: fake.run, now: () => STARTED, steps: [...DEPLOY_STEPS, extra], ...source, ...context });
 
-    expect(extra.run.mock.calls).toEqual([[fake.run, source]]);
-    expect(record.steps).toHaveLength(5);
+    expect(extra.run.mock.calls).toEqual([[fake.run, source, { id: ID, ...context }]]);
+    expect(record.steps).toHaveLength(6);
     expect(record).toMatchObject({ status: 'failed', failedStep: 'switch' });
+  });
+});
+
+describe('the context of a step', () => {
+  it('is the same for every step, with the ID of the deploy\'s record', async () => {
+    const steps = ALL.map((name) => stub(name));
+    const wait = async () => undefined;
+    const random: RandomSource = () => 0;
+    const record = await runSteps(steps, { wait, random, actor: 'casey' });
+
+    const context = { id: record.id, wait, random, actor: 'casey' };
+    expect(steps.map((step) => step.run.mock.calls.map((call) => call[2]))).toEqual(ALL.map(() => [context]));
+  });
+
+  it('names the login of this machine\'s user when no actor is given', async () => {
+    expect((await contextOf()).actor).toBe(userInfo().username);
+  });
+
+  it('leaves the randomness to the step when none is given', async () => {
+    expect((await contextOf()).random).toBeUndefined();
+  });
+
+  it('waits by the clock of this machine when no other way is given', async () => {
+    const { wait } = await contextOf();
+    vi.useFakeTimers();
+    try {
+      let over = false;
+      const waiting = wait(5000).then(() => {
+        over = true;
+      });
+      vi.advanceTimersByTime(4999);
+      await Promise.resolve();
+      expect(over).toBe(false);
+      vi.advanceTimersByTime(1);
+      await waiting;
+      expect(over).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('the login name', () => {
+  it('is the one this machine gives', () => {
+    expect(loginName(() => ({ username: 'casey' }))).toBe('casey');
+  });
+
+  it.each<[string, () => { username: string }]>([
+    ['has no name for the user', () => {
+      throw new Error('uv_os_get_passwd returned ENOENT');
+    }],
+    ['gives an empty one', () => ({ username: '' })],
+  ])('is unknown when this machine %s', (_case, read) => {
+    expect(loginName(read)).toBe('unknown');
   });
 });
 
@@ -274,7 +376,7 @@ describe('a value that cannot be used', () => {
 });
 
 describe('the main entry', () => {
-  it('exports the steps, the deploy, the runner and the deploy ID', () => {
+  it('exports the steps, the deploy, the rollback, the runner and the deploy ID', () => {
     expect(Object.keys(entry).sort()).toEqual([
       'DEPLOY_STEPS',
       'build',
@@ -284,6 +386,8 @@ describe('the main entry', () => {
       'deploy',
       'deployId',
       'publish',
+      'rollback',
+      'switchVersion',
     ]);
   });
 });

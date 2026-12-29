@@ -7,7 +7,7 @@ argument, so its tests pass a fake one and start nothing.
 A program gets its arguments as an array and no shell reads them, so
 `v1.4.0; $(id)` arrives as that text. That holds for this machine only: `ssh`
 hands its command to a shell on the host, which is why the commands module
-keeps those to constants.
+keeps those to constants, with an app's checked folder as the only value.
 
 ## A failure is a result
 

@@ -12,9 +12,10 @@ import { baseImage } from '../input.js';
 
 import { askRegistry, readRegistry } from './registry.js';
 import { ask, cutShort, gap, ok, unanswered, unreachable, warning } from './reply.js';
+import { readTemplate } from './template.js';
 
 /** The part of the checked input this machine and the remotes are checked against. */
-export type LocalInput = Pick<DeployInput, 'tag' | 'repoUrl' | 'sshHost' | 'registry'>;
+export type LocalInput = Pick<DeployInput, 'appId' | 'tag' | 'repoUrl' | 'sshHost' | 'registry'>;
 
 type Env = InputSource['env'];
 
@@ -265,18 +266,20 @@ function withoutLogin(repoUrl: string): readonly string[] {
  * @param env - The operator's environment. Read for `GIT_AUTH_TOKEN`, which
  * the tag's lookup logs in with, for `GIT_CONFIG_COUNT` and for where Docker's
  * config is.
- * @returns The findings, always the same eight in the same order.
+ * @returns The findings, always the same nine in the same order.
  */
 export async function checkLocal(run: Runner, input: LocalInput, env: Env): Promise<readonly Finding[]> {
   const { tag, repoUrl, sshHost, registry } = input;
-  const lookup = ['ls-remote', '--exit-code', '--tags', '--', repoUrl, `refs/tags/${tag}`];
+  const ref = `refs/tags/${tag}`;
+  const lookup = ['ls-remote', '--exit-code', '--tags', '--', repoUrl, ref];
   const quick = { timeoutMs: QUICK_TIMEOUT_MS };
 
-  const [buildx, git, onRemote, anonymous, manifest, hostKeys, trackedFiles, login] = await Promise.all([
+  const [buildx, git, onRemote, anonymous, template, manifest, hostKeys, trackedFiles, login] = await Promise.all([
     ask(run, dockerCommand(['buildx', 'version'], quick)),
     ask(run, gitCommand(['--version'])),
     ask(run, gitCommand(lookup, { login: { repoUrl, env } })),
     ask(run, gitCommand([...withoutLogin(repoUrl), ...lookup])),
+    readTemplate(run, input),
     askRegistry(run, baseImage(input)),
     ask(run, sshCommand(sshHost, 'dockerConfigKeys')),
     checkTrackedFiles(run, input),
@@ -287,6 +290,7 @@ export async function checkLocal(run: Runner, input: LocalInput, env: Env): Prom
     checkBuildx(buildx),
     checkGit(git),
     checkTag(onRemote, input, env),
+    template.finding,
     checkRepoAccess(anonymous, env),
     checkRegistryAccess(manifest, input),
     login,

@@ -1,8 +1,8 @@
 # checks/local
 
 Checks what a deploy needs from the operator's machine, and what that machine
-can ask: the app's remote, the registry, and the host's stored login.
-`checkLocal` answers with eight findings, always in the same order, and writes
+can ask: the app's remote, its clone here, the registry, and the host's stored
+login. `checkLocal` answers with nine findings, always in the same order, and writes
 nothing. The host itself is checked in `checks/remote`.
 
 ## What it asks
@@ -12,6 +12,7 @@ nothing. The host itself is checked in `checks/remote`.
 | `buildx` | `docker buildx version` |
 | `git` | `git --version` |
 | `tag-on-remote` | `git ls-remote --exit-code --tags`, logged in with `GIT_AUTH_TOKEN` when it is set, or else with this machine's git settings |
+| `compose-template` | `git rev-parse --verify --quiet refs/tags/<tag>`, then what `git show refs/tags/<tag>:./deploy/compose.yaml` prints |
 | `repo-access` | the same lookup without any login, and whether `GIT_AUTH_TOKEN` is set |
 | `registry-access` | `docker manifest inspect` of the base image |
 | `registry-login` | this machine's Docker `config.json` |
@@ -109,7 +110,8 @@ the line it is printed on.
 `src/checks/local.test.ts` drives every check with a fake runner that answers as
 a machine without a gap, and changes one answer per case. The registry's answers
 copy what Docker 29.1.3 printed for a scratch registry. Docker's config is a real
-file in a scratch folder. The search runs with the real git over a scratch repo,
+file in a scratch folder. The template's three cases also run with the real git,
+over a scratch repo with tags. The search runs with the real git over a scratch repo,
 with its private addresses put together from numbers, since the privacy hook
 refuses one that is spelled out. The last cases plant a fake credential in every
 answer, plain and in the header's form, and expect it in no finding.

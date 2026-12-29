@@ -15,16 +15,35 @@ first, so a value that cannot be used ends the deploy before any command.
 | `build-base` | the app was not built |
 | `build` | nothing was pushed |
 | `publish` | the app image was not pushed; the base may have been |
+| `switch` | the images are in the registry; the summary says whether the old version still serves |
 
 The first `failed` record ends the deploy. `failedStep` names it, it is the
 last entry of `steps`, and the steps after it are absent. `skipped` goes on: a
 base that the registry already holds is the usual case after the first deploy.
 
-Nothing is undone after a failure. An image that was built stays on the host,
-and a second deploy of the same tag starts again from `check`.
+`deploy` itself undoes nothing after a failure. An image that was built stays on
+the host, and a second deploy of the same tag starts again from `check`. `switch`
+clears its own new version when that one does not get healthy.
 
-A deploy that ends as `done` has put both images in the registry. It starts no
-container.
+A deploy that ends as `done` has put both images in the registry, and the new
+version serves in place of the old one.
+
+## What a step gets
+
+A step's `run(run, source, context)` takes the runner, the input as it was given
+and one `StepContext`, the same for every step. Only `switch` reads the context.
+
+| Field | Where it comes from |
+|---|---|
+| `id` | the deploy's own ID, the one in the record |
+| `actor` | the option `actor`, or else the login name of the user on this machine |
+| `wait` | the option `wait`, or else a timer of this machine |
+| `random` | the option `random`. Without it `switch` uses `node:crypto` |
+
+`actor` ends up in the deploy's log on the host, so that the log says who put a
+version there. It is a note and no proof: a caller can pass any name. A
+container can run as a uid that has no account, and the actor is then `unknown`
+and the deploy goes on.
 
 ## A step that throws
 
@@ -48,21 +67,26 @@ empty.
 
 ## The step list
 
-`DEPLOY_STEPS` is the frozen list of the four steps. `steps` replaces it for
+`DEPLOY_STEPS` is the frozen list of the five steps. `steps` replaces it for
 one call, so a further step goes in without a change to the loop:
 
 ```ts
 await deploy({ run, tag, manifest, env, steps: [...DEPLOY_STEPS, another] });
 ```
 
-A step is a `name` and a `run(run, source)`. The name is one of `StepName`, a
+A step is a `name` and a `run`. The name is one of `StepName`, a
 closed set, so a new step adds its name there. A caller that wants each record
-as its step ends wraps the `run` of the steps it passes.
+as its step ends wraps the `run` of the steps it passes. A rollback passes `switch`
+alone.
 
 ## Tests
 
 `src/deploy.test.ts` runs the package's own steps over one fake runner that
-answers for this machine, the host and the registry, and lets each step fail in
-turn. It compares the builds and pushes that ran, so a later step that started
-would show even if its record were dropped. The throwing cases use stub steps,
-since the real ones never throw.
+answers for this machine and the registry, with the fake host behind it, and lets
+each step fail in turn. It compares the builds, the pushes and the start of the
+containers that ran, so a later step that started would show even if its record
+were dropped. The throwing cases use stub steps, since the real ones never throw.
+
+The ID, the actor and the instance names are read back from the containers and the
+log on the fake host. A stub step shows the defaults of the context, and a fake
+clock moves the default `wait`, so nothing sleeps.

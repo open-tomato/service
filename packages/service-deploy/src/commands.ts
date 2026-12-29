@@ -7,8 +7,9 @@ export const QUICK_TIMEOUT_MS = 30_000;
 export type RemoteCommand = 'composeVersion' | 'appAccount' | 'daemonConfig' | 'dockerConfigKeys';
 
 /**
- * Every command this package runs in a shell on the host. None takes a value:
- * whatever depends on input goes through Docker or sftp instead.
+ * The commands that ask something of the host itself, in a shell there. None
+ * takes a value. The commands of an app's folder are {@link FOLDER_COMMANDS},
+ * and there are no others: the rest goes through Docker or sftp.
  */
 export const REMOTE_COMMANDS: Readonly<Record<RemoteCommand, string>> = Object.freeze({
   /** Prints the version of Docker Compose, and fails when Compose is missing. */
@@ -19,6 +20,29 @@ export const REMOTE_COMMANDS: Readonly<Record<RemoteCommand, string>> = Object.f
   daemonConfig: 'cat /etc/docker/daemon.json',
   /** Prints the key names in the login's Docker config, each as `"<key>":`, and no value. */
   dockerConfigKeys: 'grep -o \'"[^"\\\\]*"[[:space:]]*:\' ~/.docker/config.json',
+});
+
+/** The name of a command in {@link FOLDER_COMMANDS}. */
+export type FolderCommand = 'composeFile' | 'previousComposeFile' | 'preSwitchHook' | 'pull' | 'up' | 'startHook';
+
+/**
+ * Every command this package runs in a shell on the host in an app's folder.
+ * {@link sshFolderCommand} puts `cd <folder> &&` before it, and the folder is
+ * the only value it takes.
+ */
+export const FOLDER_COMMANDS: Readonly<Record<FolderCommand, string>> = Object.freeze({
+  /** Prints the file of the running slot. */
+  composeFile: 'cat compose.yaml',
+  /** Prints the file of the slot that ran before. */
+  previousComposeFile: 'cat compose.previous.yaml',
+  /** Runs the host's own hook, such as a database dump. */
+  preSwitchHook: './hooks/pre-switch',
+  /** Pulls the images of the new slot. */
+  pull: 'env COMPOSE_PROJECT_NAME= docker compose -f compose.next.yaml -f compose.override.yaml pull',
+  /** Starts the new slot. */
+  up: 'env COMPOSE_PROJECT_NAME= docker compose -f compose.next.yaml -f compose.override.yaml up -d',
+  /** Starts the new slot through the host's own hook. */
+  startHook: 'env COMPOSE_PROJECT_NAME= ./hooks/start compose.next.yaml',
 });
 
 /** Options for {@link dockerCommand}. */
@@ -34,6 +58,8 @@ export interface DockerCommandOptions {
 /** Keeps the operator's token from a program that was not given it. */
 const NO_TOKEN = { GIT_AUTH_TOKEN: undefined } as const;
 const NO_PROMPT = ['-o', 'BatchMode=yes'] as const;
+/** Has ssh ask a silent host every 15 seconds whether it is still there, and end when it is not. */
+const KEEP_ALIVE = ['-o', 'ServerAliveInterval=15'] as const;
 
 /**
  * Builds a `docker` command.
@@ -76,6 +102,37 @@ export function sshCommand(sshHost: string, name: RemoteCommand): Command {
   };
 }
 
+/** Options for {@link sshFolderCommand}. */
+export interface FolderCommandOptions {
+  /** Milliseconds before it is stopped. Defaults to no limit, since a hook or a pull can take long. */
+  readonly timeoutMs?: number;
+}
+
+/**
+ * Builds the `ssh` command that runs one of {@link FOLDER_COMMANDS} in an app's
+ * folder on the host.
+ *
+ * @param sshHost - The host's ssh alias.
+ * @param folder - The app's folder, made of plain segments: the host's shell reads it unquoted.
+ * @param name - Which command to run.
+ * @param options - The time limit, if any.
+ * @returns The command. It fails rather than ask for a password, and ends when
+ * the connection is dead. Where the folder is missing it runs nothing.
+ */
+export function sshFolderCommand(
+  sshHost: string,
+  folder: string,
+  name: FolderCommand,
+  { timeoutMs }: FolderCommandOptions = {},
+): Command {
+  return {
+    program: 'ssh',
+    args: ['-T', ...NO_PROMPT, ...KEEP_ALIVE, '--', sshHost, `cd ${folder} && ${FOLDER_COMMANDS[name]}`],
+    env: NO_TOKEN,
+    ...(timeoutMs !== undefined && { timeoutMs }),
+  };
+}
+
 /**
  * Builds the `ssh` command that prints what an alias stands for in this
  * machine's ssh config, without a connection.
@@ -92,6 +149,29 @@ export function sshConfigCommand(sshHost: string): Command {
   };
 }
 
+/** The `sftp` command that sends `lines`. It stops at the first line that fails, but for one that opens with `-`. */
+function sftpBatch(sshHost: string, lines: readonly string[]): Command {
+  return {
+    program: 'sftp',
+    args: ['-b', '-', ...NO_PROMPT, '--', sshHost],
+    stdin: lines.map((line) => `${line}\n`).join(''),
+    env: NO_TOKEN,
+    timeoutMs: QUICK_TIMEOUT_MS,
+  };
+}
+
+/** The most bytes sftp reads as one line, less the newline. It takes the rest for another command. */
+const MAX_BATCH_LINE = 2046;
+const CONTROL_CHARACTER = /\p{Cc}/u;
+
+/** The line that uploads `localPath`, quoted, as `target`. Its errors leave the path out. */
+function putLine(localPath: string, target: string): string {
+  if (CONTROL_CHARACTER.test(localPath)) throw new Error('the local path holds a control character');
+  const line = `put "${localPath.replace(/["\\]/g, '\\$&')}" ${target}`;
+  if (Buffer.byteLength(line) > MAX_BATCH_LINE) throw new Error('the local path is too long for sftp');
+  return line;
+}
+
 /**
  * Builds the `sftp` command that lists a folder on the host, dot files included.
  *
@@ -100,13 +180,86 @@ export function sshConfigCommand(sshHost: string): Command {
  * @returns The command, with the folder on its stdin.
  */
 export function sftpListCommand(sshHost: string, folder: string): Command {
-  return {
-    program: 'sftp',
-    args: ['-b', '-', ...NO_PROMPT, '--', sshHost],
-    stdin: `ls -lan ${folder}\n`,
-    env: NO_TOKEN,
-    timeoutMs: QUICK_TIMEOUT_MS,
-  };
+  return sftpBatch(sshHost, [`ls -lan ${folder}`]);
+}
+
+/**
+ * Builds the `sftp` command that lists the hooks in an app's folder.
+ *
+ * @param sshHost - The host's ssh alias.
+ * @param folder - The app's folder, made of plain segments.
+ * @returns The command, which fails when the folder has no `hooks`.
+ */
+export function sftpListHooksCommand(sshHost: string, folder: string): Command {
+  return sftpListCommand(sshHost, `${folder}/hooks`);
+}
+
+/**
+ * Builds the `sftp` command that uploads a file into an app's folder. It
+ * replaces a file that has the name already.
+ *
+ * @param sshHost - The host's ssh alias.
+ * @param folder - The app's folder, made of plain segments.
+ * @param localPath - The absolute path of the file on this machine, in any characters but control ones.
+ * @param name - The file's name on the host, one plain segment.
+ * @returns The command.
+ * @throws {Error} If the local path holds a control character or is too long for
+ * one line of sftp. The message does not repeat the path.
+ */
+export function sftpUploadCommand(sshHost: string, folder: string, localPath: string, name: string): Command {
+  return sftpBatch(sshHost, [`cd ${folder}`, putLine(localPath, name)]);
+}
+
+/**
+ * Builds the `sftp` command that uploads a file into `deploy-logs` in an app's
+ * folder, and makes `deploy-logs` first when it is missing.
+ *
+ * @param sshHost - The host's ssh alias.
+ * @param folder - The app's folder, made of plain segments.
+ * @param localPath - The absolute path of the file on this machine, in any characters but control ones.
+ * @param name - The file's name on the host, one plain segment.
+ * @returns The command.
+ * @throws {Error} If the local path holds a control character or is too long for
+ * one line of sftp. The message does not repeat the path.
+ */
+export function sftpUploadLogCommand(sshHost: string, folder: string, localPath: string, name: string): Command {
+  return sftpBatch(sshHost, [`cd ${folder}`, '-mkdir deploy-logs', putLine(localPath, `deploy-logs/${name}`)]);
+}
+
+/** Options for {@link sftpRenameCommand}. */
+export interface RenameOptions {
+  /** Whether `compose.yaml` first becomes `compose.previous.yaml`. A first deploy has none to keep. */
+  readonly keepCurrent: boolean;
+}
+
+/**
+ * Builds the `sftp` command that makes `compose.next.yaml` the `compose.yaml` of
+ * an app's folder.
+ *
+ * @param sshHost - The host's ssh alias.
+ * @param folder - The app's folder, made of plain segments.
+ * @param options - Whether there is a `compose.yaml` to keep.
+ * @returns The command. When its first rename fails it does not try the second.
+ */
+export function sftpRenameCommand(sshHost: string, folder: string, { keepCurrent }: RenameOptions): Command {
+  return sftpBatch(sshHost, [
+    `cd ${folder}`,
+    ...(keepCurrent
+      ? ['rename compose.yaml compose.previous.yaml']
+      : []),
+    'rename compose.next.yaml compose.yaml',
+  ]);
+}
+
+/**
+ * Builds the `sftp` command that removes `compose.next.yaml` from an app's folder.
+ *
+ * @param sshHost - The host's ssh alias.
+ * @param folder - The app's folder, made of plain segments.
+ * @returns The command, which fails when there is no such file.
+ */
+export function sftpRemoveNextCommand(sshHost: string, folder: string): Command {
+  return sftpBatch(sshHost, [`cd ${folder}`, 'rm compose.next.yaml']);
 }
 
 /** The login of a `git` command to one repo. */
