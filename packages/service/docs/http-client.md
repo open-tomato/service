@@ -16,6 +16,47 @@ A client's status follows its breaker: closed reads `running`, open reads
 throws `TypeError`. `retry` defaults to 3 attempts with exponential backoff
 and no jitter, `circuitBreaker` to a threshold of 5 and a 30 s timeout.
 
+## What a failed call throws
+
+A call rejects with the client's own error, the same object, once the
+retries are spent. The client also marks it as an upstream's, so
+`toErrorResponse` answers a 4xx it carries with a generic 502: a peer that
+answers 404 or 401 refused this service, and its caller did nothing wrong. A
+`ZodError` counts too, since a client that parses a peer's body throws one
+when the body is wrong.
+
+A peer that says "no such order" has not failed, so let the client's method
+return `undefined` for it, and throw where the caller is answered:
+
+```ts
+import { createHttpClient, NotFoundError } from '@open-tomato/service';
+
+const orders = createHttpClient({
+  async find(id: string): Promise<unknown> {
+    const res = await fetch(`http://orders:3000/orders/${id}`);
+    if (res.status === 404) return undefined;
+    if (!res.ok) throw new Error(`orders answered ${res.status}`);
+    return res.json();
+  },
+}, { name: 'orders' });
+
+export async function readOrder(id: string): Promise<unknown> {
+  const order = await orders.find(id);
+  if (order === undefined) throw new NotFoundError('order not found');
+  return order;
+}
+```
+
+An `AppError` thrown inside the client's method keeps its status as well,
+but it is a failed call like any other: it is tried again until the attempts
+run out, and five in a row open the breaker, which then answers 503 to every
+caller.
+
+Only the client's own methods are wrapped. A method of an object the client
+holds, such as `sdk.orders.find()`, runs without the retry, the breaker and
+the mark, and so does a method or an iterator of a value a call returned.
+Give each such call a method of its own on the object you wrap.
+
 ## check and required
 
 Two more options, both optional, are left for a health runner to read:

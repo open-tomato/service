@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.1 — 2026-12-29, Plain http responses leave out upgrade-insecure-requests
+<!-- rafa:fragments fix-csp-plain-http -->
+
+- middleware: a response to a plain http client leaves `upgrade-insecure-requests` out of helmet's content security policy, so a web app served over http on `localhost` loads its scripts and styles in Safari and iOS WebViews instead of rendering blank; a client reached over https, directly or through a proxy whose first `X-Forwarded-Proto` value is `https`, keeps every default, and every response names `X-Forwarded-Proto` in `Vary` so a shared cache keeps the two policies apart
+
 ## 2.2.0 — 2026-12-28, Readiness and liveness routes; Crash exit code, late error logging and rate limiter start-up fixes
 <!-- rafa:fragments rafa-87-spec-dependency-check-after-service-express rafa-100-spec-runtime-bug-sweep-service-express -->
 

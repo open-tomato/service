@@ -90,7 +90,7 @@ returns the verified claims. Without `auth`, both are no-ops.
 
 | Piece | Behaviour |
 |---|---|
-| `helmet` | secure response headers |
+| `helmet` | secure response headers; on plain http the content security policy leaves out `upgrade-insecure-requests`, see [docs/middleware.md](docs/middleware.md#security-headers) |
 | CORS | denies cross-origin requests unless `cors.origins` lists them |
 | rate limit | 100 requests per 60 s by default; set `rateLimit` |
 | body parsing | JSON and URL-encoded, up to `1mb` by default; set `body.limit` |
@@ -349,7 +349,9 @@ await createService({
 
 Anything else thrown goes through the core's `toErrorResponse`, which
 uses what the error carries and falls back to a generic message and code;
-the core's README has the full rule. Each error the handler answers writes
+the core's README has the full rule. A 4xx thrown by a method of a
+`createHttpClient` client answers a generic 502, since the peer refused this
+service and not its caller. Each error the handler answers writes
 one log line through the request's logger, `req.log`, so it carries the
 request's `traceId` and `entryAt` (the service logger on a bare app with no
 pino-http), with the error under `err` and the `status` and `code` it

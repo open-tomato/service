@@ -129,10 +129,10 @@ describe('GET /api/quotes', () => {
     expect(RandomQuoteResponseSchema.safeParse(data).success).toBe(true);
   });
 
-  it('CONTROL: the core alone would answer an upstream 404 as the caller\'s 404, with its message', () => {
-    const response = toErrorResponse(new QuotesUpstreamError('quotes upstream answered 404', { status: 404 }));
+  it('CONTROL: the core alone would answer an upstream it cannot reach as this app\'s own 500', () => {
+    const response = toErrorResponse(new QuotesUpstreamError('quotes upstream unreachable'));
 
-    expect(response).toMatchObject({ status: 404, body: { message: 'quotes upstream answered 404' } });
+    expect(response).toMatchObject({ status: 500, body: { code: 'INTERNAL_ERROR' } });
   });
 
   it.each([

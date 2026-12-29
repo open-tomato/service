@@ -106,6 +106,14 @@ try {
 | `circuitBreaker.threshold` | `5` | consecutive failures that open the breaker |
 | `circuitBreaker.timeout` | `30000` | milliseconds before an open breaker lets a probe through |
 
+When one of the client's methods throws an error with a 4xx status, the
+adapters answer their own caller with a generic 502, because the caller did
+nothing wrong. To answer a missing item with a 404, return `undefined` from
+the method and throw a `NotFoundError` in the route: a throw inside the
+method is retried and counts towards opening the breaker. Only the object's
+own methods are wrapped, so `sdk.orders.find()` on a nested object gets no
+retry, no breaker and no 502.
+
 ## A runtime
 
 `createRuntime` takes a service's dependencies and clients as named
@@ -529,6 +537,8 @@ console.log(toErrorResponse(new Error('db at db-primary.internal refused')));
 | a `ZodError` | 422 | `VALIDATION_ERROR`, one field error per issue in `details` |
 | a `CircuitOpenError` | 503 | `SERVICE_UNAVAILABLE` |
 | an error with a 4xx `status` or `statusCode` | that status | its own `code`, `message` and `details`, or the status's code and message where it has none |
+| the same, marked `expose: false` | that status | the status's code and message |
+| any error above that answers a 4xx, except an `AppError`, thrown by a call of a `createHttpClient` client | 502 | `BAD_GATEWAY`, a generic message |
 | an error with a 5xx status | that status | the status's generic code and message |
 | anything else | 500 | `INTERNAL_ERROR`, a generic message |
 
@@ -540,7 +550,9 @@ the thrown value to `{ status, body }`, the `ErrorFormatter` type.
 On the calling side, `parseApiError(response)` reads a failed `Response`
 into `{ code, message, details?, statusCode }`. It also reads a 1.x
 `{ error }` body, and a body that is not JSON, by taking the code from the
-status.
+status. What it returns describes the peer's answer, so throw it from a
+client's method and not from a route: a peer's 4xx answers 502 from the
+first, and with the peer's own status and message from the second.
 
 | Class | Status | Code |
 |---|---|---|
