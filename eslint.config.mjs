@@ -37,9 +37,10 @@ const NODE_ONLY_GLOBALS = [
 
 /**
  * ESLint flat config for the whole repository: every package under
- * `packages/`, `scripts/` and the root-level files, in one run. The shared
- * `@open-tomato/eslint-config` base and its Markdown-fences flavor, and
- * below them only what is this repository's own.
+ * `packages/` and `images/`, `scripts/` and the root-level files, in one
+ * run. The shared `@open-tomato/eslint-config` base and its
+ * Markdown-fences flavor, and below them only what is this repository's
+ * own.
  *
  * @type {import("eslint").Linter.Config[]} */
 export default [

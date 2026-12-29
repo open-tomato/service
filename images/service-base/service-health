@@ -1,0 +1,4 @@
+#!/bin/sh
+# Asks the monitor from its own folder, so that Bun loads no bunfig.toml and no .env of the app into the check.
+cd /opt/service-monitor || exit 1
+exec bun ./check.ts

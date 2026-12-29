@@ -1,0 +1,21 @@
+{
+  "name": "@open-tomato/service-base",
+  "version": "0.0.0",
+  "description": "The base image of every app on the @open-tomato/service stack: Bun and the instance monitor",
+  "license": "Apache-2.0",
+  "author": "Marcos Tomatti",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/open-tomato/service.git",
+    "directory": "images/service-base"
+  },
+  "type": "module",
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@open-tomato/service-express": "workspace:^",
+    "@open-tomato/service-mcp": "workspace:^"
+  }
+}

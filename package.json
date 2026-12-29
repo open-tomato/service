@@ -9,7 +9,8 @@
     "node": ">=22"
   },
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "images/*"
   ],
   "scripts": {
     "build": "turbo run build",
