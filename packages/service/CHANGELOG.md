@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.1 — 2026-12-29, A hanging start retry no longer turns the service ready
+<!-- rafa:fragments fix-111-ready-during-hanging-retry -->
+
+- health: after a failed start, `runtime.checkHealth()` is not ready until a start succeeds, and it and `createHealthCheck` report an entry as `error` while the retry of its failed start is still running, so the ready route stays 503 when a database hangs instead of refusing the connection; a first start and a planned restart still count as ready (#111)
+
 ## 2.2.0 — 2026-12-28, Dependency and client health checks with readiness; Filtered logger level and client health check fixes
 <!-- rafa:fragments rafa-87-spec-dependency-check-after-service rafa-100-spec-runtime-bug-sweep-service -->
 
