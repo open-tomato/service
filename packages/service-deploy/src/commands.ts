@@ -275,7 +275,7 @@ export interface GitLogin {
 
 /** Options for {@link gitCommand}. */
 export interface GitCommandOptions {
-  /** Logs in with `GIT_AUTH_TOKEN` instead of what git has stored. Changes nothing when the token is unset or empty. */
+  /** Logs in with `GIT_AUTH_TOKEN` instead of what git has stored, and refuses redirects. Changes nothing when the token is unset or empty. */
   readonly login?: GitLogin;
 }
 
@@ -287,7 +287,13 @@ function loginSettings({ repoUrl, env }: GitLogin): Readonly<Record<string, stri
   const header = `http.${repoUrl}.extraHeader`;
   const basic = Buffer.from(`x-access-token:${token}`).toString('base64');
   // An empty value drops every earlier one: the stored logins, then the headers already set for this URL.
-  const settings = [['credential.helper', ''], [header, ''], [header, `Authorization: Basic ${basic}`]] as const;
+  const settings = [
+    ['credential.helper', ''],
+    [header, ''],
+    [header, `Authorization: Basic ${basic}`],
+    // git sends the header to whichever server a redirect leads to.
+    [`http.${repoUrl}.followRedirects`, 'false'],
+  ] as const;
 
   const count = env['GIT_CONFIG_COUNT'] ?? '';
   const first = /^\d+$/.test(count)

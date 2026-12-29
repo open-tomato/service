@@ -1,4 +1,5 @@
 import type { Command, CommandResult, Runner } from '../runner.js';
+import type { IncomingMessage, RequestListener, Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 import { execFileSync } from 'node:child_process';
@@ -353,9 +354,11 @@ describe('the tag\'s lookup with GIT_AUTH_TOKEN', () => {
     expect(tag.args).toEqual(LOOKUP);
     expect(tag.env).toMatchObject({
       GIT_AUTH_TOKEN: undefined,
-      GIT_CONFIG_COUNT: '4',
+      GIT_CONFIG_COUNT: '5',
       GIT_CONFIG_KEY_3: `http.${REPO}.extraHeader`,
       GIT_CONFIG_VALUE_3: `Authorization: Basic ${encoded(SECRET)}`,
+      GIT_CONFIG_KEY_4: `http.${REPO}.followRedirects`,
+      GIT_CONFIG_VALUE_4: 'false',
     });
   });
 
@@ -388,44 +391,67 @@ describe('the tag\'s lookup with GIT_AUTH_TOKEN', () => {
     expect((await finding('tag-on-remote', { tag: NO_ANSWER })).fix).not.toContain('GIT_AUTH_TOKEN');
   });
 
-  it('opens a private repo with the right token only, whatever login git has stored', async () => {
-    const seen: (string | undefined)[] = [];
-    const line = (text: string) => `${(text.length + 4).toString(16).padStart(4, '0')}${text}`;
-    const refs = `${line('# service=git-upload-pack\n')}0000${line(`${'a'.repeat(40)} refs/tags/v1.4.0\0\n`)}0000`;
-    const server = createServer(({ headers }, response) => {
-      seen.push(headers.authorization);
-      if (headers.authorization === `Basic ${encoded(SECRET)}`) {
-        response.writeHead(200, { 'content-type': 'application/x-git-upload-pack-advertisement' }).end(refs);
-      } else {
-        response.writeHead(401, { 'www-authenticate': 'Basic realm="fake"' }).end();
-      }
-    });
-    await new Promise<void>((resolve) => {
-      server.listen(0, 'localhost', resolve);
+  describe('sent by the real git to servers on this machine', () => {
+    const servers: Server[] = [];
+
+    afterEach(async () => {
+      await Promise.all(servers.splice(0).map((server) => new Promise((resolve) => {
+        server.close(resolve);
+        server.closeAllConnections();
+      })));
     });
 
-    try {
-      const repoUrl = `http://localhost:${(server.address() as AddressInfo).port}/acme/orders.git`;
+    /** Starts a server that is closed after the case, and gives the URL of the app's repo on it. */
+    async function serve(answer: RequestListener): Promise<string> {
+      const server = createServer(answer);
+      servers.push(server);
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject).listen(0, 'localhost', resolve);
+      });
+      return `http://localhost:${(server.address() as AddressInfo).port}/acme/orders.git`;
+    }
+
+    /** The real git with nothing of the machine that runs the test: no git settings, no hook's repo, no proxy. */
+    function isolatedGit(config: string, operator: Command['env'] = {}): Runner {
       const home = scratch();
-      // A stored login that the server accepts, so a lookup that still used it would pass with any token.
-      writeFileSync(join(home, 'config'), `[credential]\n\thelper = "!f() { echo username=x-access-token; echo password=${SECRET}; }; f"\n`);
+      writeFileSync(join(home, 'config'), config);
       const real = createRunner();
+      return (command) => real({
+        ...command,
+        env: {
+          HOME: home,
+          GIT_CONFIG_GLOBAL: join(home, 'config'),
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_COUNT: undefined,
+          GIT_CONFIG_PARAMETERS: undefined,
+          GIT_DIR: undefined,
+          no_proxy: 'localhost',
+          ...operator,
+          ...command.env,
+        },
+      });
+    }
+
+    const line = (text: string) => `${(text.length + 4).toString(16).padStart(4, '0')}${text}`;
+    const advertised = (...lines: readonly string[]) => `${line('# service=git-upload-pack\n')}0000${lines.map(line).join('')}0000`;
+    const ADVERTISEMENT = { 'content-type': 'application/x-git-upload-pack-advertisement' };
+    const RESULT = { 'content-type': 'application/x-git-upload-pack-result' };
+
+    it('opens a private repo with the right token only, whatever login git has stored', async () => {
+      const seen: (string | undefined)[] = [];
+      const repoUrl = await serve(({ headers }, response) => {
+        seen.push(headers.authorization);
+        if (headers.authorization === `Basic ${encoded(SECRET)}`) {
+          response.writeHead(200, ADVERTISEMENT).end(advertised(`${'a'.repeat(40)} refs/tags/v1.4.0\0\n`));
+        } else {
+          response.writeHead(401, { 'www-authenticate': 'Basic realm="fake"' }).end();
+        }
+      });
+      // A stored login that the server accepts, so a lookup that still used it would pass with any token.
+      const git = isolatedGit(`[credential]\n\thelper = "!f() { echo username=x-access-token; echo password=${SECRET}; }; f"\n`);
       const fake = fakeMachine();
-      const runner: Runner = (command: Command) => command.args.includes('ls-remote')
-        ? real({
-          ...command,
-          env: {
-            // Nothing of the machine that runs the test: no git settings, no hook's repo, no proxy.
-            HOME: home,
-            GIT_CONFIG_GLOBAL: join(home, 'config'),
-            GIT_CONFIG_NOSYSTEM: '1',
-            GIT_CONFIG_COUNT: undefined,
-            GIT_CONFIG_PARAMETERS: undefined,
-            GIT_DIR: undefined,
-            no_proxy: 'localhost',
-            ...command.env,
-          },
-        })
+      const runner: Runner = (command) => command.args.includes('ls-remote')
+        ? git(command)
         : fake.run(command);
       const tagWith = async (token: string | undefined) => {
         seen.length = 0;
@@ -446,12 +472,64 @@ describe('the tag\'s lookup with GIT_AUTH_TOKEN', () => {
 
       // The control: without a token, the stored login does open the repo.
       expect(await tagWith(undefined)).toMatchObject({ status: 'ok' });
-    } finally {
-      await new Promise((resolve) => {
-        server.close(resolve);
-        server.closeAllConnections();
+    });
+
+    /** Runs the checks with one lookup alone going to the real git, and a repo whose server redirects to a second one. */
+    async function redirected(lookup: 'tag' | 'anonymous', token?: string, operatorOf?: (repoUrl: string) => Command['env']) {
+      const asked = { first: [] as string[], second: [] as string[] };
+      const note = ({ method, headers }: IncomingMessage) => `${method} ${headers.authorization}`;
+      // Protocol v2: git asks for the refs in a POST, where v0 lists them in the first answer.
+      const second = await serve((request, response) => {
+        asked.second.push(note(request));
+        if (request.method === 'POST') response.writeHead(200, RESULT).end(`${line(`${'a'.repeat(40)} refs/tags/v1.4.0\n`)}0000`);
+        else response.writeHead(200, ADVERTISEMENT).end(advertised('version 2\n', 'agent=fake\n', 'ls-refs\n', 'object-format=sha1\n'));
       });
+      const repoUrl = await serve((request, response) => {
+        asked.first.push(note(request));
+        response.writeHead(301, { location: new URL(request.url!, second).href }).end();
+      });
+
+      const operator = operatorOf?.(repoUrl);
+      const git = isolatedGit('', operator);
+      const fake = fakeMachine();
+      const answers: CommandResult[] = [];
+      const findings = await checkLocal(async (command) => {
+        const { args } = command;
+        if (!args.includes('ls-remote') || (args[0] === 'ls-remote') !== (lookup === 'tag')) return fake.run(command);
+        const answer = await git(command);
+        answers.push(answer);
+        return answer;
+      }, { ...INPUT, repoUrl }, { ...envOf({ token }), ...operator });
+      expect(answers).toHaveLength(1);
+      return { asked, findings, answer: answers[0]!, onRemote: findings.find(({ name }) => name === 'tag-on-remote') };
     }
+
+    it.each<[string, (repoUrl: string) => Command['env']]>([
+      ['git has no setting for it', () => ({})],
+      ['the operator\'s own settings follow every one', (repoUrl) => ({
+        GIT_CONFIG_COUNT: '2',
+        GIT_CONFIG_KEY_0: 'http.followRedirects',
+        GIT_CONFIG_VALUE_0: 'true',
+        GIT_CONFIG_KEY_1: `http.${repoUrl}.followRedirects`,
+        GIT_CONFIG_VALUE_1: 'true',
+      })],
+    ])('follows no redirect with the token when %s', async (_when, operatorOf) => {
+      const { asked, findings, answer, onRemote } = await redirected('tag', SECRET, operatorOf);
+
+      expect(asked).toEqual({ first: [`GET Basic ${encoded(SECRET)}`], second: [] });
+      expect(onRemote).toMatchObject({ status: 'gap', detail: expect.stringContaining('gave no answer, or refused GIT_AUTH_TOKEN') });
+      expect(onRemote?.fix).toMatch(/moved or was renamed.*"repository" in package\.json/);
+      const printed = answer.stderr.split('\n').filter(Boolean);
+      expect(printed).not.toEqual([]);
+      for (const text of [SECRET, encoded(SECRET), ...printed]) expect(JSON.stringify(findings)).not.toContain(text);
+    });
+
+    it('follows a redirect where no token is sent', async () => {
+      const followed = { first: ['GET undefined'], second: ['GET undefined', 'POST undefined'] };
+
+      expect(await redirected('tag')).toMatchObject({ asked: followed, onRemote: { status: 'ok' } });
+      expect(await redirected('anonymous', SECRET)).toMatchObject({ asked: followed, answer: { exitCode: 0 } });
+    });
   });
 });
 

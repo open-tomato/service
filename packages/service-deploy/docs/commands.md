@@ -140,11 +140,16 @@ git as settings in the environment: `GIT_CONFIG_COUNT`, and a
 | `credential.helper` | empty | drops the stored logins, so a refused token is not made up for by one of them |
 | `http.<repoUrl>.extraHeader` | empty | drops the headers already set for this URL, a login among them |
 | `http.<repoUrl>.extraHeader` | `Authorization: Basic …` | logs in as `x-access-token` with the token, as BuildKit does |
+| `http.<repoUrl>.followRedirects` | `false` | refuses every redirect, so the header stays with the repo's own server |
 
 The header's key holds the repo's URL, so git does not send it to another server
-that an `insteadOf` rule names. A redirect is different: when the repo's server
-sends git on to another one, git's later requests there carry the header. The
-value is the token in base64, which hides nothing: it is as secret as the token.
+that an `insteadOf` rule names. A redirect is different: once git follows one to
+another server, its later requests there carry the header. So with a token git
+follows none, one within the same server included, and the command fails there.
+An operator's own `followRedirects` does not bring them back: git puts a key
+with the URL before one for all of http, and of two with the same URL it takes the
+last, which is the login's. The header's value is the token in base64, which hides
+nothing: it is as secret as the token.
 
 A command's environment is laid over the operator's own, so a
 `GIT_CONFIG_COUNT` here replaces theirs. The numbers therefore start at the
@@ -154,7 +159,9 @@ number. Without a token, or with an empty one, the command is the plain one.
 ## Tests
 
 `src/commands.test.ts` compares each command whole, removed variables included,
-and git's login with and without settings of the operator's own.
+and git's login with and without settings of the operator's own, one that
+follows redirects among them. What git does with these settings is tried in
+`src/checks/local.test.ts`.
 It runs one constant, `dockerConfigKeys`, in `/bin/sh` over a scratch home, and
 expects the key names and none of the values, some of which hold quotes and
 colons made to look like a key.
