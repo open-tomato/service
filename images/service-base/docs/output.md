@@ -10,7 +10,8 @@ caller and never ends them.
 ## The copy
 
 `copy` hands over the bytes it reads and changes none of them. Text is decoded
-only for the kept lines, so output that is no valid UTF-8 still passes whole.
+only to find the lines, and only the kept lines are kept as text, so output
+that is no valid UTF-8 still passes whole.
 
 When the monitor's stream is full, the child's stream is not read until it
 drains. The child then waits on its own pipe, as it would with nobody between,
