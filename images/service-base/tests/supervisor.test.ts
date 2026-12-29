@@ -167,9 +167,11 @@ async function start(code: AppCode, { role = 'serve', env: extra, folder }: Setu
 
 describe('the roles', { timeout: TEST_TIMEOUT_MS }, () => {
   it('migrates, then serves, and is up once the service is ready', async () => {
-    const { ended, stdout, stderr, signal, reached } = await start({ serve: listenOn('PORT') });
+    const { ended, stdout, stderr, signal, said, reached } = await start({ serve: listenOn('PORT') });
 
     await reached('up');
+    // The service can answer a check before it has printed, and the signal ends it at once.
+    await said('listening');
     signal('SIGTERM');
     await ended;
 
@@ -198,9 +200,11 @@ describe('the roles', { timeout: TEST_TIMEOUT_MS }, () => {
 
   it('runs mcp without a migration, over http whatever the transport it inherits', async () => {
     const mcp = `console.log('transport ' + process.env.MCP_TRANSPORT);\n${listenOn('HEALTH_PORT')}`;
-    const { ended, stdout, signal, reached } = await start({ mcp }, { role: 'mcp', env: { MCP_TRANSPORT: 'stdio' } });
+    const { ended, stdout, signal, said, reached } = await start({ mcp }, { role: 'mcp', env: { MCP_TRANSPORT: 'stdio' } });
 
     await reached('up');
+    // The service can answer a check before it has printed, and the signal ends it at once.
+    await said('listening');
     signal('SIGTERM');
     await ended;
 
