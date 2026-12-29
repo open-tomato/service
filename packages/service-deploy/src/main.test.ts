@@ -29,6 +29,7 @@ interface World {
   readonly baseBuild?: Answer;
   readonly appBuild?: Answer;
   readonly push?: Answer;
+  readonly daemon?: Answer;
 }
 
 const FAILED: Answer = { exitCode: 1, stderr: 'something else\n' };
@@ -62,7 +63,7 @@ beforeAll(() => {
 
 afterAll(() => rmSync(scratch, { recursive: true }));
 
-function fakeWorld({ tag = FOUND, manifest = UNKNOWN, baseBuild = {}, appBuild = {}, push = {} }: World) {
+function fakeWorld({ tag = FOUND, manifest = UNKNOWN, baseBuild = {}, appBuild = {}, push = {}, daemon = { stdout: '{}' } }: World) {
   return createFakeRunner([
     { when: /^docker buildx build .*:images\/service-base$/, answer: baseBuild },
     { when: 'docker buildx build', answer: appBuild },
@@ -76,7 +77,7 @@ function fakeWorld({ tag = FOUND, manifest = UNKNOWN, baseBuild = {}, appBuild =
     { when: /^git .* grep /, answer: { exitCode: 1 } },
     { when: /^ssh -G /, answer: { stdout: 'hostname host.example.com\n' } },
     { when: /^ssh .* grep -o /, answer: { stdout: `"auths":\n"${REGISTRY}":\n"auth":\n` } },
-    { when: /^ssh .* daemon\.json$/, answer: { stdout: '{}' } },
+    { when: /^ssh .* cat \/etc\/docker\/daemon\.json$/, answer: daemon },
     { when: /^ssh / },
     { when: 'sftp', answer: { stdout: `sftp> ls -lan ${FOLDER}\n${LISTING.join('\n')}\n` } },
   ]);
@@ -147,6 +148,13 @@ describe('a command that ends well', () => {
     ]);
     expect(stdout.endsWith(`\ndeploy ${ID}: done\n`)).toBe(true);
     expect(stderr).toBe('');
+    expect(exitCode).toBe(0);
+  });
+
+  it('check finds the build cache size in the daemon config of the host', async () => {
+    const daemon = { stdout: '{"builder":{"gc":{"defaultKeepStorage":"20GB"}}}' };
+    const { exitCode, stdout } = await run(['check', TAG], { daemon });
+    expect(stdout).toContain('\n  ok       build-cache: ');
     expect(exitCode).toBe(0);
   });
 
