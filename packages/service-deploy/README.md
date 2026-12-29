@@ -56,7 +56,7 @@ setting that is missing or unusable stops `check` before any command runs.
 | `DEPLOY_REGISTRY` | the registry's lowercase `host[:port]`, with no scheme and no path, such as `registry.example.com:5000`. A bare name is refused | yes |
 | `DEPLOY_ROOT` | the host directory that holds one folder per app, such as `/srv/apps`. The app's folder is `<DEPLOY_ROOT>/<APP_ID>` | yes |
 | `DEPLOY_PROXY_NETWORK` | the name of the proxy's Docker network on the host | yes |
-| `GIT_AUTH_TOKEN` | a token that reads a private app repo. It is passed to the build as a secret, and `check` looks the tag up with it | no |
+| `GIT_AUTH_TOKEN` | a token that reads a private app repo. It is passed to the build as a secret, and `check` looks the tag up with it, which refuses a redirect: a moved or renamed repo needs its new URL as `repository` in `package.json` | no |
 
 ## The steps
 
@@ -348,7 +348,10 @@ it has no part in it either.
 - For a private app repo, `GIT_AUTH_TOKEN` in the environment. The tag lookup
   and the build both log in with it, so git needs no login stored on this
   machine, but has to be 2.31 or later. When the variable is set, the lookup
-  uses no stored login, so a token the remote refuses is a gap.
+  uses no stored login, so a token the remote refuses is a gap. The lookup also
+  refuses a redirect, so a moved or renamed repo needs its new URL as
+  `repository` in `package.json`. BuildKit takes no setting against redirects,
+  so the build can follow one.
 
 ## What the host needs
 

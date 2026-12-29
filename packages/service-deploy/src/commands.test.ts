@@ -354,13 +354,15 @@ describe('gitCommand', () => {
         GIT_AUTH_TOKEN: undefined,
         GIT_TERMINAL_PROMPT: '0',
         GIT_ASKPASS: '',
-        GIT_CONFIG_COUNT: '3',
+        GIT_CONFIG_COUNT: '4',
         GIT_CONFIG_KEY_0: 'credential.helper',
         GIT_CONFIG_VALUE_0: '',
         GIT_CONFIG_KEY_1: `http.${REPO}.extraHeader`,
         GIT_CONFIG_VALUE_1: '',
         GIT_CONFIG_KEY_2: `http.${REPO}.extraHeader`,
         GIT_CONFIG_VALUE_2: `Authorization: Basic ${TOKEN_HEADER}`,
+        GIT_CONFIG_KEY_3: `http.${REPO}.followRedirects`,
+        GIT_CONFIG_VALUE_3: 'false',
       },
     });
   });
@@ -370,20 +372,35 @@ describe('gitCommand', () => {
     const command = gitCommand(LOOKUP, { login: { repoUrl: REPO, env } });
 
     expect(Object.entries(command.env ?? {}).filter(([name]) => name.startsWith('GIT_CONFIG_'))).toEqual([
-      ['GIT_CONFIG_COUNT', '5'],
+      ['GIT_CONFIG_COUNT', '6'],
       ['GIT_CONFIG_KEY_2', 'credential.helper'],
       ['GIT_CONFIG_VALUE_2', ''],
       ['GIT_CONFIG_KEY_3', `http.${REPO}.extraHeader`],
       ['GIT_CONFIG_VALUE_3', ''],
       ['GIT_CONFIG_KEY_4', `http.${REPO}.extraHeader`],
       ['GIT_CONFIG_VALUE_4', `Authorization: Basic ${TOKEN_HEADER}`],
+      ['GIT_CONFIG_KEY_5', `http.${REPO}.followRedirects`],
+      ['GIT_CONFIG_VALUE_5', 'false'],
     ]);
+  });
+
+  it('refuses redirects after an operator\'s setting that follows them, since git takes the last', () => {
+    const key = `http.${REPO}.followRedirects`;
+    const operator = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: key, GIT_CONFIG_VALUE_0: 'true' };
+    const command = gitCommand(LOOKUP, { login: { repoUrl: REPO, env: { ...operator, GIT_AUTH_TOKEN: TOKEN } } });
+
+    // What git finds: the command's environment, laid over the operator's.
+    const env: Readonly<Record<string, string | undefined>> = { ...operator, ...command.env };
+    const values = Array.from({ length: Number(env['GIT_CONFIG_COUNT']) }, (_, at) => at)
+      .filter((at) => env[`GIT_CONFIG_KEY_${at}`] === key)
+      .map((at) => env[`GIT_CONFIG_VALUE_${at}`]);
+    expect(values).toEqual(['true', 'false']);
   });
 
   it.each(['', 'two', '-1', '1.5'])('numbers the login from 0 when the operator\'s count is "%s"', (count) => {
     const { env } = gitCommand(LOOKUP, { login: { repoUrl: REPO, env: { GIT_AUTH_TOKEN: TOKEN, GIT_CONFIG_COUNT: count } } });
 
-    expect(env).toMatchObject({ GIT_CONFIG_COUNT: '3', GIT_CONFIG_KEY_0: 'credential.helper' });
+    expect(env).toMatchObject({ GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'credential.helper' });
   });
 
   it.each([['empty', ''], ['unset', undefined]])('is the plain command when the token is %s', (_how, token) => {

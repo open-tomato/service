@@ -37,8 +37,16 @@ then uses no login git has stored and no header already set for this URL, so a
 token the remote refuses is a `tag-on-remote` gap, as it would fail the build,
 and the fix names the variable. That holds for a public repo too, when its
 remote refuses a wrong token rather than ignore it. The operator's other git
-settings still apply. Without a token, or with an empty one, git logs in with
-what this machine has stored.
+settings still apply, but for one on redirects. Without a token, or with an empty
+one, git logs in with what this machine has stored.
+
+With the token, the first lookup refuses every redirect, one within the same
+server included, since git would send the token on to the server it leads to. So
+the old URL of a repo that moved or was renamed is a `tag-on-remote` gap, and the
+fix asks for the new one as `repository` in `package.json`. git's exit code is the
+one of any other failure, so the detail does not say that it was a redirect. A
+lookup without the token, the first one when none is set and the second one
+always, leaves redirects to git's own settings, which follow them by default.
 
 The second lookup empties the credential helpers and the extra header for this
 URL, and keeps an `insteadOf` rule from sending the URL elsewhere. It keeps the
@@ -119,3 +127,10 @@ answer, plain and in the header's form, and expect it in no finding.
 One case runs both lookups with the real git against a server on `localhost`
 that lists the tag only to the right login. It passes with the token and is a
 gap with a wrong one, although git has a stored login there that works.
+
+The redirect cases run one lookup with the real git, and the other with the fake
+runner, against a server that redirects to a second one. The second speaks git's
+protocol v2, where the refs are asked for in a `POST`: that is the request git
+sends the header with, and v0 has none. With the token the second server gets no
+request, also when the operator's settings follow redirects. The control is the
+lookups without the token, which reach it and send it no header.

@@ -72,7 +72,7 @@ function checkTag(reply: Reply, { tag, repoUrl }: LocalInput, env: Env): Finding
     return gap(
       name,
       `the tag ${tag} could not be checked: ${reason ?? 'the app\'s remote gave no answer, or refused GIT_AUTH_TOKEN'}`,
-      `set GIT_AUTH_TOKEN in the environment to a token that can read ${repoUrl}, or unset it for a public repo, and make sure this machine can reach the remote`,
+      `set GIT_AUTH_TOKEN in the environment to a token that can read ${repoUrl}, or unset it for a public repo, and make sure this machine can reach the remote; if the repo moved or was renamed, set "repository" in package.json to its new URL`,
     );
   }
   return gap(
