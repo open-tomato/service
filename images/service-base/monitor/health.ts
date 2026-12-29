@@ -31,6 +31,17 @@ export interface CheckOptions {
   readonly timeoutMs?: number;
 }
 
+/** One request for a status. */
+export interface AskOptions {
+  /** The port on `localhost`. */
+  readonly port: number;
+  readonly path: string;
+  /** Milliseconds to wait for the status. */
+  readonly timeoutMs: number;
+  /** Drops the request when aborted. */
+  readonly signal?: AbortSignal;
+}
+
 const READY_PATH = '/health/ready';
 const READY_STATUS = 200;
 
@@ -102,14 +113,12 @@ export class Health {
 }
 
 /**
- * Asks the service once whether it is ready.
+ * Sends one `GET` to `localhost`, through no proxy, and reads the status.
  *
- * @param port - The service's port on `localhost`.
- * @param timeoutMs - How long to wait for the status.
- * @param signal - Drops the request when aborted.
+ * @param request - Where to ask, and how long to wait.
  * @returns The answer, once its status is read. It never rejects.
  */
-function ask(port: number, timeoutMs: number, signal: AbortSignal): Promise<CheckAnswer> {
+export function ask({ port, path, timeoutMs, signal }: AskOptions): Promise<CheckAnswer> {
   return new Promise((resolve) => {
     const socket = connect({ host: 'localhost', port });
     let head = '';
@@ -121,11 +130,11 @@ function ask(port: number, timeoutMs: number, signal: AbortSignal): Promise<Chec
       fail(`no answer within ${timeoutMs} ms`);
       drop();
     }, timeoutMs);
-    signal.addEventListener('abort', drop, { once: true });
+    signal?.addEventListener('abort', drop, { once: true });
 
     socket.setEncoding('latin1');
     socket.on('connect', () => {
-      socket.write(`GET ${READY_PATH} HTTP/1.1\r\nHost: localhost:${port}\r\nConnection: close\r\n\r\n`);
+      socket.write(`GET ${path} HTTP/1.1\r\nHost: localhost:${port}\r\nConnection: close\r\n\r\n`);
     });
     socket.on('data', (text: string) => {
       // The rest of the answer is still read, so that the service can finish it.
@@ -139,7 +148,7 @@ function ask(port: number, timeoutMs: number, signal: AbortSignal): Promise<Chec
     socket.on('error', (error: NodeJS.ErrnoException) => fail(error.code ?? error.message));
     socket.on('close', () => {
       clearTimeout(timer);
-      signal.removeEventListener('abort', drop);
+      signal?.removeEventListener('abort', drop);
       fail('no HTTP answer');
     });
   });
@@ -174,7 +183,7 @@ export function startChecks(health: Health, options: CheckOptions): () => void {
   const run = async (): Promise<void> => {
     while (!signal.aborted && health.state !== 'stopping') {
       const begun = performance.now();
-      const answer = await ask(port, timeoutMs, signal);
+      const answer = await ask({ port, path: READY_PATH, timeoutMs, signal });
       if (signal.aborted) return;
       health.record(answer);
       const interval = health.state === 'starting'

@@ -2,7 +2,9 @@
 
 Holds what the monitor knows of its service, and the loop that finds it out.
 `Health` is the state and the numbers, which the read endpoints show.
-`startChecks` asks the service and records each answer in a `Health`.
+`startChecks` asks the service and records each answer in a `Health`. `ask` is
+one request for a status, which the health command uses too, on the monitor's
+own port.
 
 ## The states
 
