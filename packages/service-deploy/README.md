@@ -50,7 +50,7 @@ setting that is missing or unusable stops `check` before any command runs.
 | `DEPLOY_REGISTRY` | the registry's lowercase `host[:port]`, with no scheme and no path, such as `registry.example.com:5000`. A bare name is refused | yes |
 | `DEPLOY_ROOT` | the host directory that holds one folder per app, such as `/srv/apps`. The app's folder is `<DEPLOY_ROOT>/<APP_ID>` | yes |
 | `DEPLOY_PROXY_NETWORK` | the name of the proxy's Docker network on the host | yes |
-| `GIT_AUTH_TOKEN` | a token that reads a private app repo. It is passed to the build as a secret, and `check` only looks that it is set | no |
+| `GIT_AUTH_TOKEN` | a token that reads a private app repo. It is passed to the build as a secret, and `check` looks the tag up with it | no |
 
 ## The steps
 
@@ -154,9 +154,10 @@ has no part in this fallback.
   command asks for none.
 - A stored Docker login for the registry. `publish` pushes with this machine's
   login, and `check` reads it from Docker's config.
-- For a private app repo, `GIT_AUTH_TOKEN` in the environment, for the build.
-  The tag lookup runs with this machine's git settings and never uses the
-  token, so git needs a login stored on this machine for that repo too.
+- For a private app repo, `GIT_AUTH_TOKEN` in the environment. The tag lookup
+  and the build both log in with it, so git needs no login stored on this
+  machine, but has to be 2.31 or later. When the variable is set, the lookup
+  uses no stored login, so a token the remote refuses is a gap.
 
 ## What the host needs
 

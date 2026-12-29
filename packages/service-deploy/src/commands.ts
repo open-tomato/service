@@ -109,17 +109,58 @@ export function sftpListCommand(sshHost: string, folder: string): Command {
   };
 }
 
+/** The login of a `git` command to one repo. */
+export interface GitLogin {
+  /** The URL the login is for, without a user name in it. */
+  readonly repoUrl: string;
+  /**
+   * The operator's environment. Read for `GIT_AUTH_TOKEN`, and for the
+   * `GIT_CONFIG_COUNT` the login's own settings are numbered after.
+   */
+  readonly env: Readonly<Record<string, string | undefined>>;
+}
+
+/** Options for {@link gitCommand}. */
+export interface GitCommandOptions {
+  /** Logs in with `GIT_AUTH_TOKEN` instead of what git has stored. Changes nothing when the token is unset or empty. */
+  readonly login?: GitLogin;
+}
+
+/** The settings that log git in to one repo with the token, as variables, or none without a token. */
+function loginSettings({ repoUrl, env }: GitLogin): Readonly<Record<string, string>> {
+  const token = env['GIT_AUTH_TOKEN'];
+  if (!token) return {};
+
+  const header = `http.${repoUrl}.extraHeader`;
+  const basic = Buffer.from(`x-access-token:${token}`).toString('base64');
+  // An empty value drops every earlier one: the stored logins, then the headers already set for this URL.
+  const settings = [['credential.helper', ''], [header, ''], [header, `Authorization: Basic ${basic}`]] as const;
+
+  const count = env['GIT_CONFIG_COUNT'] ?? '';
+  const first = /^\d+$/.test(count)
+    ? Number(count)
+    : 0;
+  return Object.fromEntries([
+    ['GIT_CONFIG_COUNT', String(first + settings.length)],
+    ...settings.flatMap(([key, value], at) => [
+      [`GIT_CONFIG_KEY_${first + at}`, key],
+      [`GIT_CONFIG_VALUE_${first + at}`, value],
+    ]),
+  ]);
+}
+
 /**
  * Builds a `git` command that never asks for a user name or a password.
  *
- * @param args - The arguments after `git`.
- * @returns The command.
+ * @param args - The arguments after `git`. Never put the token in them.
+ * @param options - The login, if any.
+ * @returns The command. A login is in its environment only, as git settings.
  */
-export function gitCommand(args: readonly string[]): Command {
+export function gitCommand(args: readonly string[], { login }: GitCommandOptions = {}): Command {
   return {
     program: 'git',
     args,
-    env: { ...NO_TOKEN, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '' },
+    env: { ...NO_TOKEN, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', ...(login && loginSettings(login)) },
     timeoutMs: QUICK_TIMEOUT_MS,
   };
 }
