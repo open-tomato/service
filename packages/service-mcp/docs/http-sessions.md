@@ -45,9 +45,11 @@ The body of a header-less `POST` is read here, before any transport
 exists, because the decision to open a session needs it. The parsed body
 is then passed to the transport, which accepts a pre-parsed body and does
 not read the stream again. The read is capped at 4 MiB, the SDK's own
-default, and an oversized body is drained before the `413` goes out:
-Node closes the socket as soon as a response ends, so a status sent while
-the client is still writing would never reach it.
+default, and an oversized body is drained before the `413` goes out, so
+nothing of its rest is parsed or kept. The drain does not rest on Node
+closing the socket once a response ends, which `transport.md` measured to
+be false: a `401` written over an unread body arrived 20 times out of 20
+on Node 24.18.0 and Bun 1.4.4.
 
 A failing `createSessionServer` answers `500` with `-32603`, reports the
 error through `onError`, and leaves the process up: one broken session
