@@ -18,7 +18,8 @@ export interface ListedEntry {
   readonly owner: string;
 }
 
-type Listing = ReadonlyMap<string, ListedEntry>;
+/** The entries of a folder on the host, each by its name. */
+export type Listing = ReadonlyMap<string, ListedEntry>;
 
 /** The uid an app runs as in its container. */
 const APP_UID = '1000';
@@ -174,43 +175,67 @@ function checkData(folder: string, listing: Listing, account: Reply): Finding {
     : gap(name, `the data folder does not belong to uid ${APP_UID}, which the app runs as`, chown);
 }
 
-function checkFolder(reply: Reply, account: Reply, input: RemoteInput, folder: string): readonly Finding[] {
+/** Checks the two files of an app's folder that only the operator writes. */
+export function checkHostFiles(folder: string, listing: Listing): readonly Finding[] {
+  return [
+    checkFile('env-file', '.env', 'the app\'s settings', folder, listing),
+    checkFile('compose-override', 'compose.override.yaml', 'what is particular to this host', folder, listing),
+  ];
+}
+
+/**
+ * Reads the answer to the listing of an app's folder.
+ *
+ * @param reply - The answer to `sftpListCommand`.
+ * @param sshHost - The host's ssh alias.
+ * @param folder - The folder that was listed.
+ * @returns The finding `app-folder`, and what the folder holds: nothing when it
+ * does not exist, and `undefined` when that is not known.
+ */
+export function checkAppFolder(
+  reply: Reply,
+  sshHost: string,
+  folder: string,
+): { readonly finding: Finding; readonly listing: Listing | undefined } {
   const name = 'app-folder';
+  const unknown = (finding: Finding) => ({ finding, listing: undefined });
   const reason = unanswered(reply);
-  if (reason) return [unreachable(name, 'the app\'s folder and the files in it', reason, input.sshHost)];
+  if (reason) return unknown(unreachable(name, 'the app\'s folder and the files in it', reason, sshHost));
 
   const { exitCode, stdout, stderr } = reply.result;
-  const missing = exitCode !== 0 && NO_SUCH_FOLDER.test(stderr);
-  if (exitCode !== 0 && !missing) {
-    return [gap(
-      name,
-      `the app's folder ${folder} could not be listed, so nothing in it was checked`,
-      `let the login read ${folder} on the host`,
-    )];
-  }
-
-  const listing = parseListing(stdout, folder);
-  if (!missing && listing.size === 0) {
-    return [gap(
-      name,
-      `${folder} on the host is not a folder, so nothing in it was checked`,
-      'move it away and create the app\'s folder in its place, or correct DEPLOY_ROOT',
-    )];
-  }
-
-  return [
-    missing
-      ? gap(
+  if (exitCode !== 0 && NO_SUCH_FOLDER.test(stderr)) {
+    return {
+      finding: gap(
         name,
         `the app's folder ${folder} does not exist on the host, or the login cannot see it`,
         `create ${folder} on the host, or correct DEPLOY_ROOT`,
-      )
-      : ok(name, `the app's folder ${folder} exists`),
-    checkFile('env-file', '.env', 'the app\'s settings', folder, listing),
-    checkFile('compose-override', 'compose.override.yaml', 'what is particular to this host', folder, listing),
-    checkUnfinished(folder, listing),
-    checkData(folder, listing, account),
-  ];
+      ),
+      listing: new Map(),
+    };
+  }
+  if (exitCode !== 0) {
+    return unknown(gap(
+      name,
+      `the app's folder ${folder} could not be listed, so nothing in it was checked`,
+      `let the login read ${folder} on the host`,
+    ));
+  }
+
+  const listing = parseListing(stdout, folder);
+  return listing.size === 0
+    ? unknown(gap(
+      name,
+      `${folder} on the host is not a folder, so nothing in it was checked`,
+      'move it away and create the app\'s folder in its place, or correct DEPLOY_ROOT',
+    ))
+    : { finding: ok(name, `the app's folder ${folder} exists`), listing };
+}
+
+function checkFolder(reply: Reply, account: Reply, input: RemoteInput, folder: string): readonly Finding[] {
+  const { finding, listing } = checkAppFolder(reply, input.sshHost, folder);
+  return listing
+    ? [finding, ...checkHostFiles(folder, listing), checkUnfinished(folder, listing), checkData(folder, listing, account)]
+    : [finding];
 }
 
 /** The field `key` of a parsed JSON value. Docker reads the names in any case, so this does too. */
