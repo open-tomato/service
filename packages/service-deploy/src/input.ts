@@ -48,8 +48,10 @@ export type InputResult<Input = DeployInput> =
 /** One field's checked value, or its problem. */
 type Reading = { readonly value: string } | { readonly problem: InputProblem };
 
-const TAG = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
-const APP_ID = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+/** What a tag has to match as a whole: Docker's tag grammar. */
+export const TAG_PATTERN: RegExp = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+/** What an app ID has to match as a whole. */
+export const APP_ID_PATTERN: RegExp = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const NPM_SCOPE = /^@[a-z0-9~-][a-z0-9._~-]*\//;
 const SSH_ALIAS = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}$/;
 const NETWORK = /^[a-zA-Z0-9][a-zA-Z0-9_.-]+$/;
@@ -94,7 +96,7 @@ function field(json: unknown, key: string): unknown {
 function readTag(tag: string | undefined): Reading {
   const fix = 'pass the git tag to deploy, such as v1.4.0';
   if (!tag) return refuse('tag', 'no tag was given', fix);
-  if (TAG.test(tag)) return { value: tag };
+  if (TAG_PATTERN.test(tag)) return { value: tag };
   return refuse(
     'tag',
     'the tag does not fit Docker\'s tag grammar',
@@ -106,7 +108,7 @@ function readAppId(name: unknown): Reading {
   const fix = 'set "name" in package.json to at most 63 lowercase letters, digits and "-", opening and closing with a letter or a digit; a scope before it is dropped';
   if (typeof name !== 'string' || name === '') return refuse('app-id', 'package.json has no "name"', fix);
   const appId = name.replace(NPM_SCOPE, '');
-  return APP_ID.test(appId)
+  return APP_ID_PATTERN.test(appId)
     ? { value: appId }
     : refuse('app-id', 'the "name" in package.json cannot be used as an app ID', fix);
 }

@@ -32,6 +32,9 @@ is still recorded under its app and its tag.
 | `root` | `DEPLOY_ROOT` | plain segments between single slashes, at most 1024 characters |
 | `proxyNetwork` | `DEPLOY_PROXY_NETWORK` | Docker's name grammar, at least two characters |
 
+`TAG_PATTERN` and `APP_ID_PATTERN` are exported, so a tag or an app ID that is read
+back from the host is held to the same rule.
+
 An empty value counts as missing. Nothing is trimmed: a value with a space or
 a newline at either end is refused, since the same text would reach a command.
 
