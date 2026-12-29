@@ -3,7 +3,7 @@ import type { ErrorsConfig, Logger } from '@open-tomato/service';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { createConsoleLogger, NotFoundError } from '@open-tomato/service';
+import { createConsoleLogger, createHttpClient, NotFoundError } from '@open-tomato/service';
 import { createLogger } from '@open-tomato/service-logger';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -115,6 +115,28 @@ describe('instrumentServer: errors and what stays with the SDK', () => {
     expect(textOf(result).startsWith('INTERNAL_ERROR:')).toBe(true);
     expect(textOf(result)).not.toContain('fake-secret-abcd');
     expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers a peer\'s 404 as BAD_GATEWAY without its message, while onError gets the client\'s error', async () => {
+    const refused = Object.assign(new Error('fake-peer answered 404'), { status: 404 });
+    const notes = createHttpClient({
+      async find(): Promise<string> {
+        throw refused;
+      },
+    }, { name: 'notes', retry: { attempts: 1 } });
+    const { client, onError } = await connect((server) => {
+      server.registerTool('find', { description: 'Asks a peer' }, async () => ({
+        content: [{ type: 'text', text: await notes.find() }],
+      }));
+    });
+
+    const result = await client.callTool({ name: 'find' });
+
+    expect(isErrorOf(result)).toBe(true);
+    expect(textOf(result)).toBe('BAD_GATEWAY: Bad gateway');
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0]![0]).toBe(refused);
+    expect(onError.mock.calls[0]![1]).toMatchObject({ status: 502, code: 'BAD_GATEWAY' });
   });
 
   it('wraps a callback installed through update', async () => {

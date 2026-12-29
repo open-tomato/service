@@ -12,9 +12,10 @@ const BAD_GATEWAY = 502;
 
 /**
  * The error a failed upstream call is answered as: a plain `Error` carrying
- * 502, which the core answers with its generic `Bad gateway`. A
- * `QuotesUpstreamError` carries the upstream's own status, and the core
- * would answer a 4xx one as the caller's 4xx with the error's message.
+ * 502, which the core answers with its generic `Bad gateway`. The core does
+ * this by itself only for a 4xx the client got. An upstream that cannot be
+ * reached carries no status and would answer 500, and its 5xx would answer as
+ * this app's own.
  */
 function badGateway(error: QuotesUpstreamError): Error {
   return Object.assign(new Error('the quotes upstream failed', { cause: error }), { status: BAD_GATEWAY });

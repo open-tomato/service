@@ -323,7 +323,12 @@ createMCP({
 
 The client gets an `isError` result, not the raw error. Its text is
 `<code>: <message>` from the core's formatted response. An error with a 4xx
-status keeps its message, so a not-found error answers `NOT_FOUND: <message>`.
+status keeps its message, so a not-found error answers `NOT_FOUND: <message>`,
+unless it is marked `expose: false`, which gives the status's own message.
+A 4xx thrown by a method of a `createHttpClient` client answers
+`BAD_GATEWAY: Bad gateway` instead. When the model should read that something
+does not exist, return `undefined` from that method and throw a
+`NotFoundError` in the tool.
 An error with a 5xx status, or with no status, answers `INTERNAL_ERROR` with the
 generic message, so the text of a `TypeError` never reaches the client, while
 `onError` still receives the error itself.

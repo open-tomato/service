@@ -2,6 +2,7 @@ import type { Dependency, DependencyStatus, HttpClientOpts, TypedClient } from '
 
 import { CircuitBreaker } from './circuit-breaker.js';
 import { withRetry } from './retry.js';
+import { markUpstream } from './upstream.js';
 
 /**
  * The client name from `opts`, checked at run time as well: a JavaScript
@@ -59,6 +60,13 @@ function dependencyOptions(opts: HttpClientOpts): Pick<Dependency, 'check' | 're
  * When `opts` fields are omitted:
  * - `retry`: 3 attempts, exponential backoff, no jitter
  * - `circuitBreaker`: threshold 5 consecutive failures, 30 s open timeout
+ *
+ * ### What a failed call throws
+ *
+ * A call rejects with the client's own error, unchanged, and marks it as an
+ * upstream's. `toErrorResponse` then answers a 4xx it carries with a generic
+ * 502, since that status is the peer's answer to this service. An `AppError`
+ * the client throws keeps its own status.
  *
  * ### DependencyStatus mapping
  *
@@ -145,7 +153,8 @@ export function createHttpClient<T extends object>(
      *   none, even over a client that has its own.
      * - Non-function properties on the underlying client are forwarded as-is.
      * - Function properties are wrapped so each invocation passes through
-     *   `CircuitBreaker.call → withRetry` before reaching the real method.
+     *   `CircuitBreaker.call → withRetry` before reaching the real method,
+     *   and what it finally throws is marked as an upstream's error.
      */
     get(target, prop, receiver) {
       if (prop in dependency) {
@@ -161,11 +170,16 @@ export function createHttpClient<T extends object>(
         return value;
       }
 
-      return function (...args: unknown[]): Promise<unknown> {
-        return breaker.call(() => withRetry(
-          () => (value as (...a: unknown[]) => Promise<unknown>).apply(target, args),
-          opts?.retry,
-        ));
+      return async function (...args: unknown[]): Promise<unknown> {
+        try {
+          return await breaker.call(() => withRetry(
+            () => (value as (...a: unknown[]) => Promise<unknown>).apply(target, args),
+            opts?.retry,
+          ));
+        } catch (error) {
+          markUpstream(error);
+          throw error;
+        }
       };
     },
   }) as TypedClient<T>;
