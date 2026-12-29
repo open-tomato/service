@@ -76,7 +76,8 @@ await deploy({ run, tag, manifest, env, steps: [...DEPLOY_STEPS, another] });
 
 A step is a `name` and a `run`. The name is one of `StepName`, a
 closed set, so a new step adds its name there. A caller that wants each record
-as its step ends wraps the `run` of the steps it passes.
+as its step ends wraps the `run` of the steps it passes. A rollback passes `switch`
+alone.
 
 ## Tests
 

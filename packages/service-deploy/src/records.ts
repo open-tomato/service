@@ -31,7 +31,7 @@ export interface DeployRecord {
   readonly id: string;
   /** The app's ID, or empty when it cannot be used. */
   readonly app: string;
-  /** The tag, or empty when it cannot be used. */
+  /** The tag, or empty when it cannot be used or a rollback found none. */
   readonly tag: string;
   readonly status: 'done' | 'failed';
   /** The step that stopped the deploy, or `null` when none failed. */

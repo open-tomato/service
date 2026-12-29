@@ -14,7 +14,8 @@ so one run names all there is to fix. A problem is a `Finding` with the status
 `gap`, ready to go into a step's record.
 
 `validateInputWithoutTag` checks the rest without the tag, by the same rules.
-It is for `build-base`, which can be run alone and has no tag to ask for.
+It is for `build-base`, which can be run alone and has no tag to ask for, and for
+a rollback, which reads its tag from the host.
 
 `readNames` gives the app's ID and the tag alone, by the same rules, and
 `undefined` for one that cannot be used. A deploy that fails on another value

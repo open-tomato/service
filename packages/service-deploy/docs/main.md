@@ -1,7 +1,7 @@
 # main
 
 The `service-deploy` command: it reads the command line and the app's
-`package.json`, runs one step or a whole deploy, and prints what came of it.
+`package.json`, runs one step, a whole deploy or a rollback, and prints what came of it.
 The steps decide everything else.
 
 `src/cli.ts` is the program itself. It passes the arguments of the process to
@@ -17,6 +17,7 @@ The steps decide everything else.
 | `service-deploy publish <tag>` | `publish` |
 | `service-deploy switch <tag>` | `switch` |
 | `service-deploy deploy <tag>` | the five in order, up to the first that fails |
+| `service-deploy deploy:rollback` | `switch` alone, at the tag of the version before the one that serves. It refuses an argument |
 
 `--help` or `-h`, anywhere on the line, prints the commands and does nothing
 else.
@@ -29,7 +30,7 @@ check themselves.
 
 | Code | When |
 |---|---|
-| 0 | the step or the deploy is done, a skipped base included, or the help was printed |
+| 0 | the step, the deploy or the rollback is done, a skipped base included, or the help was printed |
 | 1 | a step failed |
 | 2 | no step could start |
 
@@ -53,7 +54,11 @@ build-base skipped: the registry already holds service-base 1.0.0, so it was not
 
 A gap or a warning has its `fix` on the next line. After the last record,
 `deploy` prints its ID and how it ended, such as
-`deploy orders-20261116-143552: done`. A step run alone is no deploy, so no ID is
+`deploy orders-20261116-143552: done`. `deploy:rollback` is a deploy too, so it ends with
+the same line. Before anything is started it prints the tag, such as
+`going back to v1.3.0`; that line is missing when there is no version to go back to.
+
+A step run alone is no deploy, so no ID is
 printed. `switch` alone still has one: it labels the containers, and names the log
 in `deploy-logs` on the host.
 
@@ -94,7 +99,8 @@ it passes a runner that works in the same folder.
 `src/main.test.ts` runs the package's own steps over the fake runner and the fake
 host, and reads the exit code and both outputs of every command, done and failed.
 The builds, the pushes and the pull of one deploy look at what was printed so far,
-which shows that a record is not held back until the end. `src/cli.test.ts` imports the program
+which shows that a record is not held back until the end. The pull of a rollback does the
+same for the line with the tag. `src/cli.test.ts` imports the program
 with an unknown command and reads the exit code of the process.
 
 `tests/deploy.integration.test.ts` drives `main` over one fake host, registry

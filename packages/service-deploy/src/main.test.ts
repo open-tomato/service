@@ -15,6 +15,7 @@ import { BASE_VERSION } from './input.js';
 import { main } from './main.js';
 
 const TAG = 'v1.4.0';
+const PREVIOUS_TAG = 'v1.3.0';
 const TEMPLATE = readFileSync(new URL('../tests/fixtures/compose.yaml', import.meta.url), 'utf8');
 const REGISTRY = 'registry.example.com:5000';
 const SECRET = 'fake-token-abcd';
@@ -35,6 +36,8 @@ interface World {
   readonly daemon?: Answer;
   /** The pull of the app's image on the host. */
   readonly pull?: Answer;
+  /** The host the command works on. Defaults to one that never had a deploy. */
+  readonly host?: FakeHost;
 }
 
 const FAILED: Answer = { exitCode: 1, stderr: 'something else\n' };
@@ -103,7 +106,7 @@ function createSink() {
 
 /** Runs the command in `cwd`, over a fake machine, host and registry. */
 async function run(argv: readonly string[], world: World = {}, cwd = app, stdout = createSink()) {
-  const host = createFakeHost();
+  const { host = createFakeHost() } = world;
   const fake = fakeWorld(world, host);
   const stderr = createSink();
   const exitCode = await main(argv, {
@@ -126,6 +129,18 @@ async function run(argv: readonly string[], world: World = {}, cwd = app, stdout
   });
   expect([...fake.unscripted, ...host.unscripted]).toEqual([]);
   return { exitCode, stdout: stdout.read(), stderr: stderr.read(), calls: fake.calls, host };
+}
+
+/** A host that serves `TAG` from slot b, with the version before it in the other slot's files. */
+function hostWithPrevious(): FakeHost {
+  const header = (tag: string, slot: string, deploy: string) => `# service-deploy app=orders tag=${tag} slot=${slot} deploy=orders-${deploy}\n`;
+  return createFakeHost({
+    files: {
+      'compose.yaml': header(TAG, 'b', '20261102-000000'),
+      'compose.previous.yaml': header(PREVIOUS_TAG, 'a', '20261101-000000'),
+    },
+    containers: [{ role: 'serve', slot: 'b' }, { role: 'mcp', slot: 'b' }],
+  });
 }
 
 /** The lines that open a record or name the deploy: those with no indent. */
@@ -252,6 +267,53 @@ describe('a step that fails', () => {
   });
 });
 
+describe('deploy:rollback', () => {
+  it('prints the tag it goes back to, the record and the ID, and exits 0', async () => {
+    const { exitCode, stdout, stderr, calls, host } = await run(['deploy:rollback'], { host: hostWithPrevious() });
+    expect(headings(stdout)).toEqual([
+      `going back to ${PREVIOUS_TAG}`,
+      `switch done: orders ${PREVIOUS_TAG} serves from slot a`,
+      `deploy ${ID}: done`,
+    ]);
+    expect(stdout).toMatch(/\n {2}ok {7}stage: [^\n]+\n {2}ok {7}verify: [^\n]+\n {2}ok {7}cut-over: [^\n]+\n {2}ok {7}drain: [^\n]+\n {2}image /);
+    expect(stderr).toBe('');
+    expect(exitCode).toBe(0);
+
+    const lines = calls.map(({ program, args }) => [program, ...args].join(' '));
+    expect(lines.filter((line) => /^docker (?:buildx|push)|ls-remote/.test(line))).toEqual([]);
+    expect(JSON.parse(host.files.get(`deploy-logs/${ID}.json`) ?? 'null')).toMatchObject({ actor: 'casey', instances: ['orders-serve-aaaaaa', 'orders-mcp-aaaaaa'] });
+  });
+
+  it('has printed the tag before the pull', async () => {
+    const stdout = createSink();
+    const seen: string[] = [];
+    const pull = () => {
+      seen.push(stdout.read());
+      return {};
+    };
+    await run(['deploy:rollback'], { host: hostWithPrevious(), pull }, app, stdout);
+    expect(seen).toEqual([`going back to ${PREVIOUS_TAG}\n`]);
+  });
+
+  it('with no version before prints the failed record and the ID, names the step on stderr and exits 1', async () => {
+    const { exitCode, stdout, stderr } = await run(['deploy:rollback']);
+    expect(headings(stdout)).toEqual([expect.stringMatching(/^switch failed: orders could not be rolled back: /), `deploy ${ID}: failed`]);
+    expect(stdout).toMatch(/\n {2}gap {6}previous-version: [^\n]+\n {11}fix: [^\n]+\n/);
+    expect(stderr).toMatch(/^service-deploy: switch failed: [^\n]+\n$/);
+    expect(exitCode).toBe(1);
+  });
+
+  it('that fails in a phase names the tag as well, and exits 1', async () => {
+    const { exitCode, stdout } = await run(['deploy:rollback'], { host: hostWithPrevious(), pull: FAILED });
+    expect(headings(stdout)).toEqual([
+      `going back to ${PREVIOUS_TAG}`,
+      expect.stringMatching(/^switch failed: orders could not be switched to v1\.3\.0: /),
+      `deploy ${ID}: failed`,
+    ]);
+    expect(exitCode).toBe(1);
+  });
+});
+
 describe('a deploy in progress', () => {
   it('has printed the record of each step before the next one starts', async () => {
     const stdout = createSink();
@@ -284,6 +346,7 @@ describe('wrong usage', () => {
     ['deploy without a tag', ['deploy'], 'deploy needs a tag'],
     ['an argument after the tag', ['deploy', TAG, 'v1.5.0'], 'deploy takes one tag and nothing else'],
     ['a tag for build-base', ['build-base', TAG], 'build-base takes no argument'],
+    ['a tag for deploy:rollback', ['deploy:rollback', TAG], 'deploy:rollback takes no argument'],
   ])('%s is refused on stderr with exit code 2', async (_case, argv, message) => {
     const { exitCode, stdout, stderr, calls } = await run(argv);
     expect(stderr.split('\n')[0]).toBe(`service-deploy: ${message}`);
@@ -308,13 +371,14 @@ describe('the help', () => {
   ])('%j prints every command and exits 0, with no package.json and no command run', async (argv) => {
     const { exitCode, stdout, stderr, calls } = await run(argv, {}, join(scratch, 'missing'));
     expect(stdout).toMatch(/^usage: service-deploy <command>/);
-    expect(stdout.match(/^ {2}[a-z][a-z-]*(?: <tag>)?(?= {2})/gm)).toEqual([
+    expect(stdout.match(/^ {2}[a-z][a-z:-]*(?: <tag>)?(?= {2})/gm)).toEqual([
       '  check <tag>',
       '  build-base',
       '  build <tag>',
       '  publish <tag>',
       '  switch <tag>',
       '  deploy <tag>',
+      '  deploy:rollback',
     ]);
     expect(stderr).toBe('');
     expect(calls).toEqual([]);
@@ -323,8 +387,9 @@ describe('the help', () => {
 
   it('names the five steps, and no longer says that none starts a container', async () => {
     const { stdout } = await run(['--help']);
-    expect(stdout).toContain('\n  deploy <tag>   run the five above in order, up to the first that fails\n');
-    expect(stdout).toMatch(/\n {2}switch <tag> {3}start the new version[^\n]+\n/);
+    expect(stdout).toContain('\n  deploy <tag>     run the five above in order, up to the first that fails\n');
+    expect(stdout).toMatch(/\n {2}switch <tag> {5}start the new version[^\n]+\n/);
+    expect(stdout).toMatch(/\n {2}deploy:rollback {2}go back to the version[^\n]+\n/);
     expect(stdout).not.toContain('No command starts a container');
     expect(stdout.endsWith('2 when no step could start.\n')).toBe(true);
   });

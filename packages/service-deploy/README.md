@@ -16,7 +16,8 @@ bun add -d @open-tomato/service-deploy
 > **Status: in development.** `deploy` runs the five steps `check`,
 > `build-base`, `build`, `publish` and `switch`, and ends once the new version
 > serves and the old one is stopped. The switch has only been run against a
-> fake host so far. `deploy:rollback` is not shipped.
+> fake host so far. `deploy:rollback` goes back to the version before, by the same
+> switch.
 
 ## The app's package.json
 

@@ -404,7 +404,16 @@ export function createFakeHost(options: FakeHostOptions = {}): FakeHost {
       : error(`open ${FAKE_FOLDER}/${missing}: no such file or directory`);
   }
 
-  /** What `up -d` does: creates the services the project lacks, and starts those that do not run. */
+  /** The container a service has already. One that was made from another file is removed, as Compose does to replace it. */
+  function keep(project: string, { name, labels }: Service): Held | undefined {
+    const at = held.findIndex((each) => each.project === project && each.labels['open-tomato.role'] === name);
+    const found = held[at];
+    if (!found || Object.entries(labels).every(([label, value]) => found.labels[label] === value)) return found;
+    held.splice(at, 1);
+    return undefined;
+  }
+
+  /** What `up -d` does: creates the services the project lacks or has from another file, and starts those that do not run. */
   function up(): Partial<CommandResult> {
     const problem = composeProblem();
     if (problem) return problem;
@@ -412,9 +421,9 @@ export function createFakeHost(options: FakeHostOptions = {}): FakeHost {
     const variables = { APP_ID: APP, ...variablesOf(files.get('.env') ?? '') };
     const { project, services } = readCompose(files.get('compose.next.yaml') ?? '', variables);
     if (services.length === 0) return error('no service selected');
-    const started = services.map(({ name, labels }) => {
-      const found = held.find((each) => each.project === project && each.labels['open-tomato.role'] === name);
-      return { name, container: found ?? create(project, labels, scriptedLife(nextBehaviour(name))) };
+    const started = services.map((service) => {
+      const { name, labels } = service;
+      return { name, container: keep(project, service) ?? create(project, labels, scriptedLife(nextBehaviour(name))) };
     });
 
     const serve = started.find(({ name }) => name === 'serve');

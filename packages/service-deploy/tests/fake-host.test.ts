@@ -273,6 +273,18 @@ describe('starting a slot', () => {
   });
 });
 
+describe('starting a slot that ran an earlier version', () => {
+  it('puts new containers in the place of those the file no longer describes, as Compose does', async () => {
+    const host = createFakeHost({ containers: OLD, files: { [NEXT]: composeFor('a') } });
+    const old = host.containers();
+    await folderCommand(host, 'up');
+
+    const now = host.containers();
+    expect(now.map(({ role, deploy, state }) => [role, deploy, state])).toEqual([['serve', DEPLOY, 'running'], ['mcp', DEPLOY, 'running']]);
+    expect(now.filter(({ id }) => old.some((each) => each.id === id))).toEqual([]);
+  });
+});
+
 describe('how a new container behaves over time', () => {
   async function inspected(host: FakeHost, role: string) {
     const answer = await inspectContainers(host.run, FAKE_SSH_HOST, [one(host, role).id]);

@@ -376,7 +376,7 @@ describe('a value that cannot be used', () => {
 });
 
 describe('the main entry', () => {
-  it('exports the steps, the deploy, the runner and the deploy ID', () => {
+  it('exports the steps, the deploy, the rollback, the runner and the deploy ID', () => {
     expect(Object.keys(entry).sort()).toEqual([
       'DEPLOY_STEPS',
       'build',
@@ -386,6 +386,7 @@ describe('the main entry', () => {
       'deploy',
       'deployId',
       'publish',
+      'rollback',
       'switchVersion',
     ]);
   });

@@ -11,7 +11,8 @@ A record is meant to be printed and kept. No field may hold a credential or a
 file's contents; a finding's `detail` names the problem, not the value.
 
 A deploy can fail on its own app ID or tag. Such a value is not repeated:
-`app` or `tag` is then an empty string, and the ID opens with `unknown`.
+`app` or `tag` is then an empty string, and without an app the ID opens with
+`unknown`. `tag` is empty as well when a rollback found no version to go back to.
 
 One step quotes a program: when the app's build fails, `build` adds the end of
 its output to the `detail`. It removes the deploy's token and nothing else.

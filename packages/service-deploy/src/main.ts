@@ -1,12 +1,13 @@
 import type { DeployOptions, DeployStep } from './deploy.js';
 import type { InputSource } from './input.js';
-import type { Finding, StepName, StepRecord } from './records.js';
+import type { DeployRecord, Finding, StepName, StepRecord } from './records.js';
 import type { Runner } from './runner.js';
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { deploy, DEPLOY_STEPS } from './deploy.js';
+import { rollback } from './rollback.js';
 import { createRunner } from './runner.js';
 
 /** Where the command prints, such as `process.stdout`. */
@@ -39,7 +40,7 @@ export interface MainDependencies {
 /** What the command ends with. */
 const EXIT = { done: 0, failed: 1, usage: 2 } as const;
 
-type CommandName = StepName | 'deploy';
+type CommandName = StepName | 'deploy' | 'deploy:rollback';
 
 /** How each command is used. */
 const COMMANDS: Readonly<Record<CommandName, { readonly takesTag: boolean; readonly about: string }>> = {
@@ -49,6 +50,7 @@ const COMMANDS: Readonly<Record<CommandName, { readonly takesTag: boolean; reado
   'publish': { takesTag: true, about: 'push both images from the host to the registry' },
   'switch': { takesTag: true, about: 'start the new version beside the running one, and stop that one once the new is healthy' },
   'deploy': { takesTag: true, about: 'run the five above in order, up to the first that fails' },
+  'deploy:rollback': { takesTag: false, about: 'go back to the version before the one that serves, by a switch' },
 };
 
 /** A value, or what is wrong, in lines that are safe to print. */
@@ -81,7 +83,7 @@ function usageOf(command: CommandName): string {
 
 function help(): string {
   const commands = (Object.keys(COMMANDS) as CommandName[])
-    .map((command) => `  ${usageOf(command).padEnd(15)}${COMMANDS[command].about}`);
+    .map((command) => `  ${usageOf(command).padEnd(17)}${COMMANDS[command].about}`);
   return [
     'usage: service-deploy <command> [<tag>]',
     '',
@@ -180,8 +182,22 @@ function printing({ name, run: runStep }: DeployStep, stdout: Output): DeploySte
   };
 }
 
+/** Runs what `command` stands for, and prints each record as its step ends. */
+async function carryOut({ command, tag }: Request, options: Omit<DeployOptions, 'tag' | 'steps'>, stdout: Output): Promise<DeployRecord> {
+  if (command === 'deploy:rollback') {
+    const record = await rollback({ ...options, onTag: (previous) => stdout.write(`going back to ${previous}\n`) });
+    // Its only step is the last thing it runs.
+    for (const step of record.steps) stdout.write(recordText(step));
+    return record;
+  }
+  const steps = DEPLOY_STEPS
+    .filter(({ name }) => command === 'deploy' || name === command)
+    .map((step) => printing(step, stdout));
+  return deploy({ ...options, tag, steps });
+}
+
 /**
- * Runs the `service-deploy` command: one step, or a whole deploy.
+ * Runs the `service-deploy` command: one step, a whole deploy or a rollback.
  *
  * @param argv - The arguments after the program and the script.
  * @param dependencies - What to use in place of this process's own folder,
@@ -222,14 +238,11 @@ export async function main(argv: readonly string[], dependencies: MainDependenci
   const manifest = await readManifest(cwd);
   if ('problem' in manifest) return stop(manifest.problem);
 
-  const { command, tag } = request.value;
-  const steps = DEPLOY_STEPS
-    .filter(({ name }) => command === 'deploy' || name === command)
-    .map((step) => printing(step, stdout));
-  const record = await deploy({ run, now, wait, random, actor, steps, tag, manifest: manifest.value, env });
+  const { command } = request.value;
+  const record = await carryOut(request.value, { run, now, wait, random, actor, manifest: manifest.value, env }, stdout);
 
   // A step on its own is no deploy, so its ID is not printed.
-  if (command === 'deploy') stdout.write(`deploy ${record.id}: ${record.status}\n`);
+  if (command === 'deploy' || command === 'deploy:rollback') stdout.write(`deploy ${record.id}: ${record.status}\n`);
   if (record.status === 'done') return EXIT.done;
 
   const failed = record.steps.at(-1);
