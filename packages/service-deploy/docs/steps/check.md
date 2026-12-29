@@ -40,7 +40,7 @@ this order.
 |---|---|
 | `buildx` | this machine's Docker cannot run the build |
 | `git` | this machine has no working git |
-| `tag-on-remote` | the tag was not pushed, or the app's remote did not answer or refused `GIT_AUTH_TOKEN` |
+| `tag-on-remote` | the tag was not pushed, or the app's remote did not answer or refused `GIT_AUTH_TOKEN`, or, with the token set, redirected the lookup |
 | `compose-template` | the tag is not in this clone, holds no `deploy/compose.yaml`, or holds one that cannot be filled in |
 | `repo-access` | the build would need a login for the app's repo, and `GIT_AUTH_TOKEN` is not set |
 | `registry-access` | the registry refused this machine or gave no usable answer |
@@ -84,6 +84,11 @@ hold an argument.
 - **`repo-access` does not try the token.** A `GIT_AUTH_TOKEN` that is set but
   wrong passes there, and is a gap of `tag-on-remote`. That one tries it from
   this machine, while the build uses it from the host.
+- **A redirect is a gap when the token is set.** The tag's lookup logs in with
+  `GIT_AUTH_TOKEN` and refuses every redirect, even one within the same server,
+  so a redirected lookup is a gap of `tag-on-remote`. That gap's fix names
+  `repository` in `package.json`: a repo that moved or was renamed needs its
+  new URL there. Without the token the lookup follows the redirect.
 - **The files only have to exist.** What `.env` and `compose.override.yaml` hold
   is not read.
 - **`data-folder` reads the folder itself.** A file inside it can belong to

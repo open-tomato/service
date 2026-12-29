@@ -48,6 +48,11 @@ which BuildKit uses to log in to the repo. The argument is only
 `--secret id=GIT_AUTH_TOKEN`; the value is in the environment of the `docker`
 command. An empty variable counts as not set.
 
+BuildKit takes no setting against redirects, so a build can follow one with the
+token. A deploy runs `check` first and stops there when the tag's lookup refuses
+a redirect, so the build is not reached in that case. `service-deploy build` on
+its own runs no `check`, and builds from whatever the redirect leads to.
+
 The app's `Dockerfile` can mount the same secret, so use a token that can only
 read what the build needs.
 
