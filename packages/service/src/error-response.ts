@@ -5,6 +5,7 @@ import { ZodError } from 'zod';
 import { CircuitOpenError } from './circuit-breaker.js';
 import { AppError, ValidationError } from './errors.js';
 import { GENERIC_SERVER_MESSAGE, isErrorStatus, SERVER_ERROR_STATUS, statusText } from './status-codes.js';
+import { isUpstream } from './upstream.js';
 
 /** An error turned into what a transport answers with: an HTTP status and a body. */
 export interface ErrorResponse {
@@ -21,6 +22,7 @@ export interface ErrorResponse {
 export type ErrorFormatter = (error: unknown) => ErrorResponse;
 
 const GENERIC_500: ErrorResponse = { status: 500, body: { code: 'INTERNAL_ERROR', message: GENERIC_SERVER_MESSAGE } };
+const BAD_GATEWAY: ErrorResponse = { status: 502, body: { code: 'BAD_GATEWAY', message: 'Bad gateway' } };
 const UNAVAILABLE: ErrorResponse = { status: 503, body: { code: 'SERVICE_UNAVAILABLE', message: 'Service unavailable' } };
 
 /**
@@ -43,12 +45,14 @@ interface StatusCarrier {
   readonly message?: unknown;
   readonly code?: unknown;
   readonly details?: unknown;
+  /** The http-errors field saying whether the error's own text may reach the caller. */
+  readonly expose?: unknown;
 }
 
 /** The response for an error that carries its own HTTP status. */
 function fromStatus(error: StatusCarrier, status: number): ErrorResponse {
   const fallback = statusText(status);
-  if (status >= SERVER_ERROR_STATUS) {
+  if (status >= SERVER_ERROR_STATUS || error.expose === false) {
     return { status, body: { code: fallback.code, message: fallback.message } };
   }
   const code = typeof error.code === 'string' && error.code !== ''
@@ -62,10 +66,12 @@ function fromStatus(error: StatusCarrier, status: number): ErrorResponse {
     : { status, body: { code, message, details: error.details } };
 }
 
-/** {@link toErrorResponse} without its guard against an error that throws when read. */
-function respond(error: unknown): ErrorResponse {
-  if (error instanceof AppError) return { status: error.statusCode, body: error.toJSON() };
-  if (error instanceof ZodError) return respond(zodToValidationError(error));
+/** The response for an error that is not an {@link AppError}, wherever it came from. */
+function respondToForeign(error: unknown): ErrorResponse {
+  if (error instanceof ZodError) {
+    const invalid = zodToValidationError(error);
+    return { status: invalid.statusCode, body: invalid.toJSON() };
+  }
   if (error instanceof CircuitOpenError) return UNAVAILABLE;
   if (typeof error !== 'object' || error === null) return GENERIC_500;
 
@@ -78,6 +84,15 @@ function respond(error: unknown): ErrorResponse {
     : GENERIC_500;
 }
 
+/** {@link toErrorResponse} without its guard against an error that throws when read. */
+function respond(error: unknown): ErrorResponse {
+  if (error instanceof AppError) return { status: error.statusCode, body: error.toJSON() };
+  const response = respondToForeign(error);
+  return response.status < SERVER_ERROR_STATUS && isUpstream(error)
+    ? BAD_GATEWAY
+    : response;
+}
+
 /**
  * The default {@link ErrorFormatter}: turns anything thrown into a status
  * and an {@link ErrorBody}, using what the error carries and falling back
@@ -88,7 +103,14 @@ function respond(error: unknown): ErrorResponse {
  * - A `CircuitOpenError` answers 503 `SERVICE_UNAVAILABLE`.
  * - An error with a 4xx `status` or `statusCode` answers with it, its own
  *   string `code`, `message` and `details` when it has them, and the
- *   status's code and message when it does not.
+ *   status's code and message when it does not. One marked `expose: false`,
+ *   as http-errors marks an error whose text is internal, answers with the
+ *   status's code and message alone.
+ * - An error thrown by a call of a `createHttpClient` client that would
+ *   answer a 4xx by the rules above, `ZodError` included, answers 502
+ *   `BAD_GATEWAY` with a generic message: the peer refused this service, and
+ *   this service's caller did nothing wrong. An {@link AppError} the client
+ *   throws on purpose keeps its own status.
  * - An error with a 5xx status answers with that status's generic code and
  *   message, and anything else answers 500 `INTERNAL_ERROR`. Neither sends
  *   the error's own message, code or details, which can carry internal

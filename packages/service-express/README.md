@@ -349,7 +349,9 @@ await createService({
 
 Anything else thrown goes through the core's `toErrorResponse`, which
 uses what the error carries and falls back to a generic message and code;
-the core's README has the full rule. Each error the handler answers writes
+the core's README has the full rule. A 4xx thrown by a method of a
+`createHttpClient` client answers a generic 502, since the peer refused this
+service and not its caller. Each error the handler answers writes
 one log line through the request's logger, `req.log`, so it carries the
 request's `traceId` and `entryAt` (the service logger on a bare app with no
 pino-http), with the error under `err` and the `status` and `code` it

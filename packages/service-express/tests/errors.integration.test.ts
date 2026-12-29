@@ -6,7 +6,7 @@ import type { ServiceHandle } from '../src/types.js';
 import type { ErrorContext } from '@open-tomato/service';
 import type { ErrorRequestHandler } from 'express';
 
-import { isEscalated, NotFoundError } from '@open-tomato/service';
+import { createHttpClient, isEscalated, NotFoundError } from '@open-tomato/service';
 import express from 'express';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -106,6 +106,84 @@ describe('createService — errors option (integration)', () => {
       expect(withErr[0]?.level).toBe(50);
       expect(written.filter((record) => record.msg === CLOSING)).toHaveLength(1);
       expect(written.find((record) => record.msg === CLOSING)).not.toHaveProperty('err');
+    });
+
+    it('answers a peer\'s 404 with a generic 502, and reports the client\'s error once at error level', async () => {
+      const calls: { error: unknown; ctx: ErrorContext }[] = [];
+      const refused = Object.assign(new Error(`inventory answered 404 for ${SECRET}`), { status: 404 });
+      const inventory = createHttpClient({
+        async stock(): Promise<number> {
+          throw refused;
+        },
+      }, { name: 'inventory', retry: { attempts: 1 } });
+      handle = await createService({
+        serviceId: 'errors-test',
+        errors: {
+          onError: (error, ctx) => {
+            calls.push({ error, ctx });
+          },
+        },
+        register(app) {
+          app.get('/stock', async (_req, res) => {
+            res.json({ count: await inventory.stock() });
+          });
+        },
+      });
+      records.length = 0;
+
+      const res = await request(handle.app).get('/stock');
+      const written = await requestRecords();
+
+      expect(res.status).toBe(502);
+      expect(res.body).toEqual({ code: 'BAD_GATEWAY', message: 'Bad gateway' });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.error).toBe(refused);
+      expect(calls[0]?.ctx).toMatchObject({ status: 502, code: 'BAD_GATEWAY' });
+      const withErr = written.filter((record) => 'err' in record);
+      expect(withErr).toHaveLength(1);
+      expect(withErr[0]?.level).toBe(50);
+    });
+
+    it('keeps the file path out of the 404 of a file Express cannot find', async () => {
+      handle = await createService({
+        serviceId: 'errors-test',
+        register(app) {
+          app.get('/file', (_req, res) => {
+            res.sendFile(`/${SECRET}/missing.txt`);
+          });
+        },
+      });
+
+      const res = await request(handle.app).get('/file');
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ code: 'NOT_FOUND', message: 'Not found' });
+    });
+
+    it.each([
+      ['a body that is not JSON', 'post', '/echo', 400],
+      ['a path that does not decode', 'get', '/items/%E0%A4%A', 400],
+    ] as const)('still answers %s with its own 4xx', async (_label, method, path, status) => {
+      handle = await createService({
+        serviceId: 'errors-test',
+        register(app) {
+          app.use(express.json());
+          app.post('/echo', (_req, res) => {
+            res.end();
+          });
+          app.get('/items/:id', (_req, res) => {
+            res.end();
+          });
+        },
+      });
+
+      const pending = request(handle.app)[method](path);
+      const res = method === 'post'
+        ? await pending.set('content-type', 'application/json').send('{bad')
+        : await pending;
+
+      expect(res.status).toBe(status);
+      expect(res.body).toMatchObject({ code: 'BAD_REQUEST' });
     });
 
     it('answers a NotFoundError with 404, tells onError once and writes one warn line carrying err', async () => {
