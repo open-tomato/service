@@ -1,10 +1,13 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
 import { isStagedConflict, publishCommand } from './publish-package';
+
+/** This repository's own image package. */
+const BASE_IMAGE = join(import.meta.dir, '..', 'images', 'service-base');
 
 describe('publishCommand', () => {
   test('publishes the tarball under its dist-tag, passing extra arguments through', () => {
@@ -58,10 +61,13 @@ describe('a run in a package folder', () => {
     writeFileSync(join(dir, 'dist', 'index.js'), 'export {};\n');
   }
 
-  /** Runs the tree's own copy of the script in `folder`, as `rafa release publish` does. */
+  /**
+   * Runs `../../scripts/publish-package.ts` in `folder`, as `rafa release publish` does: the
+   * tree's own copy for a folder of the tree, the real script for an absolute path in this repository.
+   */
   function publishIn(folder: string, extra: readonly string[] = []): { exitCode: number | null; stdout: string; stderr: string } {
     const proc = Bun.spawnSync([process.execPath, '../../scripts/publish-package.ts', ...extra], {
-      cwd: join(root, folder),
+      cwd: resolve(root, folder),
       env: { ...process.env, PATH: `${join(root, 'bin')}${delimiter}${process.env.PATH ?? ''}`, NPM_LOG: npmLog },
       stdin: 'ignore',
       stdout: 'pipe',
@@ -108,6 +114,18 @@ describe('a run in a package folder', () => {
 
   test('skips an image package under --dry-run', () => {
     expectSkipped(publishIn('images/fixture', ['--dry-run']));
+  });
+
+  test('skips the base image, run by the real script in its real folder', () => {
+    const { name, version } = JSON.parse(readFileSync(join(BASE_IMAGE, 'package.json'), 'utf8')) as { name: string; version: string };
+
+    const { exitCode, stdout, stderr } = publishIn(BASE_IMAGE);
+
+    expect(name).toBe('@open-tomato/service-base');
+    expect(stderr).toBe('');
+    expect(stdout).toBe(`${name}@${version}: skipped, an image package is not published to npm\n`);
+    expect(exitCode).toBe(0);
+    expect(existsSync(npmLog)).toBe(false);
   });
 
   test('packs a package under packages/ and calls npm publish once with the tarball', () => {

@@ -1,6 +1,6 @@
 ---
 name: documentation
-description: "Use when writing a doc block, adding or moving a file under packages/*/docs, or deciding where documentation belongs."
+description: "Use when writing a doc block, adding or moving a file under packages/*/docs or images/*/docs, or deciding where documentation belongs."
 tags:
   - documentation
   - docs
@@ -18,12 +18,15 @@ Three places hold documentation here, and each kind of text has one home.
 |---|---|---|
 | What a function, type or constant is: params, returns, throws | a doc block in source | yes |
 | What a module does, why, how it is tested, how to use it | `packages/<name>/docs/<path>.md`, the twin of `src/<path>.ts` | yes |
+| The same, for the base image's monitor | `images/service-base/docs/<path>.md`, the twin of `monitor/<path>.ts` | yes |
 | A subject that spans packages (layering, gates, release, privacy) | `context/<subject>.md` | yes |
 | Generated reference output (TypeDoc) | `.docs/` | no |
 
 ## The shadow-docs rule
 
 - `packages/<name>/src/<path>.ts` pairs with `packages/<name>/docs/<path>.md`.
+  In `images/service-base` the source folder is `monitor/`, so
+  `monitor/<path>.ts` pairs with `docs/<path>.md` there.
   A file with nothing to explain gets no doc file.
 - Source keeps only the doc blocks for its functions and types. The TSDoc
   rules are in `rules/tsdoc.md`.

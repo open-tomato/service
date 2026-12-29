@@ -14,8 +14,9 @@ stack:
 
 # Package authoring
 
-Every package lives at `packages/<unscoped-name>/` and publishes as
-`@open-tomato/<unscoped-name>`. Copy a sibling's files rather than writing
+Every npm package lives at `packages/<unscoped-name>/` and publishes as
+`@open-tomato/<unscoped-name>`; an image package lives under `images/` and
+follows its own section below. Copy a sibling's files rather than writing
 them from memory; `packages/service-mcp/` is the closest model for an
 adapter.
 
@@ -48,6 +49,21 @@ never publish sets `"private": true`; check-node skips it.
 4. **The built entry must import under Node.** check-node loads every
    public package's `dist` under real Node; Bun resolves more loosely, so a
    green test run on Bun proves nothing about Node.
+
+## An image package
+
+`images/service-base/` is a workspace package that ships as a container image
+and never reaches npm: `scripts/publish-package.ts` skips every folder under
+`images/`. It differs from the packages above:
+
+- The manifest is not private, because rafa versions and tags only public
+  packages. It has no `exports`, no `files` and no `build` script.
+- Its source is in `monitor/`, not `src/`, and its suites are in `tests/`;
+  `tsconfig.json` includes both, and there is no `tsconfig.build.json`.
+- The image is built from the git tag, so it runs the committed TypeScript
+  under Bun. `monitor/` imports only `node:` modules and its own files.
+- pack and check-node read `packages/` only. lint, check-types and test cover
+  it like any other package.
 
 ## Adding an adapter
 
