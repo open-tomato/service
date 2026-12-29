@@ -26,6 +26,35 @@ Turbo caches task results. A cached test replays its earlier log without
 running, so pass `--force` when the question is whether the suite passes
 now.
 
+## The base image test
+
+`images/service-base/tests/image.e2e.test.ts` builds the base image and a
+fixture app on top of it, then runs both roles under Docker. It needs Docker,
+so it runs only when `SERVICE_BASE_E2E` is exactly `1`. With any other value
+its Docker cases are skipped with one printed line, so a green `bun run gates`
+says nothing about the image.
+
+In CI the `service-base` job of `.github/workflows/ci.yml` runs it, beside the
+`gates` job: it installs, runs `bun run build`, then runs the test with the
+variable set. To run it locally, with Docker running, from the repository
+root:
+
+```sh
+bun install --frozen-lockfile
+bun run build
+cd images/service-base
+SERVICE_BASE_E2E=1 bunx vitest run tests/image.e2e.test.ts
+```
+
+- Build first: the test bundles the fixture from the packages' `dist/`, so a
+  stale build tests old code.
+- Set the variable on vitest itself. `turbo run test` does not pass it on, so
+  the cases stay skipped there. Read the skip count, not only the exit code.
+- Vitest hides the printed lines, the skip notice and the two stop times, when
+  it detects an AI agent. `--reporter=default` shows them.
+- The run removes its own containers and images, on failure too. The Bun image
+  it pulls stays.
+
 ## Test conventions
 
 - Vitest, in the Node environment. A suite sits beside its module as
