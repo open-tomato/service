@@ -1,5 +1,7 @@
 import type { CircuitBreakerConfig, DependencyStatus } from './types.js';
 
+import { sharedWeakSet } from './shared-set.js';
+
 const DEFAULT_THRESHOLD = 5;
 const DEFAULT_TIMEOUT_MS = 30_000;
 
@@ -13,8 +15,14 @@ const DEFAULT_TIMEOUT_MS = 30_000;
  */
 export type CircuitState = 'closed' | 'open' | 'half-open';
 
+/** Every {@link CircuitOpenError} made in the process, whichever copy of the core made it. */
+const openErrors = sharedWeakSet('open-tomato.service.circuit-open-errors');
+
 /**
  * Thrown when a call is attempted while the circuit breaker is in the `"open"` state.
+ *
+ * `instanceof` holds for an error made by another copy of the core too, as
+ * when Next.js loads one for `instrumentation.ts` and one for the routes.
  *
  * @example
  * ```ts
@@ -31,6 +39,18 @@ export class CircuitOpenError extends Error {
   constructor() {
     super('Circuit is open — call rejected');
     this.name = 'CircuitOpenError';
+    openErrors.add(this);
+  }
+
+  /**
+   * Decides `instanceof` by the shared set. A subclass keeps the usual check of
+   * its own prototype. It returns `boolean` and not `value is CircuitOpenError`,
+   * which a subclass would inherit, so `instanceof` it would narrow to this class.
+   */
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    return this === CircuitOpenError
+      ? typeof value === 'object' && value !== null && openErrors.has(value)
+      : Function.prototype[Symbol.hasInstance].call(this, value);
   }
 }
 

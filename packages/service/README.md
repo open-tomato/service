@@ -114,6 +114,12 @@ method is retried and counts towards opening the breaker. Only the object's
 own methods are wrapped, so `sdk.orders.find()` on a nested object gets no
 retry, no breaker and no 502.
 
+Next.js can load the core twice, once for `instrumentation.ts` and once for
+the routes. `instanceof CircuitOpenError` holds between the two, so a route
+can catch the error of a client that `register()` created. For an `AppError`
+class or an error class of your own, `instanceof` reads `false` there: set a
+`name` in your own class and check that.
+
 ## A runtime
 
 `createRuntime` takes a service's dependencies and clients as named

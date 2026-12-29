@@ -3,9 +3,13 @@
 `isEscalated(error)` reads whether a service rethrew an error unchanged,
 because it is configured with `errors.throwOnError`. The record is a
 `WeakSet` in the core, keyed by the error's identity, and the error itself is
-never changed. The module imports nothing. `reportError` marks an escalated
-error; `isEscalated` is exported from the entry, and `AppError` reads the same
-record through its `escalated` getter.
+never changed. `reportError` marks an escalated error; `isEscalated` is
+exported from the entry, and `AppError` reads the same record through its
+`escalated` getter.
+
+The copies of the core in a process share the set, through `sharedWeakSet`.
+In Next.js a route escalates an error in one copy, and `onRequestError` in
+`instrumentation.ts` reads `isEscalated` from another.
 
 ## Why a set and not a field
 
@@ -41,9 +45,10 @@ class, and it adds nothing to the error.
 `src/escalation.test.ts` covers the primitives first: a thrown string and a
 thrown number stay unmarked. Then an unmarked object reads `false`, a frozen
 object and a function are marked, and a marked `TypeError` is the same object
-with no own property added. `src/errors.test.ts` has an `AppError escalated`
-block: it reads `false` unmarked, is not written by `JSON.stringify`, and
-reads `true` once marked.
+with no own property added. The last case marks an error in one copy of the
+module and reads it in another. `src/errors.test.ts` has an
+`AppError escalated` block: it reads `false` unmarked, is not written by
+`JSON.stringify`, and reads `true` once marked.
 
 ## Usage
 
