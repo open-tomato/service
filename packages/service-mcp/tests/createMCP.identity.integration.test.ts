@@ -12,9 +12,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createMCP } from '../src/create-mcp.js';
 
-// Unique ports: other test files use 3001 to 3099, 3111 and 8080 to 8111.
-const MCP_PORT = 8112;
-const HEALTH_PORT = 3112;
+// Rule: ask for port 0 for both the transport and the health server, so a
+// taken port is never met, and read any port or URL from the address
+// `ready()` resolves.
+const MCP_PORT = 0;
+const HEALTH_PORT = 0;
 
 const ENV_NAMES = [
   'NODE_ENV',
