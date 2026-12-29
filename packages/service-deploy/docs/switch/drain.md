@@ -22,8 +22,8 @@ uses it.
 ## What a stop does
 
 Docker sends each container `SIGTERM`, and `SIGKILL` when its `stop_grace_period` is over.
-The app's template sets that to 30 seconds. The base image passes the `SIGTERM` on to the
-service.
+The template may set that; the test fixture sets 30 seconds. The base image passes the
+`SIGTERM` on to the service.
 
 - **`serve`** takes no new connection and finishes the requests it has. After
   `shutdown.drainTimeout`, 10 seconds by default, it closes what is left. A longer drain

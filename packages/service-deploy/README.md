@@ -161,8 +161,9 @@ keeps it from being filled. It has to hold:
   from the host's `.env`, such as `${APP_ID}` and `${REGISTRY}`;
 - the labels `open-tomato.app`, `open-tomato.role`, `open-tomato.slot`,
   `open-tomato.instance` and `open-tomato.deploy` on each service, with the
-  instance as `${APP_ID}-<role>-${INSTANCE_SUFFIX}`. `check` looks for the first
-  four and not for `instance`, which the listing needs. See the limits;
+  instance as `${APP_ID}-<role>-${INSTANCE_SUFFIX}`. `check` looks for `app`,
+  `role`, `slot` and `deploy`, and not for `instance`, which the listing needs.
+  See the limits;
 - both services built from the base image, which carries its health check:
   `service-health`, every 15 seconds after a start period of 30 seconds. Verify
   counts only `healthy`, and a container without a health check never gets it.

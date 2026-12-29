@@ -73,7 +73,7 @@ the command fails for all of them. With `.ID` such a container has the health
 
 `docker stop` carries no time, so each container keeps the `stop_grace_period` of
 its Compose file. The limit of 120 seconds is there for a host that stops
-answering, and is well above the 30 seconds the template gives.
+answering, and is well above the 30 seconds that the test fixture sets.
 
 ## The log
 
