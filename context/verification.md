@@ -11,7 +11,7 @@ at the first failure.
 | test | `turbo run test` | each package's vitest suites |
 | test-scripts | `bun test ./scripts` | the repository scripts, such as the gate runner. The `./` makes bun read a path: a bare `scripts` is a filter that also matches `examples/next-hello/scripts/` |
 | build | `turbo run build` | `tsc` emits JS and declarations into each `dist/` |
-| pack | `bun run scripts/pack.ts` | each public package's tarball: real versions over `workspace:^`, `LICENSE` and `NOTICE` equal to the root's, every export target, nothing outside `dist/` |
+| pack | `bun run scripts/pack.ts` | each public package's tarball: real versions over `workspace:^`, `LICENSE` and `NOTICE` equal to the root's, every export target, every `bin` target opening with `#!`, nothing outside `dist/` |
 | check-node | `node scripts/check-node.mjs` | every public package's built entry imports under real Node |
 
 ## Scoped runs
