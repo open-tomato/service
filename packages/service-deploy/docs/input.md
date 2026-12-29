@@ -25,7 +25,7 @@ is still recorded under its app and its tag.
 | Value | Read from | Accepted |
 |---|---|---|
 | `tag` | the command line | Docker's tag grammar, at most 128 characters |
-| `appId` | `name` in `package.json`, without its npm scope | lowercase letters, digits and `-`, at most 63, not opening with `-` |
+| `appId` | `name` in `package.json`, without its npm scope | lowercase letters, digits and `-`, at most 63, opening and closing with a letter or a digit |
 | `repoUrl` | `repository` in `package.json`, a string or its `url` | an `https:` URL with a plain path |
 | `sshHost` | `DEPLOY_SSH_HOST` | an alias of letters, digits, `_`, `.` and `-`, at most 253, opening with a letter, a digit or `_` |
 | `registry` | `DEPLOY_REGISTRY` | a lowercase `host[:port]` |
@@ -53,9 +53,6 @@ a newline at either end is refused, since the same text would reach a command.
   limit leaves room for the app's folder and a file name on the same line.
 - **The root may be relative.** sftp then reads it from the login's home
   folder. `~` is refused, since sftp does not expand it.
-
-An app ID that ends in `-` passes the grammar, but Docker refuses it in an
-image name, so such an app fails at its build.
 
 ## Credentials
 

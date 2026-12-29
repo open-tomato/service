@@ -219,6 +219,7 @@ describe('the app ID', () => {
     ['orders', 'orders'],
     ['a', 'a'],
     ['2-orders-api', '2-orders-api'],
+    ['orders--api', 'orders--api'],
     ['@acme/orders', 'orders'],
     ['@acme-2.x/orders', 'orders'],
     ['a'.repeat(63), 'a'.repeat(63)],
@@ -230,8 +231,13 @@ describe('the app ID', () => {
   it.each([
     'a'.repeat(64), '-orders', 'Orders', 'orders_api', 'orders.api', 'acme/orders', '@acme/', '@acme',
     '@/orders', '@acme/orders/api', '@acme/../orders', '@acme;id/orders', '@acme\n/orders', '@$(id)/orders',
+    'orders-', '@acme/orders-', '-', `${'a'.repeat(62)}-`,
   ])('is refused for the name %j', (name) => {
     expect(onlyProblem({ name }).name).toBe('app-id');
+  });
+
+  it('has a fix that says how it opens and closes', () => {
+    expect(onlyProblem({ name: 'orders-' }).fix).toContain('opening and closing with a letter or a digit');
   });
 });
 

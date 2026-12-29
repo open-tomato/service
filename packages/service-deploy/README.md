@@ -35,7 +35,7 @@ app's `package.json`:
 
 | Field | What the command takes from it |
 |---|---|
-| `name` | the app's ID: the name without its scope, so `orders`. It holds at most 63 lowercase letters, digits and `-`, and opens with a letter or a digit |
+| `name` | the app's ID: the name without its scope, so `orders`. It holds at most 63 lowercase letters, digits and `-`, and opens and closes with a letter or a digit |
 | `repository` | the app's repo, as a plain `https:` URL. A `git+` prefix is dropped and `.git` is added when it is missing. A user name or a password in the URL is refused |
 | `scripts.deploy` | the script `bun run deploy <tag>` runs |
 
