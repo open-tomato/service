@@ -13,7 +13,10 @@
  * - `identity` kept through parsing, absent by default, and rejected when not an object
  * - `errors`: `throwOnError: true` refused with its message, a non-function
  *   `onError` refused, and an accepted `onError` kept as the same function
+ * - `authorize`: a value that is no function refused with its message, an
+ *   accepted function kept as the same one, and the field absent by default
  */
+import type { MCPConfig } from '../src/types.js';
 import type { ErrorsConfig } from '@open-tomato/service';
 
 import { describe, expect, it } from 'vitest';
@@ -86,6 +89,18 @@ describe('MCPConfigSchema — negative', () => {
     expect(result.success).toBe(false);
     expect(result.error?.issues).toEqual([
       expect.objectContaining({ path: ['errors', 'onError'], message: 'errors.onError must be a function' }),
+    ]);
+  });
+
+  it.each([
+    ['null', null],
+    ['true', true],
+    ['a string', 'Bearer fake-token-abcd'],
+  ])('refuses an authorize that is %s', (_label, authorize) => {
+    const result = MCPConfigSchema.safeParse({ ...minimalConfig, authorize });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues).toEqual([
+      expect.objectContaining({ path: ['authorize'], message: 'authorize must be a function' }),
     ]);
   });
 });
@@ -203,5 +218,14 @@ describe('MCPConfigSchema — positive', () => {
 
   it('leaves errors unset when not given', () => {
     expect(MCPConfigSchema.parse(minimalConfig).errors).toBeUndefined();
+  });
+
+  it('keeps an accepted authorize as the same function', () => {
+    const authorize: NonNullable<MCPConfig['authorize']> = () => true;
+    expect(MCPConfigSchema.parse({ ...minimalConfig, authorize }).authorize).toBe(authorize);
+  });
+
+  it('leaves authorize absent when not given', () => {
+    expect(MCPConfigSchema.parse(minimalConfig)).not.toHaveProperty('authorize');
   });
 });

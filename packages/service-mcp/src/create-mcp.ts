@@ -143,9 +143,13 @@ function loggerOptionsFor(transport: MCPTransport, options: LoggerOptions | unde
  *   `StreamableHTTPServerTransport` and its own `McpServer`, and later
  *   requests reach their session by the `Mcp-Session-Id` header. Stateless
  *   mode is intentionally avoided — it breaks the MCP `initialize` handshake
- *   which requires at least two HTTP round-trips.
+ *   which requires at least two HTTP round-trips. With `config.authorize`
+ *   set, every request is put to it before it can reach a session: only an
+ *   answer of exactly `true` passes, any other gets `401`, and a throw or a
+ *   rejection gets `500`.
  * - `MCP_TRANSPORT=stdio`: `StdioServerTransport` for local dev and Claude
- *   Desktop integration. The health server is **not** started in this mode.
+ *   Desktop integration. The health server is **not** started in this mode,
+ *   and `config.authorize` is never called.
  *
  * **5. Health** _(HTTP mode only)_ — a lightweight `node:http` server starts on
  * `health.port`, else `HEALTH_PORT`, else `3001`, at `health.path` (default `'/health'`).
@@ -321,6 +325,9 @@ export function createMCP(config: MCPConfig): MCPHandle {
       strict: ports.strict,
       configKey: ports.configKey,
       logger,
+      ...(resolved.authorize === undefined
+        ? {}
+        : { authorize: resolved.authorize }),
     });
     transportInstance = http;
     const health = await startHealth(http, identity);

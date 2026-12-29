@@ -135,6 +135,14 @@ describe('createMCP', () => {
     expect(createLogger).not.toHaveBeenCalled();
   });
 
+  it('refuses an authorize that is no function synchronously, before any port is opened', async () => {
+    expect(() => createMCP(makeConfig({ authorize: null as never }))).toThrow('authorize must be a function');
+    await tick();
+
+    expect(wireHttpTransport).not.toHaveBeenCalled();
+    expect(startHealthServer).not.toHaveBeenCalled();
+  });
+
   it('rejects ready() when setup rejects in stdio mode, where setup runs at startup', async () => {
     const { wireStdioTransport } = await import('../src/transport.js');
     vi.mocked(resolveTransport).mockReturnValueOnce('stdio');
@@ -195,6 +203,22 @@ describe('createMCP', () => {
 
     expect(wireHttpTransport).toHaveBeenCalledWith(expect.objectContaining({ configKey: 'port' }));
     expect(startHealthServer).toHaveBeenCalledWith(expect.objectContaining({ configKey: 'health.port' }));
+  });
+
+  it('hands wireHttpTransport the same authorize function, and never the health server', async () => {
+    const authorize = vi.fn(() => true);
+    await createMCP(makeConfig({ authorize })).ready();
+
+    expect(vi.mocked(wireHttpTransport).mock.calls[0]?.[0].authorize).toBe(authorize);
+    expect(startHealthServer).toHaveBeenCalledOnce();
+    expect(vi.mocked(startHealthServer).mock.calls[0]?.[0]).not.toHaveProperty('authorize');
+  });
+
+  it('hands wireHttpTransport no authorize key when the option is unset', async () => {
+    await createMCP(makeConfig()).ready();
+
+    expect(wireHttpTransport).toHaveBeenCalledOnce();
+    expect(vi.mocked(wireHttpTransport).mock.calls[0]?.[0]).not.toHaveProperty('authorize');
   });
 
   it('hands the health server the default check timing', async () => {

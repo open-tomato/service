@@ -17,3 +17,6 @@ export const CALL_TOOL_NAME = 'trace-call';
 
 /** The line `CALL_TOOL_NAME` writes through the call's logger. */
 export const CALL_MESSAGE = 'stdio fixture call line';
+
+/** The line the fixture's `authorize` writes to stderr if it is ever called. */
+export const AUTHORIZE_MARKER = 'stdio fixture authorize was called';
