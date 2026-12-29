@@ -1,8 +1,8 @@
 # checks/local
 
 Checks what a deploy needs from the operator's machine, and what that machine
-can ask: the app's remote, the registry, and the host's stored login.
-`checkLocal` answers with eight findings, always in the same order, and writes
+can ask: the app's remote, its clone here, the registry, and the host's stored
+login. `checkLocal` answers with nine findings, always in the same order, and writes
 nothing. The host itself is checked in `checks/remote`.
 
 ## What it asks
@@ -12,6 +12,7 @@ nothing. The host itself is checked in `checks/remote`.
 | `buildx` | `docker buildx version` |
 | `git` | `git --version` |
 | `tag-on-remote` | `git ls-remote --exit-code --tags`, logged in with `GIT_AUTH_TOKEN` when it is set, or else with this machine's git settings |
+| `compose-template` | `git rev-parse --verify --quiet refs/tags/<tag>`, then what `git show refs/tags/<tag>:./deploy/compose.yaml` prints |
 | `repo-access` | the same lookup without any login, and whether `GIT_AUTH_TOKEN` is set |
 | `registry-access` | `docker manifest inspect` of the base image |
 | `registry-login` | this machine's Docker `config.json` |
@@ -48,6 +49,27 @@ reached, and its text follows the operator's language. So the two are not told
 apart: `repo-access` says there was no answer without a login, and its fix
 covers both. `tag-on-remote` does the same for a remote that gave no answer and
 one that refused the login.
+
+## Reading the template
+
+The switch fills in `deploy/compose.yaml` as it is at the tag, which can differ from
+the file in the folder. So the check reads it from the tag too, and a template that
+the switch would refuse stops a deploy before the builds.
+
+`git show` ends with 128 for a tag that is not in the clone and for a file that is not
+in the tag, and its text follows the operator's language. `git rev-parse` ends with 1
+for a missing tag alone, so it tells the two apart. Both run at once.
+
+| Gap | Fix |
+|---|---|
+| the tag is not in this clone | `git fetch --tags` |
+| the tag holds no such file | add it, and deploy a tag that holds it |
+| `fillTemplate` refuses it | the fix that `host-file` gives |
+| git could not read the repo, or did not end by itself | run the check inside a clone |
+
+The path starts at the folder the check runs in, so an app in a subfolder of its repo
+has its template in that subfolder. The template is filled with a made-up slot, deploy
+ID and suffix, and the result is thrown away.
 
 ## Reading the registry's answer
 
@@ -86,6 +108,10 @@ the line it is printed on.
 
 ## Weaker than they look
 
+- `compose-template` reads the tag of this clone. A tag that was moved on the remote
+  and not fetched again gives the older file, while the build takes the newer one.
+- Docker Compose does not read the template here. One that is no valid Compose file
+  passes when its name, blanks and labels are right.
 - A stored login is not an accepted one. `registry-access` shows that the
   registry lets this machine read, which some registries allow without a login,
   and not that it may push. Nothing asks the registry about the host's login.
@@ -109,7 +135,8 @@ the line it is printed on.
 `src/checks/local.test.ts` drives every check with a fake runner that answers as
 a machine without a gap, and changes one answer per case. The registry's answers
 copy what Docker 29.1.3 printed for a scratch registry. Docker's config is a real
-file in a scratch folder. The search runs with the real git over a scratch repo,
+file in a scratch folder. The template's three cases also run with the real git,
+over a scratch repo with tags. The search runs with the real git over a scratch repo,
 with its private addresses put together from numbers, since the privacy hook
 refuses one that is spelled out. The last cases plant a fake credential in every
 answer, plain and in the header's form, and expect it in no finding.

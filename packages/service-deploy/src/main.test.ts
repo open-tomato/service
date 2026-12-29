@@ -1,6 +1,6 @@
 import type { CommandResult } from './runner.js';
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -12,6 +12,7 @@ import { BASE_VERSION } from './input.js';
 import { main } from './main.js';
 
 const TAG = 'v1.4.0';
+const TEMPLATE = readFileSync(new URL('../tests/fixtures/compose.yaml', import.meta.url), 'utf8');
 const REGISTRY = 'registry.example.com:5000';
 const SECRET = 'fake-token-abcd';
 const BASE = `${REGISTRY}/open-tomato/service-base:${BASE_VERSION}`;
@@ -73,6 +74,9 @@ function fakeWorld({ tag = FOUND, manifest = UNKNOWN, baseBuild = {}, appBuild =
     { when: 'docker network inspect', answer: { stdout: 'proxy-net\n' } },
     { when: 'docker version' },
     { when: 'git --version' },
+    { when: 'git rev-parse' },
+    { when: 'git show', answer: { stdout: TEMPLATE } },
+    { when: 'docker ps' },
     { when: /^git .*ls-remote /, answer: tag },
     { when: /^git .* grep /, answer: { exitCode: 1 } },
     { when: /^ssh -G /, answer: { stdout: 'hostname host.example.com\n' } },

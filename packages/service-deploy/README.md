@@ -95,6 +95,7 @@ check failed: 3 gaps to close before orders can be deployed at v1.4.0, and 1 war
   ok       buildx: this machine has docker buildx
   ok       git: this machine has git
   ok       tag-on-remote: the tag v1.4.0 is on the app's remote
+  ok       compose-template: the tag v1.4.0 holds a deploy/compose.yaml that can be filled in
   ok       repo-access: the app's repo answers without a login
   ok       registry-access: the registry answers this machine, and does not hold the base image yet
   ok       registry-login: this machine holds a stored login for the registry
@@ -147,6 +148,8 @@ has no part in this fallback.
 
 - Node.js 22 or later, or Bun, to run the command.
 - git, and read access to the app's remote, where the tag has been pushed.
+- A clone of the app's repo that holds the tag, to run the command in. `check`
+  reads `deploy/compose.yaml` at the tag from it.
 - Docker with buildx. The command reaches the host's Docker over ssh by setting
   `DOCKER_HOST=ssh://<alias>` in the child's environment, and drops
   `DOCKER_CONTEXT` and `BUILDX_BUILDER` from it.
@@ -167,7 +170,9 @@ has no part in this fallback.
 - The proxy's Docker network, named by `DEPLOY_PROXY_NETWORK`.
 - The app's folder, `<DEPLOY_ROOT>/<APP_ID>`, with a `.env` and a
   `compose.override.yaml`, and a `data` folder that uid 1000 can write. A
-  `compose.next.yaml` left by a deploy that did not finish is a gap.
+  `compose.next.yaml` left by a deploy that did not finish is a gap, and so are
+  a `compose.yaml` that no deploy wrote and containers of the app that it does
+  not account for.
 - Access to the app's git remote and to the registry, since Docker fetches the
   repo and pulls the base itself.
 - A build cache size limit in `/etc/docker/daemon.json`, which is a warning

@@ -1,8 +1,8 @@
 # checks/remote
 
 Checks the host a deploy goes to: its Docker, its Compose, the proxy's network,
-the app's folder and the build cache. `checkRemote` answers with findings and
-writes nothing.
+the app's folder, where the app stands in it, and the build cache. `checkRemote`
+answers with findings and writes nothing.
 
 ## What it asks
 
@@ -12,11 +12,17 @@ writes nothing.
 | `compose` | `docker compose version`, a constant over ssh |
 | `proxy-network` | `docker network inspect`, through `DOCKER_HOST` |
 | `app-folder`, `env-file`, `compose-override`, `unfinished-deploy`, `data-folder` | one sftp listing of `<root>/<app>` |
-| `data-folder`, when the listing shows an owner by name | `getent passwd 1000`, a constant over ssh |
+| `unfinished-deploy`, `containers` | `docker ps --all` by the app's label, through `DOCKER_HOST` |
+| `hooks` | an sftp listing of `hooks`, when the folder holds it |
+| `compose-file`, and the slot the two above go by | `cat compose.yaml` in the folder over ssh, when the folder holds it |
+| `data-folder`, for an owner shown by name | `getent passwd 1000`, a constant over ssh, when the folder holds `data` |
 | `build-cache` | the host's `/etc/docker/daemon.json`, by a constant over ssh |
 
-The commands run at once, so a host that never answers costs one time limit and
-not six. The order of the findings does not depend on which ends first.
+That is nine questions at most, and never more than six at once. The listing of the
+folder and the containers are asked for together with the other four. What the folder
+holds is read only after it was listed, and the account after that. So a host that
+never answers costs one time limit. The order of the findings does not depend on
+which command ends first.
 
 No finding quotes what a command printed. An error can name the host's address,
 and `daemon.json` can hold a proxy's password, so even the reason a JSON parser
@@ -25,8 +31,9 @@ gives is left out: it quotes the text.
 ## A host that cannot be reached
 
 Each check is then a gap that says it could not run, `build-cache` included. The
-five findings of the folder shrink to one, `app-folder`, since nothing is known
-about the files. The same holds for a folder the login may not read.
+findings of the folder shrink to `app-folder` and `containers`, since nothing is
+known about the files. A folder the login may not read is `app-folder` alone when
+Docker still lists the containers.
 
 A folder that does not exist is different: its files are known to be missing, so
 each one is reported with its own fix.
@@ -34,15 +41,15 @@ each one is reported with its own fix.
 ssh and sftp end with 255 when the connection fails. Docker's client ends with 1
 for that and for a missing network alike, so only its text tells the two apart.
 
-## Reading the listing
+## Where the app stands
 
-`parseListing` reads the mode and the owner. sftp prints each entry with its
-whole path, and a name cannot hold a slash, so the folder's own path marks where
-a name starts. That keeps a file called `old .env` from passing for `.env`.
+`switch/folder` reads that, for this check and for the switch itself, so a reason
+the switch would not start is found before anything is built. `unfinished-deploy` is
+always there when the folder was listed. It names a `compose.next.yaml` that is left,
+with the second slot's project when there are containers of it.
 
-sftp ends with 0 for a path that is a file or a dangling link, and prints that
-one line. No entry in the listing therefore means the path is not a folder,
-since a real one always shows `.`.
+`hooks`, `compose-file` and `containers` appear only as a gap. A host with nothing
+wrong has no line for them.
 
 ## Who can write `data`
 
@@ -81,6 +88,7 @@ the size counts. A minimum of free space alone is not a size, so it still warns.
 ## Tests
 
 `src/checks/remote.test.ts` drives every check with a fake runner that answers as
-a host without a gap, and changes one answer per case. Its listings copy what the
+a host without a gap, and changes one answer per case. The cases of an unfinished
+deploy are few here, since `src/switch/folder.test.ts` has them all. The listings copy what the
 OpenSSH 10.2 client prints. A last case plants a fake credential in every answer
 and expects it in no finding.

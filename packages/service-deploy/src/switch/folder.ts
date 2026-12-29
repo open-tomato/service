@@ -1,12 +1,12 @@
-import type { Listing } from '../checks/remote.js';
+import type { Listing } from '../checks/app-folder.js';
 import type { Slot } from '../host-file.js';
 import type { DeployInput } from '../input.js';
 import type { Finding } from '../records.js';
 import type { Runner } from '../runner.js';
 import type { ContainerState, DockerAnswer, ListedContainer } from './containers.js';
 
-import { checkAppFolder, checkHostFiles, parseListing } from '../checks/remote.js';
-import { ask, gap, unanswered, unreachable } from '../checks/reply.js';
+import { checkAppFolder, checkHostFiles, parseListing } from '../checks/app-folder.js';
+import { ask, gap, ok, unanswered, unreachable } from '../checks/reply.js';
 import { QUICK_TIMEOUT_MS, sftpListCommand, sftpListHooksCommand, sshFolderCommand } from '../commands.js';
 import { otherSlot, readHeader } from '../host-file.js';
 
@@ -30,6 +30,10 @@ export interface FolderReading {
   readonly hooks: readonly Hook[];
   /** Every reason a switch cannot start, each with its fix. Unless it is empty, the rest is not to be acted on. */
   readonly gaps: readonly Finding[];
+  /** The gaps, and in the same order what is as it should be: the folder, its files and that no deploy is unfinished. */
+  readonly findings: readonly Finding[];
+  /** What the folder holds: nothing when it does not exist, and `undefined` when that is not known. */
+  readonly listing: Listing | undefined;
 }
 
 /** A value read from the host, or the gap that says why it is not known. Neither when there is nothing to read. */
@@ -130,9 +134,11 @@ function containersUnread({ appId, sshHost }: Place, { kind, reason }: Extract<D
   );
 }
 
+const UNFINISHED = 'unfinished-deploy';
+
 /** The gap of a `compose.next.yaml` that is still there. */
 function unfinished({ appId, folder }: Place, listing: Listing, slot: Slot | undefined, containers: readonly ListedContainer[]): Finding {
-  const name = 'unfinished-deploy';
+  const name = UNFINISHED;
   const left = `${NEXT} is left in the app's folder`;
   const removeFile = `remove ${folder}/${NEXT} on the host`;
 
@@ -192,11 +198,6 @@ function outOfPlace({ appId, folder }: Place, listing: Listing, slot: Slot | und
     );
 }
 
-/** Whether a finding is there and stops a switch. */
-function isGap(finding: Finding | undefined): finding is Finding {
-  return finding?.status === 'gap';
-}
-
 /**
  * Reads where an app stands on the host: which slot runs, and whether a switch
  * can start. Writes nothing.
@@ -224,15 +225,15 @@ export async function readFolder(run: Runner, input: FolderInput): Promise<Folde
 
   // An unfinished deploy's gap names what it left running. A second gap could have the operator stop the slot that serves.
   const leftover = listing?.has(NEXT);
-  const gaps = [
+  const findings = [
     finding,
     ...(listing
       ? checkHostFiles(place.folder, listing)
       : []),
     hooks.gap,
-    listing && leftover
+    listing && (leftover
       ? unfinished(place, listing, slot, containers)
-      : undefined,
+      : ok(UNFINISHED, 'no unfinished deploy is left')),
     compose.gap,
     answer.ok
       ? undefined
@@ -240,12 +241,14 @@ export async function readFolder(run: Runner, input: FolderInput): Promise<Folde
     listing && !leftover
       ? outOfPlace(place, listing, slot, containers)
       : undefined,
-  ].filter(isGap);
+  ].filter((each) => each !== undefined);
 
   return {
     slot,
     running: containers.filter((each) => each.slot === slot && runs(each)).map(({ id }) => id),
     hooks: hooks.value ?? [],
-    gaps,
+    gaps: findings.filter(({ status }) => status === 'gap'),
+    findings,
+    listing,
   };
 }

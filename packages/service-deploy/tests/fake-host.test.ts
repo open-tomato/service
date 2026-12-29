@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { parseListing } from '../src/checks/remote.js';
+import { parseListing } from '../src/checks/app-folder.js';
 import {
   dockerCommand,
   sftpListCommand,

@@ -1,6 +1,6 @@
 import type { Command } from '../src/runner.js';
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,6 +13,7 @@ import { main } from '../src/main.js';
 import { createFakeRunner } from './fake-runner.js';
 
 const TAG = 'v1.4.0';
+const TEMPLATE = readFileSync(new URL('./fixtures/compose.yaml', import.meta.url), 'utf8');
 const NEXT_TAG = 'v1.5.0';
 const ALIAS = 'deploy-host';
 const REGISTRY = 'registry.example.com:5000';
@@ -178,6 +179,9 @@ function createStack() {
       },
     },
     { when: 'git --version' },
+    { when: 'git rev-parse' },
+    { when: 'git show', answer: { stdout: TEMPLATE } },
+    { when: 'docker ps' },
     {
       when: /^git .*ls-remote /,
       answer: (command) => {
@@ -420,7 +424,7 @@ describe('every command recorded', () => {
 
     const dockerCalls = recorded.filter(({ program }) => program === 'docker');
     for (const { args } of dockerCalls) {
-      expect(args.join(' ')).toMatch(/^(buildx build|buildx version|push|version|network inspect|--debug manifest inspect)( |$)/);
+      expect(args.join(' ')).toMatch(/^(buildx build|buildx version|push|ps|version|network inspect|--debug manifest inspect)( |$)/);
       expect(args).not.toContain('--output');
       expect(args).not.toContain('-o');
     }

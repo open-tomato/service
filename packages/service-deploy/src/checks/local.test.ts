@@ -2,7 +2,7 @@ import type { Command, CommandResult, Runner } from '../runner.js';
 import type { AddressInfo } from 'node:net';
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -18,11 +18,12 @@ import { checkLocal } from './local.js';
 const REPO = 'https://git.example.com/acme/orders.git';
 const REGISTRY = 'registry.example.com:5000';
 const IMAGE = `${REGISTRY}/open-tomato/service-base:1.0.0`;
-const INPUT = { tag: 'v1.4.0', repoUrl: REPO, sshHost: 'deploy-host', registry: REGISTRY } as const;
+const INPUT = { appId: 'orders', tag: 'v1.4.0', repoUrl: REPO, sshHost: 'deploy-host', registry: REGISTRY } as const;
 const SECRET = 'fake-token-abcd';
 /** The form a token takes in the header that logs in with it. */
 const encoded = (token: string) => Buffer.from(`x-access-token:${token}`).toString('base64');
 const LOOKUP = ['ls-remote', '--exit-code', '--tags', '--', REPO, 'refs/tags/v1.4.0'];
+const TEMPLATE = readFileSync(new URL('../../tests/fixtures/compose.yaml', import.meta.url), 'utf8');
 const LOGIN = { auths: { [REGISTRY]: { auth: SECRET } } };
 
 type Answer = Partial<CommandResult>;
@@ -35,6 +36,10 @@ interface Machine {
   readonly tag?: Answer;
   /** The same lookup without any login. */
   readonly anonymous?: Answer;
+  /** Whether the tag is in this clone. */
+  readonly tagHere?: Answer;
+  /** The template at the tag. */
+  readonly template?: Answer;
   readonly manifest?: Answer;
   readonly hostKeys?: Answer;
   readonly sshConfig?: Answer;
@@ -82,6 +87,8 @@ function fakeMachine(machine: Machine = {}) {
     { when: 'git --version', answer: machine.git ?? { stdout: 'git version 2.53.0\n' } },
     { when: 'git ls-remote', answer: machine.tag ?? FOUND },
     { when: /^git -c credential\.helper= .* ls-remote /, answer: machine.anonymous ?? FOUND },
+    { when: 'git rev-parse', answer: machine.tagHere ?? { stdout: `${'a'.repeat(40)}\n` } },
+    { when: 'git show', answer: machine.template ?? { stdout: TEMPLATE } },
     { when: 'docker --debug manifest inspect', answer: machine.manifest ?? { stdout: '{}\n' } },
     { when: /^ssh .* grep -o /, answer: machine.hostKeys ?? { stdout: `"auths":\n"${REGISTRY}":\n"auth":\n` } },
     { when: /^ssh -G /, answer: machine.sshConfig ?? { stdout: 'host deploy-host\nhostname host.example.com\nport 22\n' } },
@@ -116,6 +123,7 @@ describe('checkLocal', () => {
       'buildx: ok',
       'git: ok',
       'tag-on-remote: ok',
+      'compose-template: ok',
       'repo-access: ok',
       'registry-access: ok',
       'registry-login: ok',
@@ -132,6 +140,8 @@ describe('checkLocal', () => {
       ['git', '--version'],
       ['git', ...LOOKUP],
       ['git', '-c', 'credential.helper=', '-c', `http.${REPO}.extraHeader=`, '-c', `url.${REPO}.insteadOf=${REPO}`, ...LOOKUP],
+      ['git', 'rev-parse', '--verify', '--quiet', 'refs/tags/v1.4.0'],
+      ['git', 'show', 'refs/tags/v1.4.0:./deploy/compose.yaml'],
       ['docker', '--debug', 'manifest', 'inspect', IMAGE],
       ['ssh', '-T', '-o', 'BatchMode=yes', '--', 'deploy-host', REMOTE_COMMANDS.dockerConfigKeys],
       ['ssh', '-G', '-o', 'BatchMode=yes', '--', 'deploy-host'],
@@ -151,6 +161,8 @@ describe('checkLocal', () => {
       git: { exitCode: 1 },
       tag: { exitCode: 2 },
       anonymous: NO_ANSWER,
+      tagHere: { exitCode: 1 },
+      template: { exitCode: 128 },
       manifest: { exitCode: 1, stderr: 'denied: requested access to the resource is denied\n' },
       dockerConfig: null,
       hostKeys: { exitCode: 2 },
@@ -161,6 +173,7 @@ describe('checkLocal', () => {
       'buildx: gap',
       'git: gap',
       'tag-on-remote: gap',
+      'compose-template: gap',
       'repo-access: gap',
       'registry-access: gap',
       'registry-login: gap',
@@ -192,10 +205,10 @@ describe('the programs on this machine', () => {
 
   it('says git is missing, in every check that needs it', async () => {
     const missing: Answer = { exitCode: 127, stderr: 'git: could not be started (ENOENT)\n' };
-    const machine: Machine = { git: missing, tag: missing, anonymous: missing, grep: missing };
+    const machine: Machine = { git: missing, tag: missing, anonymous: missing, tagHere: missing, template: missing, grep: missing };
 
-    expect(await troubles(machine)).toEqual(['git: gap', 'tag-on-remote: gap', 'repo-access: gap', 'tracked-files: warning']);
-    for (const name of ['git', 'tag-on-remote', 'repo-access', 'tracked-files']) {
+    expect(await troubles(machine)).toEqual(['git: gap', 'tag-on-remote: gap', 'compose-template: gap', 'repo-access: gap', 'tracked-files: warning']);
+    for (const name of ['git', 'tag-on-remote', 'compose-template', 'repo-access', 'tracked-files']) {
       expect((await finding(name, machine)).detail).toContain('git could not be started on this machine');
     }
   });
@@ -225,6 +238,100 @@ describe('the tag on the remote', () => {
     const slow: Answer = { exitCode: 124, stderr: 'git: stopped after 30000 ms without an end\n' };
 
     expect((await finding('tag-on-remote', { tag: slow })).detail).toContain('the app\'s remote did not answer in time');
+  });
+});
+
+describe('the template at the tag', () => {
+  it('is a gap whose fix fetches the tags when the tag is not in this clone', async () => {
+    const machine: Machine = { tagHere: { exitCode: 1 }, template: { exitCode: 128, stderr: 'fatal: invalid object name\n' } };
+
+    expect(await troubles(machine)).toEqual(['compose-template: gap']);
+    const { detail, fix } = await finding('compose-template', machine);
+    expect(detail).toContain('v1.4.0 is not in this clone');
+    expect(fix).toContain('git fetch --tags');
+  });
+
+  it('is a gap that names the file when the tag holds none', async () => {
+    const machine: Machine = { template: { exitCode: 128, stderr: 'fatal: path does not exist\n' } };
+
+    expect(await troubles(machine)).toEqual(['compose-template: gap']);
+    const { detail, fix } = await finding('compose-template', machine);
+    expect(detail).toContain('no deploy/compose.yaml in the tag v1.4.0');
+    expect(fix).toContain('deploy a tag that holds it');
+    expect(fix).not.toContain('git fetch');
+  });
+
+  it.each([
+    ['the name is not the slot\'s', TEMPLATE.replace('name: ${APP_ID}-${APP_SLOT}', 'name: orders'), 'top-level "name"'],
+    ['a blank is missing', TEMPLATE.replaceAll('${APP_REPO}', 'acme/orders'), '${APP_REPO}'],
+    ['a blank has a default', TEMPLATE.replaceAll('${APP_TAG}', '${APP_TAG:-latest}'), 'APP_TAG in another form'],
+    ['a label is missing', TEMPLATE.replaceAll('open-tomato.deploy:', 'deploy:'), 'open-tomato.deploy'],
+    ['the file is empty', '', 'top-level "name"'],
+  ])('is a gap with the reason when %s', async (_when, stdout, reason) => {
+    const machine: Machine = { template: { stdout } };
+
+    expect(await troubles(machine)).toEqual(['compose-template: gap']);
+    const { detail, fix } = await finding('compose-template', machine);
+    expect(detail).toContain(reason);
+    expect(fix).toContain('deploy/compose.yaml');
+  });
+
+  it.each<[string, Machine, string]>([
+    ['the folder is in no repo', { tagHere: { exitCode: 128 }, template: { exitCode: 128 } }, 'git could not read'],
+    ['git is too slow to give the file', { template: { exitCode: 124 } }, 'did not answer in time'],
+  ])('is not called missing when %s', async (_when, machine, reason) => {
+    const { status, detail } = await finding('compose-template', machine);
+
+    expect(status).toBe('gap');
+    expect(detail).toContain('could not be read');
+    expect(detail).toContain(reason);
+  });
+
+  it('is told apart by the real git, from the app\'s folder inside its repo', async () => {
+    const repo = scratch();
+    const folder = join(repo, 'app');
+    mkdirSync(join(folder, 'deploy'), { recursive: true });
+    const git = createRunner();
+    const inRepo: Runner = (command: Command) => git({
+      ...command,
+      args: ['-C', folder, ...command.args],
+      // Nothing of the machine that runs the test, nor of a hook's repo.
+      env: {
+        ...command.env,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_COUNT: undefined,
+        GIT_CONFIG_PARAMETERS: undefined,
+        GIT_DIR: undefined,
+        GIT_WORK_TREE: undefined,
+        GIT_INDEX_FILE: undefined,
+      },
+    });
+    const setUp = async (...args: readonly string[]) => {
+      expect(await inRepo(gitCommand(args))).toMatchObject({ exitCode: 0 });
+    };
+    const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgSign=false'];
+    await setUp('init', '--quiet');
+    await setUp(...identity, 'commit', '--quiet', '--allow-empty', '--message', 'empty');
+    await setUp('tag', 'v1.0.0');
+    writeFileSync(join(folder, 'deploy', 'compose.yaml'), TEMPLATE);
+    await setUp('add', '--all');
+    await setUp(...identity, 'commit', '--quiet', '--message', 'template');
+    await setUp('tag', 'v1.4.0');
+    // A branch of that name is no tag, and what the folder holds now does not count.
+    await setUp('branch', 'v2.0.0');
+    writeFileSync(join(folder, 'deploy', 'compose.yaml'), 'name: changed\n');
+
+    const fake = fakeMachine();
+    const runner: Runner = (command) => ['rev-parse', 'show'].includes(command.args[0] ?? '')
+      ? inRepo(command)
+      : fake.run(command);
+    const at = async (tag: string) => (await checkLocal(runner, { ...INPUT, tag }, envOf({})))
+      .find(({ name }) => name === 'compose-template');
+
+    expect(await at('v1.4.0')).toMatchObject({ status: 'ok' });
+    expect(await at('v1.0.0')).toMatchObject({ status: 'gap', detail: expect.stringContaining('no deploy/compose.yaml') });
+    expect(await at('v2.0.0')).toMatchObject({ status: 'gap', fix: expect.stringContaining('git fetch --tags') });
   });
 });
 
@@ -587,13 +694,13 @@ describe('a credential in what a command printed', () => {
   it.each([0, 1, 2, 124, 128, 255])('reaches no finding when every command ends with %i', async (exitCode) => {
     const answer = { ...planted, exitCode };
     const { findings } = await run({
-      buildx: answer, git: answer, tag: answer, anonymous: answer, manifest: answer, hostKeys: answer, sshConfig: answer,
+      buildx: answer, git: answer, tag: answer, anonymous: answer, tagHere: answer, template: answer, manifest: answer, hostKeys: answer, sshConfig: answer,
       // What the search prints is file names, which the warning has to repeat.
       grep: { ...answer, stdout: 'README.md\n' },
       token: SECRET,
     });
 
-    expect(findings).toHaveLength(8);
+    expect(findings).toHaveLength(9);
     for (const form of [SECRET, encoded(SECRET)]) expect(JSON.stringify(findings)).not.toContain(form);
   });
 
@@ -601,6 +708,7 @@ describe('a credential in what a command printed', () => {
     const { findings } = await run({
       tag: { stdout: `${FOUND.stdout}${SECRET}\n` },
       anonymous: { exitCode: 128, stderr: `fatal: https://deploy:${SECRET}@git.example.com\n` },
+      template: { stdout: `${TEMPLATE}# ${SECRET}\nname: ${SECRET}\n` },
       manifest: { exitCode: 1, stderr: `unauthorized: ${SECRET}\n` },
       hostKeys: { stdout: `"${REGISTRY}":\n"${SECRET}":\n` },
       sshConfig: { stdout: `hostname host.example.com\nuser ${SECRET}\n` },

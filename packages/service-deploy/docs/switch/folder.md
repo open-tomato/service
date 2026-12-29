@@ -26,6 +26,9 @@ nothing more after the first two.
 - `hooks` holds `pre-switch` and `start`, each when `hooks` has an entry of that
   name.
 - `gaps` holds every reason not to start, each with its fix.
+- `findings` holds the gaps and, in the same order, an `ok` line for the folder, its
+  two files and `unfinished-deploy`. The `check` step reports them.
+- `listing` is what the folder holds. The `check` step reads the owner of `data` from it.
 
 **Read `gaps` first.** With a gap, no slot can also mean that the slot is not known.
 Only with no gap does it mean a first deploy.
@@ -50,8 +53,7 @@ They come in this order.
 | `compose-file` | `compose.yaml` cannot be read, has no header, or its header names another app |
 | `containers` | they cannot be read, or some run where the files say that none does |
 
-The first three names are those of the `check` step, with the same words. When the
-folder cannot be listed, nothing is said about the files in it.
+The `check` step reports the same gaps in the same words. When the folder cannot be listed, nothing is said about the files in it.
 
 No gap quotes what the host printed.
 

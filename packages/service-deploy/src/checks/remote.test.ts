@@ -1,11 +1,11 @@
-import type { CommandResult } from '../runner.js';
+import type { Command, CommandResult } from '../runner.js';
 
 import { describe, expect, it } from 'vitest';
 
 import { createFakeRunner } from '../../tests/fake-runner.js';
 import { QUICK_TIMEOUT_MS, REMOTE_COMMANDS } from '../commands.js';
 
-import { checkRemote, parseListing } from './remote.js';
+import { checkRemote } from './remote.js';
 
 const INPUT = { appId: 'orders', sshHost: 'deploy-host', root: '/srv/apps', proxyNetwork: 'proxy' } as const;
 const FOLDER = '/srv/apps/orders';
@@ -21,6 +21,12 @@ interface Host {
   readonly account?: Answer;
   readonly daemon?: Answer;
   readonly listing?: Answer;
+  /** The app's containers. */
+  readonly containers?: Answer;
+  /** What `hooks` lists, when the folder holds it. */
+  readonly hooks?: Answer;
+  /** What `compose.yaml` holds, when the folder has it. */
+  readonly composeFile?: Answer;
 }
 
 function line(mode: string, name: string, owner = 'deploy'): string {
@@ -37,6 +43,23 @@ function listed(...entries: readonly string[]): Answer {
 const ENV = line('-rw-------', '.env');
 const OVERRIDE = line('-rw-r--r--', 'compose.override.yaml');
 const DATA = line('drwxr-xr-x', 'data');
+const COMPOSE = line('-rw-r--r--', 'compose.yaml');
+const NEXT = line('-rw-r--r--', 'compose.next.yaml');
+const HOOKS = line('drwxr-xr-x', 'hooks');
+
+/** What Docker prints for a container of the app in a slot. */
+function container(slot: 'a' | 'b', state = 'running'): string {
+  return `${(slot === 'a'
+    ? '1'
+    : '2').repeat(64)}|${state}|serve|${slot}|orders-serve-abc123|orders-20261115-090000\n`;
+}
+
+/** A host that runs slot a and has nothing left over. */
+const IN_A = {
+  listing: listed(ENV, OVERRIDE, DATA, COMPOSE, HOOKS),
+  composeFile: { stdout: '# service-deploy app=orders tag=v1.3.0 slot=a deploy=orders-20261115-090000\nname: orders-a\n' },
+  containers: { stdout: container('a') },
+} as const satisfies Host;
 
 const GC = { builder: { gc: { enabled: true, defaultKeepStorage: '20GB' } } };
 const NO_CONNECTION: Answer = { exitCode: 255, stderr: 'ssh: connect to host 192.0.2.10 port 22: No route to host\n' };
@@ -45,13 +68,14 @@ const NO_DOCKER_CONNECTION: Answer = {
   stdout: '\n',
   stderr: 'error during connect: Get "http://docker.example.com/v1.52/version": command [ssh -o ConnectTimeout=30 -T -- deploy-host docker system dial-stdio] has exited with exit status 255, make sure the URL is valid\n',
 };
-const UNREACHABLE: Required<Host> = {
+const UNREACHABLE: Host = {
   docker: NO_DOCKER_CONNECTION,
   network: NO_DOCKER_CONNECTION,
   compose: NO_CONNECTION,
   account: NO_CONNECTION,
   daemon: NO_CONNECTION,
   listing: NO_CONNECTION,
+  containers: NO_DOCKER_CONNECTION,
 };
 
 function fakeHost(host: Host = {}) {
@@ -61,7 +85,14 @@ function fakeHost(host: Host = {}) {
     { when: /^ssh .* docker compose version$/, answer: host.compose ?? { stdout: 'Docker Compose version v2.40.3\n' } },
     { when: /^ssh .* getent passwd 1000$/, answer: host.account ?? { stdout: 'deploy:x:1000:1000:Deploy:/srv/deploy:/bin/sh\n' } },
     { when: /^ssh .* cat \/etc\/docker\/daemon\.json$/, answer: host.daemon ?? { stdout: JSON.stringify(GC) } },
-    { when: 'sftp', answer: host.listing ?? listed(ENV, OVERRIDE, DATA) },
+    {
+      when: 'sftp',
+      answer: ({ stdin = '' }: Command) => stdin === `ls -lan ${FOLDER}/hooks\n`
+        ? host.hooks ?? { stdout: `sftp> ${stdin}${line('drwxr-xr-x', 'hooks/.')}\n` }
+        : host.listing ?? listed(ENV, OVERRIDE, DATA),
+    },
+    { when: 'docker ps', answer: host.containers ?? {} },
+    { when: /^ssh .* cd \S+ && cat compose\.yaml$/, answer: host.composeFile ?? {} },
   ]);
 }
 
@@ -101,20 +132,24 @@ describe('checkRemote', () => {
     ]);
   });
 
-  it('only asks: two Docker reads, three constants over ssh and one listing', async () => {
-    const { run, calls } = fakeHost();
+  it('only asks: three Docker reads, three constants and a file over ssh, and two listings', async () => {
+    const { run, calls } = fakeHost(IN_A);
     await checkRemote(run, INPUT);
 
     expect(calls.map(({ program, args, stdin }) => [program, args.at(-1), stdin])).toEqual([
       ['docker', '{{.Server.Version}}', undefined],
       ['docker', 'proxy', undefined],
       ['ssh', REMOTE_COMMANDS.composeVersion, undefined],
-      ['ssh', REMOTE_COMMANDS.appAccount, undefined],
       ['ssh', REMOTE_COMMANDS.daemonConfig, undefined],
       ['sftp', 'deploy-host', `ls -lan ${FOLDER}\n`],
+      ['docker', expect.stringContaining('open-tomato.slot'), undefined],
+      ['sftp', 'deploy-host', `ls -lan ${FOLDER}/hooks\n`],
+      ['ssh', `cd ${FOLDER} && cat compose.yaml`, undefined],
+      ['ssh', REMOTE_COMMANDS.appAccount, undefined],
     ]);
     expect(calls.every(({ timeoutMs }) => timeoutMs === QUICK_TIMEOUT_MS)).toBe(true);
     expect(calls.filter(({ program }) => program === 'docker').map(({ env }) => env?.['DOCKER_HOST'])).toEqual([
+      'ssh://deploy-host',
       'ssh://deploy-host',
       'ssh://deploy-host',
     ]);
@@ -148,8 +183,9 @@ describe('a host that cannot be reached', () => {
     const fake = fakeHost(UNREACHABLE);
     const findings = await checkRemote(fake.run, INPUT);
 
+    // The account, the hooks and compose.yaml are asked for once the folder is listed, so this costs one time limit.
     expect(fake.calls).toHaveLength(6);
-    expect(findings.map(({ name }) => name)).toEqual(['docker', 'compose', 'proxy-network', 'app-folder', 'build-cache']);
+    expect(findings.map(({ name }) => name)).toEqual(['docker', 'compose', 'proxy-network', 'app-folder', 'containers', 'build-cache']);
     for (const { status, detail, fix } of findings) {
       expect(status).toBe('gap');
       expect(detail).toContain('ssh connection to the host failed');
@@ -164,10 +200,10 @@ describe('a host that cannot be reached', () => {
     ['a program missing here', { exitCode: 127, stderr: 'ssh: could not be started (ENOENT)\n' }, 'could not be started on this machine'],
   ])('tells %s from a check that failed', async (_what, answer, detail) => {
     const findings = await check({
-      docker: answer, network: answer, compose: answer, account: answer, daemon: answer, listing: answer,
+      docker: answer, network: answer, compose: answer, account: answer, daemon: answer, listing: answer, containers: answer,
     });
 
-    expect(findings).toHaveLength(5);
+    expect(findings).toHaveLength(6);
     for (const each of findings) expect(each).toMatchObject({ status: 'gap', detail: expect.stringContaining(detail) });
   });
 });
@@ -268,14 +304,50 @@ describe('the app\'s folder', () => {
 
     expect(await finding('env-file', { listing })).toMatchObject({ status: 'gap', detail: expect.stringContaining('is a folder') });
   });
+});
 
-  it('says a deploy did not finish when compose.next.yaml is left', async () => {
-    const listing = listed(ENV, OVERRIDE, DATA, line('-rw-r--r--', 'compose.next.yaml'));
+describe('where the app stands', () => {
+  it.each([
+    ['before the first deploy', {}],
+    ['with a running slot', IN_A],
+    ['with the stopped containers of an earlier version', { ...IN_A, containers: { stdout: `${container('a')}${container('b', 'exited')}` } }],
+  ])('is no gap %s', async (_when, host) => {
+    expect(await troubles(host)).toEqual([]);
+    expect(await finding('unfinished-deploy', host)).toEqual({ name: 'unfinished-deploy', status: 'ok', detail: 'no unfinished deploy is left' });
+  });
 
-    expect(await troubles({ listing })).toEqual(['unfinished-deploy: gap']);
-    const { detail, fix } = await finding('unfinished-deploy', { listing });
+  it('names a leftover compose.next.yaml and the second slot', async () => {
+    const host: Host = {
+      ...IN_A,
+      listing: listed(ENV, OVERRIDE, DATA, COMPOSE, NEXT),
+      containers: { stdout: `${container('a')}${container('b')}` },
+    };
+
+    expect(await troubles(host)).toEqual(['unfinished-deploy: gap']);
+    const { detail, fix } = await finding('unfinished-deploy', host);
+    expect(detail).toContain('compose.next.yaml');
+    expect(detail).toContain('orders-b');
     expect(detail).toContain('did not finish');
     expect(fix).toContain(`${FOLDER}/compose.next.yaml`);
+    expect(`${detail}${fix}`).not.toContain('orders-a');
+  });
+
+  it('names the file alone when the second slot has no container', async () => {
+    const host: Host = { ...IN_A, listing: listed(ENV, OVERRIDE, DATA, COMPOSE, NEXT) };
+
+    expect(await troubles(host)).toEqual(['unfinished-deploy: gap']);
+    expect((await finding('unfinished-deploy', host)).fix).toContain(`${FOLDER}/compose.next.yaml`);
+  });
+
+  it.each<[string, string, Host]>([
+    ['hooks', 'hooks cannot be listed', { ...IN_A, hooks: { exitCode: 1 } }],
+    ['compose-file', 'compose.yaml has no header', { ...IN_A, composeFile: { stdout: 'name: orders\n' } }],
+    ['containers', 'the slot that compose.yaml does not name runs', { ...IN_A, containers: { stdout: `${container('a')}${container('b')}` } }],
+    ['containers', 'containers run without a compose.yaml', { containers: { stdout: container('a') } }],
+    ['containers', 'Docker does not list the containers', { containers: { exitCode: 1 } }],
+  ])('is a gap of %s when %s', async (name, _when, host) => {
+    expect(await troubles(host)).toEqual([`${name}: gap`]);
+    expect(await finding('unfinished-deploy', host)).toMatchObject({ status: 'ok' });
   });
 });
 
@@ -418,35 +490,12 @@ it('repeats nothing the host printed beside what it looks for', async () => {
     compose: { exitCode: 1, stderr: SECRET },
     account: { exitCode: 1, stdout: SECRET, stderr: SECRET },
     daemon: { stdout: JSON.stringify({ proxies: { 'http-proxy': `http://deploy:${SECRET}@proxy.example.com` } }) },
-    listing: listed(ENV, line('-rw-r--r--', SECRET), line('drwxr-xr-x', 'data', SECRET)),
+    listing: listed(ENV, COMPOSE, HOOKS, line('-rw-r--r--', SECRET), line('drwxr-xr-x', 'data', SECRET)),
+    containers: { stdout: SECRET },
+    hooks: { exitCode: 1, stderr: SECRET },
+    composeFile: { stdout: SECRET },
   };
 
   expect(JSON.stringify(await check(planted))).not.toContain(SECRET);
   expect(JSON.stringify(await check({ ...planted, listing: { exitCode: 1, stderr: SECRET } }))).not.toContain(SECRET);
-});
-
-describe('parseListing', () => {
-  it('reads the mode and owner of each entry and skips every other line', () => {
-    const { stdout = '' } = listed(ENV, line('drwxr-xr-x', 'data', '1000'));
-
-    expect([...parseListing(`Welcome to the host\n${stdout}`, FOLDER)]).toEqual([
-      ['.', { mode: 'drwxr-xr-x', owner: 'deploy' }],
-      ['..', { mode: 'drwxr-xr-x', owner: 'root' }],
-      ['.env', { mode: '-rw-------', owner: 'deploy' }],
-      ['data', { mode: 'drwxr-xr-x', owner: '1000' }],
-    ]);
-  });
-
-  it('keeps the spaces of a name, a link count, a wide owner and an older date', () => {
-    const stdout = `-rw-r--r--    1 a-long-owner-name 1000 0 Apr 20  2025 ${FOLDER}/a  file \n`;
-
-    expect([...parseListing(stdout, FOLDER)]).toEqual([['a  file ', { mode: '-rw-r--r--', owner: 'a-long-owner-name' }]]);
-  });
-
-  it('reads a relative folder, and no entry of another one', () => {
-    const stdout = ['apps/orders', 'my/apps/orders'].map((folder) => `-rw-r--r--    ? 1000 1000 0 Dec 28 03:25 ${folder}/.env\n`);
-
-    expect(parseListing(stdout[0]!, 'apps/orders').has('.env')).toBe(true);
-    expect(parseListing(stdout[1]!, 'apps/orders').size).toBe(0);
-  });
 });

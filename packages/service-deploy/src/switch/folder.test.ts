@@ -56,14 +56,14 @@ function idsOf(host: FakeHost, slot: Slot): string[] {
 
 describe('readFolder on a folder a switch can start from', () => {
   it('finds no slot and no gap before the first deploy', async () => {
-    expect(await readHost()).toEqual({ slot: undefined, running: [], hooks: [], gaps: [] });
+    expect(await readHost()).toMatchObject({ slot: undefined, running: [], hooks: [], gaps: [] });
   });
 
   it.each(['a', 'b'] as const)('gives slot %s and the IDs of its running containers', async (slot) => {
     const host = createFakeHost({ files: { [CURRENT]: composeFile(slot) }, containers: pair(slot) });
     const reading = await read(host);
 
-    expect({ ...reading, running: [...reading.running].sort() }).toEqual({ slot, running: idsOf(host, slot), hooks: [], gaps: [] });
+    expect({ ...reading, running: [...reading.running].sort() }).toMatchObject({ slot, running: idsOf(host, slot), hooks: [], gaps: [] });
     expect(reading.running).toHaveLength(2);
   });
 
@@ -92,7 +92,33 @@ describe('readFolder on a folder a switch can start from', () => {
   });
 
   it('counts stopped containers without a compose.yaml as a first deploy', async () => {
-    expect(await readHost({ containers: pair('a', 'exited') })).toEqual({ slot: undefined, running: [], hooks: [], gaps: [] });
+    expect(await readHost({ containers: pair('a', 'exited') })).toMatchObject({ slot: undefined, running: [], hooks: [], gaps: [] });
+  });
+});
+
+describe('what the check step reports', () => {
+  it('has an ok line for the folder, its files and no unfinished deploy, and the listing', async () => {
+    const { findings, listing } = await readHost(IN_A);
+
+    expect(findings.map(({ name, status }) => `${name}: ${status}`)).toEqual([
+      'app-folder: ok',
+      'env-file: ok',
+      'compose-override: ok',
+      'unfinished-deploy: ok',
+    ]);
+    expect(listing?.has(CURRENT)).toBe(true);
+  });
+
+  it('has each gap in the place of its ok line', async () => {
+    const { findings, gaps } = await readHost({ ...IN_A, files: { ...IN_A.files, [NEXT]: composeFile('b') } });
+
+    expect(gaps.map(({ name }) => name)).toEqual(['unfinished-deploy']);
+    expect(findings.map(({ name, status }) => `${name}: ${status}`)).toEqual([
+      'app-folder: ok',
+      'env-file: ok',
+      'compose-override: ok',
+      'unfinished-deploy: gap',
+    ]);
   });
 });
 
@@ -299,7 +325,7 @@ describe('readFolder as a whole', () => {
     host.fail({ step: 'ps', answer: { exitCode: 1, stderr: `command [ssh] has exited with exit status 255 ${SECRET}\n` } });
     const { gaps, ...rest } = await read(host);
 
-    expect(rest).toEqual({ slot: undefined, running: [], hooks: [] });
+    expect(rest).toEqual({ slot: undefined, running: [], hooks: [], findings: gaps, listing: undefined });
     expect(gaps.map(({ name }) => name)).toEqual(['app-folder', 'containers']);
     for (const { detail, fix } of gaps) {
       expect(detail).toContain('the ssh connection to the host failed');
