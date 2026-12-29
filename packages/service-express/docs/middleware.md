@@ -74,6 +74,24 @@ the time the request reached the stack, and the terminal format draws it as
 the closing line goes through the logger pino-http built for it then, so
 neither of them carries `entryAt`.
 
+## Security headers
+
+helmet sets its default headers on every response, with one change that
+depends on how the client connected. The content security policy's
+`upgrade-insecure-requests` directive makes the browser rewrite the page's
+`http` requests to `https`. WebKit, the engine of Safari and of every iOS
+WebView, does that on `localhost` too. So over plain http a page would ask
+for its scripts and styles at an `https` address with nothing behind it, and
+render blank. A response to a plain http client leaves the directive out;
+every other directive and header stays as helmet sets it.
+
+A client counts as https when `req.secure` is true, or when the first
+`X-Forwarded-Proto` value, the one a TLS proxy in front of the service sets,
+is `https`. The header counts even without Express's `trust proxy`, because
+it decides only whether the response it asks for carries the directive.
+Every response names `X-Forwarded-Proto` in `Vary`, so a shared cache keeps
+the two policies apart and never hands the plain http one to an https client.
+
 ## The closing record
 
 The `serializers` option slims the closing record: `req` becomes
@@ -140,6 +158,17 @@ message `request errored` (with the logged 500 status as the control), that
 the closing record is `info`, `request completed`, with the status and
 `responseTime`, and that a 200's closing record holds exactly the keys it
 held before.
+
+For the security headers it reads the failure first: a plain http response's
+policy holds no `upgrade-insecure-requests`, and neither does one whose first
+`X-Forwarded-Proto` value is `http`. Then a TLS connection with no
+`X-Forwarded-Proto` (the request object's `secure` set to true, since
+supertest speaks plain http) keeps the directive, and so do
+`X-Forwarded-Proto: https`, `https, http` and `HTTPS , http`. Both kinds of
+response name `X-Forwarded-Proto` in `Vary`, and a plain http response holds
+every other directive of the https one, `default-src 'self'` as the control,
+and the same value for each of helmet's other headers.
+
 `tests/breadcrumb.integration.test.ts` reads the same through
 `scoped(inDomain(req.log, 'Users'), 'create')`, concurrent requests included,
 and that the closing `req` and `res` are exactly `{ method, url }` and

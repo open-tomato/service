@@ -90,7 +90,7 @@ returns the verified claims. Without `auth`, both are no-ops.
 
 | Piece | Behaviour |
 |---|---|
-| `helmet` | secure response headers |
+| `helmet` | secure response headers; on plain http the content security policy leaves out `upgrade-insecure-requests`, see [docs/middleware.md](docs/middleware.md#security-headers) |
 | CORS | denies cross-origin requests unless `cors.origins` lists them |
 | rate limit | 100 requests per 60 s by default; set `rateLimit` |
 | body parsing | JSON and URL-encoded, up to `1mb` by default; set `body.limit` |

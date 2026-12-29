@@ -1,6 +1,6 @@
 import type { ResolvedServiceConfig } from './schema.js';
 import type { Logger } from '@open-tomato/service';
-import type { Application, NextFunction, Request, Response } from 'express';
+import type { Application, NextFunction, Request, RequestHandler, Response } from 'express';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Logger as PinoLogger } from 'pino';
 
@@ -142,6 +142,54 @@ export function entryAt(req: Request, _res: Response, next: NextFunction): void 
 }
 
 /**
+ * Whether the client reached the service over https: directly (`req.secure`,
+ * which reads `X-Forwarded-Proto` only when Express's `trust proxy` is set), or
+ * through a proxy whose first `X-Forwarded-Proto` value, the one the client
+ * used, is `https`. The header counts without `trust proxy` because it decides
+ * one thing only, whether the response's policy carries
+ * `upgrade-insecure-requests`: a forged value changes the policy of the
+ * response it asks for, and {@link securityHeaders} names the header in `Vary`,
+ * so a shared cache does not hand that policy to other clients.
+ *
+ * @param req - The incoming request.
+ * @returns True when the client's connection was https.
+ */
+function reachedOverHttps(req: Request): boolean {
+  if (req.secure) return true;
+  const forwarded = req.headers['x-forwarded-proto'];
+  const header = Array.isArray(forwarded)
+    ? forwarded[0]
+    : forwarded;
+  return header?.split(',')[0]?.trim().toLowerCase() === 'https';
+}
+
+/**
+ * helmet's default headers, with one change for plain http: the content
+ * security policy leaves out `upgrade-insecure-requests`. That directive makes
+ * the browser rewrite the page's `http` requests to `https`, and WebKit does so
+ * on `localhost` too, so a page served over plain http would ask for its
+ * scripts and styles at an `https` address that does not answer, and render
+ * blank. A response to an https client keeps every default
+ * ({@link reachedOverHttps}). Every response names `X-Forwarded-Proto` in
+ * `Vary`, since its policy depends on that header.
+ *
+ * @returns The middleware that sets the headers.
+ */
+function securityHeaders(): RequestHandler {
+  const overHttps = helmet();
+  const overPlainHttp = helmet({
+    contentSecurityPolicy: { directives: { upgradeInsecureRequests: null } },
+  });
+  return (req, res, next) => {
+    res.vary('X-Forwarded-Proto');
+    const headers = reachedOverHttps(req)
+      ? overHttps
+      : overPlainHttp;
+    headers(req, res, next);
+  };
+}
+
+/**
  * Attaches the standard middleware stack to the given Express app.
  *
  * Applied in order:
@@ -163,7 +211,8 @@ export function entryAt(req: Request, _res: Response, next: NextFunction): void 
  * 2. {@link entryAt} — binds `entryAt` on `req.log`, straight after pino-http,
  *    so a record written through `req.log` carries it and pino-http's entry
  *    and closing lines do not
- * 3. `helmet` — sets secure HTTP headers
+ * 3. `helmet` — sets secure HTTP headers; on plain http its content security
+ *    policy leaves out `upgrade-insecure-requests` ({@link securityHeaders})
  * 4. `cors` — configures allowed origins from `config.cors`; denies all cross-origin when omitted
  * 5. `express.json` — parses JSON bodies up to `config.body.limit` (default `'1mb'`)
  * 6. `express.urlencoded` — parses URL-encoded bodies
@@ -203,7 +252,7 @@ export function applyMiddleware(
     customErrorMessage: () => 'request completed',
   }));
   app.use(entryAt);
-  app.use(helmet());
+  app.use(securityHeaders());
   app.use(cors(config.cors
     ? { origin: config.cors.origins }
     : { origin: false }));
