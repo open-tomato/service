@@ -43,7 +43,8 @@ calls share the one in flight. What it does depends on the state:
 | `running` | runs every `check` through one `createHealthCheck` runner, and answers with an entry whose check failed read as `error` |
 | `idle` after a failed start | retries `ensureStarted()`, at most once per cache window, then answers as below for the state it lands in |
 | `idle`, never started | answers `health()`: a lazy runtime stays lazy, and is ready before its first start |
-| `starting`, `stopping`, `stopped` | answers `health()` and runs no check |
+| `starting`, after a failed start | runs no check, and answers not ready, with an entry in `starting` read as `error` |
+| `starting` otherwise, `stopping`, `stopped` | answers `health()` and runs no check |
 
 The runner is built once, over the dependencies (kind `dependency`) and
 the clients (kind `client`), with the runtime's logger. It shares a run
@@ -55,7 +56,9 @@ down. `docs/health-check.md` has its rules.
 ### The start retry
 
 After a failed start, the dependency that failed reads `error` and the
-others were rolled back to `stopped`, so `ready` is false. A passing check
+others were rolled back to `stopped`. `checkHealth()` is not ready from
+then until a start succeeds, even when the one that failed has `required`
+set to `false`, since none of the others is running. A passing check
 never revives it: the poll calls `ensureStarted()` instead, at most once
 per `checkCacheMs` from the last retry. The first poll after the failure
 retries at once. When the start succeeds, the same poll runs the checks
@@ -63,10 +66,14 @@ and answers from them. When it fails, the failure is logged as any
 failed start is, and the poll answers not ready.
 
 The poll waits at most `checkTimeoutMs` for the retried start. A slower
-start keeps going, the poll answers from each entry's own status (the one
-still starting reads `starting`), and later polls see the runtime
-`starting` until the start settles. A poll whose retry succeeds then runs
-the checks, so it can take up to two timeouts.
+start keeps going, and later polls see the runtime `starting` until it
+settles. All of them answer not ready, and while a failed start is being
+retried, by a poll or by a request that calls `ensureStarted()`, an entry
+in `starting` reads `error`. Its own status stays `starting`, which is what
+`health()` reads. So a database that hangs instead of refusing the
+connection does not turn the service ready. A start that never settles is
+never retried, so give `onStart` a connect timeout of its own. A poll whose
+retry succeeds then runs the checks, so it can take up to two timeouts.
 
 Only a runtime that failed to start is retried. One that never started,
 or that started and was stopped, is left as it is.
@@ -137,6 +144,9 @@ fails at `checkTimeoutMs` with its signal aborted; clients count by
 `required`. Outside `running`, a lazy runtime is ready and neither starts
 nor checks; a stopping one runs no check and is not ready; a failed start
 is retried once per window and starts once the dependency is back;
-concurrent polls share one retry; a retry that outlasts the timeout is
-answered from own statuses and left running; and a stopped runtime is not
-restarted.
+concurrent polls share one retry; a retry that outlasts the timeout is left
+running and is not ready until it settles, whether a poll or a request
+began it, and when it hangs on a later dependency than the one that failed;
+a failed start of an optional dependency is not ready either; a slow first
+start, and one after a stop, stay ready, though an earlier start failed;
+and a stopped runtime is not restarted.

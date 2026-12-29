@@ -78,11 +78,20 @@ entry per window.
 A dependency in `error` has its `start()` called by the run, which makes it
 at most once per cache window. A passing check never revives it: its
 resource may not exist, so only a start that succeeds brings it back. When
-the start succeeds the same run checks it, within the same timeout. A start
-that outlasts the timeout is left running, and the entry reads its own
-status, typically `starting`, which is not retried. A successful retry logs
-`info` "dependency restarted by health check"; a failed one logs `debug`,
-since it repeats every window while the resource is down.
+the start succeeds the same run checks it, within the same timeout. A
+successful retry logs `info` "dependency restarted by health check"; a
+failed one logs `debug`, since it repeats every window while the resource
+is down.
+
+A start that outlasts the timeout is left running, and no later run starts
+it again. Until it settles, the entry reads `error` while its own status is
+`starting`: its last start failed, so a database that drops packets must
+not turn the service ready. Give `onStart` a connect timeout of its own,
+since a start that never settles is never retried. The runner knows only
+the retries it made itself. A start someone else calls, such as a restart
+through the control routes, reads its own `starting` and keeps the service
+ready, even when it follows a restart that failed. Once a run sees the
+dependency `running`, an older retry that still hangs is forgotten.
 
 Call `run()` only while the service runs. Before the first start a lazy
 service must stay lazy, and while it stops nothing should restart; in
@@ -132,5 +141,6 @@ status; which statuses are checked for each kind; a real `createHttpClient`
 held at `error` through half-open until its check passes; a marked
 dependency read by its own status while paused; the start retry once per
 window with a real `createDependency`, the check after a successful
-restart, a hanging restart bounded by the timeout, and a client never
-restarted; and the option checks.
+restart, a hanging restart bounded by the timeout and read as `error`, on a
+cached call too, until it settles or a run sees the dependency `running`, a
+start the runner did not make read as `starting`, and a client never restarted; and the option checks.

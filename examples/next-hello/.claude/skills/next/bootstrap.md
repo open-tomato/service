@@ -57,7 +57,9 @@ bun add @open-tomato/service @open-tomato/service-logger
 
 The core must be newer than 2.1.0, because the ready route calls
 `runtime.checkHealth()` and 2.1.0 does not have it. If the install gives
-2.1.0 or older, stop and tell the user before writing any file.
+2.1.0 or older, stop and tell the user before writing any file. 2.2.0 works,
+but its ready route answers 200 while the retry of a failed start hangs; a
+newer core answers 503.
 
 The API document needs `@asteasolutions/zod-to-openapi` and `swagger-ui-dist`.
 With Postgres, add `postgres` and `drizzle-orm`, and `drizzle-kit` as a dev
@@ -759,9 +761,8 @@ export const dynamic = 'force-dynamic';
  * the start turns it 503 until the database is back. Before the first start it
  * answers 200 and starts nothing, so a lazy start's first request gets through.
  *
- * After a failed start, eager or lazy, the poll tries the start again. A try
- * still running reads `starting`, which the core counts as ready, so a
- * database that hangs instead of refusing answers 200 until that try fails.
+ * After a failed start, eager or lazy, the poll tries the start again, and
+ * answers 503 until a try succeeds.
  *
  * @throws `ConfigError` naming the bad env keys, which Next.js answers with 500.
  */

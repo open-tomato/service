@@ -50,7 +50,9 @@ ready.
 `paused`, `degraded` and `starting` keep it ready: a pause is an operator's
 act through the control routes, and a half-open breaker reads `degraded`,
 so counting it would hold readiness off for good once traffic stops
-reaching the trial call.
+reaching the trial call. A caller that knows an entry in `starting` is the
+retry of a failed start passes it as `error`, as `checkHealth()` and the
+health runner do.
 
 ## Usage
 

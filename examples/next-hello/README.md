@@ -122,7 +122,8 @@ The recipe adds configuration in the order a reader needs it, smallest first.
 
 `onError`, `requestLog` and the identity detectors are in the core from
 version 2.1.0. The ready route's `runtime.checkHealth()` and a dependency's
-`check` need a core newer than 2.1.0.
+`check` need a core newer than 2.1.0. With 2.2.0 the ready route answers 200
+while the retry of a failed start hangs; a newer core answers 503.
 
 ## Run it
 
@@ -226,9 +227,8 @@ These are the rules the code follows. The Next.js skill carries them too.
   `/health/ready` does, at most once every five seconds, and so does a
   request to a route that awaits `ensureStarted()`, such as
   `/api/greetings`. A probe on `/health` alone never does, so point the load
-  balancer at `/health/ready`. A try still running reads `starting`, which
-  counts as ready. So a database that hangs instead of refusing the
-  connection answers 200 until that try fails.
+  balancer at `/health/ready`. It answers 503 until a try succeeds, also
+  while one hangs because the database never answers the connection.
 - **The quotes API is down.** The app stays ready, because the core does not
   count a client towards `ready` unless it is marked `required: true`.
 - **Vercel cuts a shutdown at 500 ms.** The Postgres stop gives its pool up

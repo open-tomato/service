@@ -431,12 +431,18 @@ describe('createHealthCheck — the start retry', () => {
     expect(db.status).toBe('running');
   });
 
-  it('gives a hanging restart the same timeout, and does not start it again while it is starting', async () => {
+  it('gives a hanging restart the same timeout, does not start it again, and reads it as error until it settles', async () => {
     const { logger } = recordingLogger();
     const db = fake('db', { status: 'error' });
+    let finish!: () => void;
     const start = vi.fn(() => {
       db.status = 'starting';
-      return new Promise<void>(() => undefined);
+      return new Promise<void>((resolve) => {
+        finish = () => {
+          db.status = 'running';
+          resolve();
+        };
+      });
     });
     db.start = start;
     const runner = createHealthCheck([{ kind: 'dependency', target: db }], { logger, timeoutMs: 50, cacheMs: 0 });
@@ -444,10 +450,81 @@ describe('createHealthCheck — the start retry', () => {
     const run = runner.run();
     await advance(50);
     expect(await isSettled(run)).toBe(true);
-    await runner.run();
-
+    expect((await run)[0]?.status).toBe('error');
+    expect((await runner.run())[0]?.status).toBe('error');
+    expect(db.status).toBe('starting');
     expect(start).toHaveBeenCalledTimes(1);
-    expect((await run)[0]?.status).toBe('starting');
+
+    finish();
+    await flush();
+    expect((await runner.run())[0]?.status).toBe('running');
+  });
+
+  it('reads a hanging restart as error on a cached call too', async () => {
+    const { logger } = recordingLogger();
+    const db = fake('db', { status: 'error' });
+    db.start = () => {
+      db.status = 'starting';
+      return new Promise<void>(() => undefined);
+    };
+    const runner = createHealthCheck([{ kind: 'dependency', target: db }], { logger, timeoutMs: 50, cacheMs: 1_000 });
+    const run = runner.run();
+    await advance(50);
+    await run;
+
+    expect((await runner.run())[0]?.status).toBe('error');
+  });
+
+  it('forgets a restart that failed late, so a later planned start reads starting', async () => {
+    const { logger } = recordingLogger();
+    const db = fake('db', { status: 'error' });
+    let fail!: () => void;
+    db.start = () => {
+      db.status = 'starting';
+      return new Promise<void>((_resolve, reject) => {
+        fail = () => {
+          db.status = 'error';
+          reject(FAULT);
+        };
+      });
+    };
+    const runner = createHealthCheck([{ kind: 'dependency', target: db }], { logger, timeoutMs: 50, cacheMs: 0 });
+    const run = runner.run();
+    await advance(50);
+    await run;
+    fail();
+    await flush();
+
+    db.status = 'starting';
+
+    expect((await runner.run())[0]?.status).toBe('starting');
+  });
+
+  it('forgets a hung restart once it sees the dependency running, so a later planned start reads starting', async () => {
+    const { logger } = recordingLogger();
+    const db = fake('db', { status: 'error' });
+    db.start = () => {
+      db.status = 'starting';
+      return new Promise<void>(() => undefined);
+    };
+    const runner = createHealthCheck([{ kind: 'dependency', target: db }], { logger, timeoutMs: 50, cacheMs: 0 });
+    const run = runner.run();
+    await advance(50);
+    expect((await run)[0]?.status).toBe('error');
+
+    db.status = 'running';
+    expect((await runner.run())[0]?.status).toBe('running');
+    db.status = 'starting';
+
+    expect((await runner.run())[0]?.status).toBe('starting');
+  });
+
+  it('reads a start the runner did not retry by its own status', async () => {
+    const { logger } = recordingLogger();
+
+    const entries = await createHealthCheck([{ kind: 'dependency', target: fake('db', { status: 'starting' }) }], { logger }).run();
+
+    expect(entries[0]?.status).toBe('starting');
   });
 
   it('never restarts a client in error', async () => {
