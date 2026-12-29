@@ -2,6 +2,7 @@ import type { MCPContext } from './types.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ErrorFormatter, ErrorsConfig, IdentityConfig, TypedClient } from '@open-tomato/service';
 import type { LoggerOptions } from '@open-tomato/service-logger';
+import type { IncomingMessage } from 'node:http';
 
 import { ErrorsConfigSchema } from '@open-tomato/service';
 import { z } from 'zod';
@@ -53,6 +54,8 @@ export const MCPErrorsConfigSchema: z.ZodObject<{
  * - `health.checkCacheMs` — milliseconds a ready run is shared with later polls; 0 or more, defaults to `5000`
  * - `logger` — optional `LoggerOptions` forwarded to `@open-tomato/service-logger`; sensible defaults applied when omitted
  * - `errors` — optional {@link MCPErrorsConfigSchema}: `onError` and `format` as functions, `throwOnError` absent or `false`
+ * - `authorize` — optional check asked on every HTTP request; anything but a function is refused with
+ *   `authorize must be a function`, and it is left absent when not given
  */
 export const MCPConfigSchema: z.ZodObject<{
   serviceId: z.ZodString;
@@ -75,6 +78,10 @@ export const MCPConfigSchema: z.ZodObject<{
   }, z.core.$strip>>;
   logger: z.ZodOptional<z.ZodCustom<LoggerOptions, LoggerOptions>>;
   errors: z.ZodOptional<typeof MCPErrorsConfigSchema>;
+  authorize: z.ZodOptional<z.ZodCustom<
+    (req: IncomingMessage) => boolean | Promise<boolean>,
+    (req: IncomingMessage) => boolean | Promise<boolean>
+  >>;
 }, z.core.$strip> = z.object({
   serviceId: z.string().min(1),
   clients: z.array(z.custom<TypedClient<unknown>>()).default([]),
@@ -103,4 +110,8 @@ export const MCPConfigSchema: z.ZodObject<{
   }).prefault({}),
   logger: z.custom<LoggerOptions>().optional(),
   errors: MCPErrorsConfigSchema.optional(),
+  authorize: z.custom<(req: IncomingMessage) => boolean | Promise<boolean>>(
+    (value) => typeof value === 'function',
+    { error: 'authorize must be a function' },
+  ).optional(),
 });
