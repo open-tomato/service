@@ -213,8 +213,7 @@ describe('the step list', () => {
   it('can be extended by a step, which gets the runner and the source and can fail the deploy', async () => {
     const fake = fakeWorld({});
     const source = sourceOf();
-    // The set of names is closed until the package has a fifth step.
-    const extra = stub('switch' as StepName, 'failed');
+    const extra = stub('switch', 'failed');
     const record = await deploy({ run: fake.run, now: () => STARTED, steps: [...DEPLOY_STEPS, extra], ...source });
 
     expect(extra.run.mock.calls).toEqual([[fake.run, source]]);

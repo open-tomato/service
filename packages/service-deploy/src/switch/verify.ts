@@ -69,6 +69,17 @@ const NAME = 'verify';
 /** The services a version has to run. */
 const ROLES = ['serve', 'mcp'] as const;
 
+/**
+ * Names the instances a version has to run.
+ *
+ * @param appId - The app's ID.
+ * @param suffix - The end of the names, from the stage phase.
+ * @returns The names, such as `orders-serve-k3f9a2`, `serve` first.
+ */
+export function instancesOf(appId: string, suffix: string): readonly string[] {
+  return ROLES.map((role) => `${appId}-${role}-${suffix}`);
+}
+
 function folderOf({ root, appId }: FolderInput): string {
   return `${root}/${appId}`;
 }

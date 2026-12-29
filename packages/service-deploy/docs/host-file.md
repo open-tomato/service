@@ -72,6 +72,7 @@ that line and no other. It gives `undefined` when the line has another form, sin
 the file was then not written by a deploy, or was edited. The host's answer is
 checked like input: the tag and the app ID fit the patterns of `src/input.ts`, the
 slot is `a` or `b`, and the deploy ID is the app's ID with a date and a time.
+`isDeployOf` is that last check alone, which the `switch` step makes of its own ID.
 
 It does not know which app was asked for. Whether the header names that one is for
 the caller to compare.

@@ -8,11 +8,11 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { dockerCommand, gitCommand, QUICK_TIMEOUT_MS, sshCommand, sshConfigCommand } from '../commands.js';
-import { appRepo, fillTemplate } from '../host-file.js';
 import { baseImage } from '../input.js';
 
 import { askRegistry, readRegistry } from './registry.js';
 import { ask, cutShort, gap, ok, unanswered, unreachable, warning } from './reply.js';
+import { readTemplate } from './template.js';
 
 /** The part of the checked input this machine and the remotes are checked against. */
 export type LocalInput = Pick<DeployInput, 'appId' | 'tag' | 'repoUrl' | 'sshHost' | 'registry'>;
@@ -21,12 +21,6 @@ type Env = InputSource['env'];
 
 /** `git ls-remote --exit-code` ends with this when the remote answered and holds no such ref. */
 const NO_SUCH_REF = 2;
-
-/** `git rev-parse --verify --quiet` ends with this when the repo holds no such ref. */
-const NO_REF_HERE = 1;
-
-/** The Compose template in the app's folder. */
-const TEMPLATE = 'deploy/compose.yaml';
 
 /** One line of what the host prints for `dockerConfigKeys`. */
 const KEY_NAME = /^"(.*)"\s*:$/;
@@ -86,41 +80,6 @@ function checkTag(reply: Reply, { tag, repoUrl }: LocalInput, env: Env): Finding
     `the tag ${tag} could not be checked: ${reason ?? 'the app\'s remote gave no answer, or asks for a login git has not stored'}`,
     `run "git ls-remote ${repoUrl}" on this machine and repair what it reports: it has to answer without a prompt`,
   );
-}
-
-function checkTemplate(tagHere: Reply, template: Reply, input: LocalInput): Finding {
-  const name = 'compose-template';
-  const { appId, tag } = input;
-  if (tagHere.result.exitCode === NO_REF_HERE) {
-    return gap(name, `the tag ${tag} is not in this clone of the app's repo`, 'run "git fetch --tags" in the app\'s folder, then check again');
-  }
-
-  const reason = cutShort(tagHere, 'git')
-    ?? (tagHere.result.exitCode === 0
-      ? cutShort(template, 'git')
-      : 'git could not read a repo in this folder');
-  if (reason) {
-    return gap(
-      name,
-      `${TEMPLATE} of the tag ${tag} could not be read: ${reason}`,
-      'run the check in the app\'s folder, inside a clone of its repo that git on this machine can read',
-    );
-  }
-  if (template.result.exitCode !== 0) {
-    return gap(
-      name,
-      `git finds no ${TEMPLATE} in the tag ${tag}`,
-      `add ${TEMPLATE} to the app's folder, and deploy a tag that holds it`,
-    );
-  }
-
-  // Only whether it can be filled counts here, so the values that differ from one deploy to the next are made up.
-  const filled = fillTemplate(template.result.stdout, {
-    app: appId, tag, slot: 'a', deploy: `${appId}-20000101-000000`, suffix: 'aaaaaa', repo: appRepo(input),
-  });
-  return filled.ok
-    ? ok(name, `the tag ${tag} holds a ${TEMPLATE} that can be filled in`)
-    : gap(name, filled.problem.detail, filled.problem.fix);
 }
 
 function checkRepoAccess(reply: Reply, env: Env): Finding {
@@ -315,13 +274,12 @@ export async function checkLocal(run: Runner, input: LocalInput, env: Env): Prom
   const lookup = ['ls-remote', '--exit-code', '--tags', '--', repoUrl, ref];
   const quick = { timeoutMs: QUICK_TIMEOUT_MS };
 
-  const [buildx, git, onRemote, anonymous, tagHere, template, manifest, hostKeys, trackedFiles, login] = await Promise.all([
+  const [buildx, git, onRemote, anonymous, template, manifest, hostKeys, trackedFiles, login] = await Promise.all([
     ask(run, dockerCommand(['buildx', 'version'], quick)),
     ask(run, gitCommand(['--version'])),
     ask(run, gitCommand(lookup, { login: { repoUrl, env } })),
     ask(run, gitCommand([...withoutLogin(repoUrl), ...lookup])),
-    ask(run, gitCommand(['rev-parse', '--verify', '--quiet', ref])),
-    ask(run, gitCommand(['show', `${ref}:./${TEMPLATE}`])),
+    readTemplate(run, input),
     askRegistry(run, baseImage(input)),
     ask(run, sshCommand(sshHost, 'dockerConfigKeys')),
     checkTrackedFiles(run, input),
@@ -332,7 +290,7 @@ export async function checkLocal(run: Runner, input: LocalInput, env: Env): Prom
     checkBuildx(buildx),
     checkGit(git),
     checkTag(onRemote, input, env),
-    checkTemplate(tagHere, template, input),
+    template.finding,
     checkRepoAccess(anonymous, env),
     checkRegistryAccess(manifest, input),
     login,

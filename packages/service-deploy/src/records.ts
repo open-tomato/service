@@ -1,5 +1,5 @@
 /** The name of a deploy step. */
-export type StepName = 'check' | 'build-base' | 'build' | 'publish';
+export type StepName = 'check' | 'build-base' | 'build' | 'publish' | 'switch';
 
 /** One thing a step looked at, and what it found. */
 export interface Finding {

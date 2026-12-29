@@ -50,27 +50,6 @@ apart: `repo-access` says there was no answer without a login, and its fix
 covers both. `tag-on-remote` does the same for a remote that gave no answer and
 one that refused the login.
 
-## Reading the template
-
-The switch fills in `deploy/compose.yaml` as it is at the tag, which can differ from
-the file in the folder. So the check reads it from the tag too, and a template that
-the switch would refuse stops a deploy before the builds.
-
-`git show` ends with 128 for a tag that is not in the clone and for a file that is not
-in the tag, and its text follows the operator's language. `git rev-parse` ends with 1
-for a missing tag alone, so it tells the two apart. Both run at once.
-
-| Gap | Fix |
-|---|---|
-| the tag is not in this clone | `git fetch --tags` |
-| the tag holds no such file | add it, and deploy a tag that holds it |
-| `fillTemplate` refuses it | the fix that `host-file` gives |
-| git could not read the repo, or did not end by itself | run the check inside a clone |
-
-The path starts at the folder the check runs in, so an app in a subfolder of its repo
-has its template in that subfolder. The template is filled with a made-up slot, deploy
-ID and suffix, and the result is thrown away.
-
 ## Reading the registry's answer
 
 The registry accepts this machine when the command succeeds, or when it does not
@@ -108,10 +87,6 @@ the line it is printed on.
 
 ## Weaker than they look
 
-- `compose-template` reads the tag of this clone. A tag that was moved on the remote
-  and not fetched again gives the older file, while the build takes the newer one.
-- Docker Compose does not read the template here. One that is no valid Compose file
-  passes when its name, blanks and labels are right.
 - A stored login is not an accepted one. `registry-access` shows that the
   registry lets this machine read, which some registries allow without a login,
   and not that it may push. Nothing asks the registry about the host's login.

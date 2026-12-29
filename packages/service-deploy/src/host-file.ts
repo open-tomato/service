@@ -157,6 +157,17 @@ export function fillTemplate(template: string, values: TemplateValues): Template
 }
 
 /**
+ * Tells whether `deploy` is an ID that `deployId` can give a deploy of `app`.
+ *
+ * @param deploy - The ID to check. It is not checked that the time exists.
+ * @param app - The app's ID, used as given.
+ * @returns Whether it is the app's ID with a date and a time, and nothing more.
+ */
+export function isDeployOf(deploy: string, app: string): boolean {
+  return deploy.startsWith(app) && DEPLOY_TIME.test(deploy.slice(app.length));
+}
+
+/**
  * Reads what a file on the host says about the version it starts.
  *
  * @param text - The text of the file. Only its first line is read.
@@ -168,8 +179,7 @@ export function readHeader(text: string): HostFileHeader | undefined {
   const [, app = '', tag = '', slot, deploy = ''] = HEADER.exec(firstLine) ?? [];
   const fits = APP_ID_PATTERN.test(app)
     && TAG_PATTERN.test(tag)
-    && deploy.startsWith(app)
-    && DEPLOY_TIME.test(deploy.slice(app.length));
+    && isDeployOf(deploy, app);
   return fits
     ? { app, tag, slot: slot as Slot, deploy }
     : undefined;

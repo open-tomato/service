@@ -33,7 +33,8 @@ export interface MainDependencies {
 /** What the command ends with. */
 const EXIT = { done: 0, failed: 1, usage: 2 } as const;
 
-type CommandName = StepName | 'deploy';
+/** The step `switch` is not part of a deploy yet, so it has no command. */
+type CommandName = Exclude<StepName, 'switch'> | 'deploy';
 
 /** How each command is used. */
 const COMMANDS: Readonly<Record<CommandName, { readonly takesTag: boolean; readonly about: string }>> = {
