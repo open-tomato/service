@@ -1,8 +1,8 @@
 # steps/switch
 
-The fifth step. It puts the new version in place of the running one, and stops the old
-one only when the new one is healthy. It is not in `DEPLOY_STEPS` yet, and the command
-does not know it.
+The fifth step and the last of a deploy. It puts the new version in place of the running
+one, and stops the old one only when the new one is healthy. `service-deploy switch <tag>`
+runs it alone, for a tag whose image is in the registry.
 
 `switchVersion(run, source, context)` takes the runner, what `validateInput` reads, and a
 `StepContext`. The input is checked as strictly as in `check`, before any command, so the

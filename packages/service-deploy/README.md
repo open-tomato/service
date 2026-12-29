@@ -13,10 +13,10 @@ no dependencies.
 bun add -d @open-tomato/service-deploy
 ```
 
-> **Status: in development.** `deploy` runs the four steps `check`,
-> `build-base`, `build` and `publish`, and ends once both images are pushed.
-> It starts no container yet. The fifth step, `switch`, and `deploy:rollback`
-> are not shipped.
+> **Status: in development.** `deploy` runs the five steps `check`,
+> `build-base`, `build`, `publish` and `switch`, and ends once the new version
+> serves and the old one is stopped. The switch has only been run against a
+> fake host so far. `deploy:rollback` is not shipped.
 
 ## The app's package.json
 
@@ -130,7 +130,7 @@ work: a stored login can have expired, and the files are only checked to exist.
 
 ## Without a registry
 
-`check` and `publish` need the registry, and `deploy` stops at `check` when the
+`check`, `publish` and `switch` need the registry, and `deploy` stops at `check` when the
 registry cannot be asked, since that is a gap. Without one, run the two steps
 that build, alone. The host builds both images and keeps them in its own Docker
 store, under the same names the registry would give them:
@@ -178,8 +178,9 @@ has no part in this fallback.
 - A build cache size limit in `/etc/docker/daemon.json`, which is a warning
   only.
 
-The command never writes the host's `.env`, nor the compose files. The operator
-creates them, and `check` names each one that is missing.
+The command never writes the host's `.env` nor its `compose.override.yaml`. The
+operator creates both, and `check` names each one that is missing. `switch`
+writes the other compose files.
 
 ## Requirements
 

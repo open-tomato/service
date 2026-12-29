@@ -1,4 +1,4 @@
-import type { DeployStep } from './deploy.js';
+import type { DeployOptions, DeployStep } from './deploy.js';
 import type { InputSource } from './input.js';
 import type { Finding, StepName, StepRecord } from './records.js';
 import type { Runner } from './runner.js';
@@ -28,13 +28,18 @@ export interface MainDependencies {
   readonly stderr?: Output;
   /** Tells when a deploy starts. */
   readonly now?: () => Date;
+  /** Waits for this many milliseconds. */
+  readonly wait?: DeployOptions['wait'];
+  /** Where the end of the instance names comes from. */
+  readonly random?: DeployOptions['random'];
+  /** Who deploys. Defaults to the login name of this machine's user, or `unknown`. */
+  readonly actor?: DeployOptions['actor'];
 }
 
 /** What the command ends with. */
 const EXIT = { done: 0, failed: 1, usage: 2 } as const;
 
-/** The step `switch` is not part of a deploy yet, so it has no command. */
-type CommandName = Exclude<StepName, 'switch'> | 'deploy';
+type CommandName = StepName | 'deploy';
 
 /** How each command is used. */
 const COMMANDS: Readonly<Record<CommandName, { readonly takesTag: boolean; readonly about: string }>> = {
@@ -42,7 +47,8 @@ const COMMANDS: Readonly<Record<CommandName, { readonly takesTag: boolean; reado
   'build-base': { takesTag: false, about: 'build the base image on the host, unless the registry holds it' },
   'build': { takesTag: true, about: 'build the app\'s image on the host, from its repo at the tag' },
   'publish': { takesTag: true, about: 'push both images from the host to the registry' },
-  'deploy': { takesTag: true, about: 'run the four above in order, up to the first that fails' },
+  'switch': { takesTag: true, about: 'start the new version beside the running one, and stop that one once the new is healthy' },
+  'deploy': { takesTag: true, about: 'run the five above in order, up to the first that fails' },
 };
 
 /** A value, or what is wrong, in lines that are safe to print. */
@@ -86,7 +92,6 @@ function help(): string {
     '  --help, -h     print this and do nothing',
     '',
     'It exits with 0 when done, 1 when a step failed and 2 when no step could start.',
-    'No command starts a container.',
     '',
   ].join('\n');
 }
@@ -167,8 +172,8 @@ function recordText(record: StepRecord): string {
 function printing({ name, run: runStep }: DeployStep, stdout: Output): DeployStep {
   return {
     name,
-    run: async (run, source) => {
-      const record = await runStep(run, source);
+    run: async (run, source, context) => {
+      const record = await runStep(run, source, context);
       stdout.write(recordText(record));
       return record;
     },
@@ -180,7 +185,7 @@ function printing({ name, run: runStep }: DeployStep, stdout: Output): DeploySte
  *
  * @param argv - The arguments after the program and the script.
  * @param dependencies - What to use in place of this process's own folder,
- * environment, outputs, clock and programs.
+ * environment, outputs, clock, programs, randomness and user.
  * @returns The exit code: 0 when the command is done or printed its help, 1
  * when a step failed, and 2 when none could start, for wrong usage or a
  * `package.json` that cannot be read.
@@ -198,6 +203,9 @@ export async function main(argv: readonly string[], dependencies: MainDependenci
     stderr = process.stderr,
     run = createRunner({ stdout, stderr }),
     now = () => new Date(),
+    wait,
+    random,
+    actor,
   } = dependencies;
   const stop = (problem: string): number => {
     stderr.write(`service-deploy: ${problem}\n`);
@@ -218,9 +226,9 @@ export async function main(argv: readonly string[], dependencies: MainDependenci
   const steps = DEPLOY_STEPS
     .filter(({ name }) => command === 'deploy' || name === command)
     .map((step) => printing(step, stdout));
-  const record = await deploy({ run, now, steps, tag, manifest: manifest.value, env });
+  const record = await deploy({ run, now, wait, random, actor, steps, tag, manifest: manifest.value, env });
 
-  // A step on its own is no deploy, so it has no ID to print.
+  // A step on its own is no deploy, so its ID is not printed.
   if (command === 'deploy') stdout.write(`deploy ${record.id}: ${record.status}\n`);
   if (record.status === 'done') return EXIT.done;
 

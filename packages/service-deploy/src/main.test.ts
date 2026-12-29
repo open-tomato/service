@@ -1,4 +1,5 @@
 import type { CommandResult } from './runner.js';
+import type { FakeHost } from '../tests/fake-host.js';
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,8 +7,10 @@ import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { createFakeHost, FAKE_FOLDER, FAKE_SSH_HOST, healthySlots } from '../tests/fake-host.js';
 import { createFakeRunner } from '../tests/fake-runner.js';
 
+import { sshFolderCommand } from './commands.js';
 import { BASE_VERSION } from './input.js';
 import { main } from './main.js';
 
@@ -17,7 +20,6 @@ const REGISTRY = 'registry.example.com:5000';
 const SECRET = 'fake-token-abcd';
 const BASE = `${REGISTRY}/open-tomato/service-base:${BASE_VERSION}`;
 const IMAGE = `${REGISTRY}/open-tomato/orders:${TAG}`;
-const FOLDER = '/srv/apps/orders';
 const ID = 'orders-20261116-143552';
 const MANIFEST = JSON.stringify({ name: '@acme/orders', repository: 'https://git.example.com/acme/orders-app.git' });
 
@@ -31,6 +33,8 @@ interface World {
   readonly appBuild?: Answer;
   readonly push?: Answer;
   readonly daemon?: Answer;
+  /** The pull of the app's image on the host. */
+  readonly pull?: Answer;
 }
 
 const FAILED: Answer = { exitCode: 1, stderr: 'something else\n' };
@@ -38,12 +42,8 @@ const FOUND: Answer = { stdout: `${'a'.repeat(40)}\trefs/tags/${TAG}\n` };
 const UNKNOWN: Answer = { exitCode: 1, stderr: `no such manifest: ${BASE}\n` };
 const HELD: Answer = { stdout: '{}\n' };
 
-const LISTING = [
-  ['drwxr-xr-x', '.'],
-  ['-rw-------', '.env'],
-  ['-rw-r--r--', 'compose.override.yaml'],
-  ['drwxr-xr-x', 'data'],
-].map(([mode, name]) => `${mode}    ? 1000     1000         4096 Dec 28 03:25 ${FOLDER}/${name}`);
+/** The line of the pull on the host. */
+const PULL = sshFolderCommand(FAKE_SSH_HOST, FAKE_FOLDER, 'pull');
 
 let scratch: string;
 let app: string;
@@ -64,7 +64,7 @@ beforeAll(() => {
 
 afterAll(() => rmSync(scratch, { recursive: true }));
 
-function fakeWorld({ tag = FOUND, manifest = UNKNOWN, baseBuild = {}, appBuild = {}, push = {}, daemon = { stdout: '{}' } }: World) {
+function fakeWorld({ tag = FOUND, manifest = UNKNOWN, baseBuild = {}, appBuild = {}, push = {}, daemon = { stdout: '{}' }, pull = {} }: World, host: FakeHost) {
   return createFakeRunner([
     { when: /^docker buildx build .*:images\/service-base$/, answer: baseBuild },
     { when: 'docker buildx build', answer: appBuild },
@@ -76,14 +76,15 @@ function fakeWorld({ tag = FOUND, manifest = UNKNOWN, baseBuild = {}, appBuild =
     { when: 'git --version' },
     { when: 'git rev-parse' },
     { when: 'git show', answer: { stdout: TEMPLATE } },
-    { when: 'docker ps' },
     { when: /^git .*ls-remote /, answer: tag },
     { when: /^git .* grep /, answer: { exitCode: 1 } },
     { when: /^ssh -G /, answer: { stdout: 'hostname host.example.com\n' } },
     { when: /^ssh .* grep -o /, answer: { stdout: `"auths":\n"${REGISTRY}":\n"auth":\n` } },
     { when: /^ssh .* cat \/etc\/docker\/daemon\.json$/, answer: daemon },
-    { when: /^ssh / },
-    { when: 'sftp', answer: { stdout: `sftp> ls -lan ${FOLDER}\n${LISTING.join('\n')}\n` } },
+    { when: /^ssh .* docker compose version$/ },
+    { when: /^ssh .* getent passwd 1000$/ },
+    { when: [PULL.program, ...PULL.args].join(' '), answer: pull },
+    ...host.script,
   ]);
 }
 
@@ -102,13 +103,14 @@ function createSink() {
 
 /** Runs the command in `cwd`, over a fake machine, host and registry. */
 async function run(argv: readonly string[], world: World = {}, cwd = app, stdout = createSink()) {
-  const fake = fakeWorld(world);
+  const host = createFakeHost();
+  const fake = fakeWorld(world, host);
   const stderr = createSink();
   const exitCode = await main(argv, {
     run: fake.run,
     cwd,
     env: {
-      DEPLOY_SSH_HOST: 'deploy-host',
+      DEPLOY_SSH_HOST: FAKE_SSH_HOST,
       DEPLOY_REGISTRY: REGISTRY,
       DEPLOY_ROOT: '/srv/apps',
       DEPLOY_PROXY_NETWORK: 'proxy-net',
@@ -118,9 +120,12 @@ async function run(argv: readonly string[], world: World = {}, cwd = app, stdout
     stdout,
     stderr,
     now: () => new Date('2026-11-16T14:35:52.900Z'),
+    wait: host.wait,
+    random: () => 0,
+    actor: 'casey',
   });
-  expect(fake.unscripted).toEqual([]);
-  return { exitCode, stdout: stdout.read(), stderr: stderr.read(), calls: fake.calls };
+  expect([...fake.unscripted, ...host.unscripted]).toEqual([]);
+  return { exitCode, stdout: stdout.read(), stderr: stderr.read(), calls: fake.calls, host };
 }
 
 /** The lines that open a record or name the deploy: those with no indent. */
@@ -134,6 +139,7 @@ describe('a command that ends well', () => {
     ['build-base', [], [`build-base done: built service-base ${BASE_VERSION} on the host, since the registry does not hold it yet`]],
     ['build', [TAG], [`build done: built orders at ${TAG} on the host`]],
     ['publish', [TAG], [`publish done: pushed service-base ${BASE_VERSION} and orders ${TAG}`]],
+    ['switch', [TAG], [`switch done: orders ${TAG} serves from slot a`]],
   ])('%s prints its one record and exits 0', async (command, rest, expected) => {
     const { exitCode, stdout, stderr } = await run([command, ...rest]);
     expect(headings(stdout)).toEqual(expected);
@@ -141,18 +147,39 @@ describe('a command that ends well', () => {
     expect(exitCode).toBe(0);
   });
 
-  it('deploy prints the four records and then its ID, and exits 0', async () => {
+  it('deploy prints the five records and then its ID, and exits 0', async () => {
     const { exitCode, stdout, stderr } = await run(['deploy', TAG]);
     expect(headings(stdout).map((line) => line.split(': ')[0])).toEqual([
       'check done',
       'build-base done',
       'build done',
       'publish done',
+      'switch done',
       `deploy ${ID}`,
     ]);
     expect(stdout.endsWith(`\ndeploy ${ID}: done\n`)).toBe(true);
     expect(stderr).toBe('');
     expect(exitCode).toBe(0);
+  });
+
+  it.each(['switch', 'deploy'])('%s starts the containers, and passes on the actor, the waiting and the randomness', async (command) => {
+    const { host, stdout } = await run([command, TAG]);
+    expect(healthySlots(host.containers())).toEqual(['a']);
+    expect(JSON.parse(host.files.get(`deploy-logs/${ID}.json`) ?? 'null')).toMatchObject({
+      deploy: ID,
+      actor: 'casey',
+      instances: ['orders-serve-aaaaaa', 'orders-mcp-aaaaaa'],
+    });
+    // The fake host's own clock moved, so no time was slept.
+    expect(host.now()).toBeGreaterThan(0);
+    expect(stdout).toMatch(/\n {2}ok {7}stage: [^\n]+\n {2}ok {7}verify: [^\n]+\n {2}ok {7}cut-over: [^\n]+\n {2}ok {7}drain: [^\n]+\n {2}image /);
+  });
+
+  it('switch alone builds and pushes nothing, and prints no deploy ID', async () => {
+    const { calls, stdout } = await run(['switch', TAG]);
+    const lines = calls.map(({ program, args }) => [program, ...args].join(' '));
+    expect(lines.filter((line) => /^docker (?:buildx|push)|ls-remote/.test(line))).toEqual([]);
+    expect(stdout).not.toContain(ID);
   });
 
   it('check finds the build cache size in the daemon config of the host', async () => {
@@ -190,6 +217,7 @@ describe('a step that fails', () => {
     ['build-base', [], { baseBuild: FAILED }, `service-base could not be built from its release tag @open-tomato/service-base@${BASE_VERSION}: the build failed`],
     ['build', [TAG], { appBuild: FAILED }, `orders could not be built at ${TAG}: the build failed`],
     ['publish', [TAG], { push: FAILED }, `${BASE} could not be pushed: the push failed`],
+    ['switch', [TAG], { pull: FAILED }, `orders could not be switched to ${TAG}: the images of the new version could not be pulled: it ended with exit code 1; compose.next.yaml was removed again`],
   ])('%s prints its record, names itself on stderr and exits 1', async (command, rest, world, summary) => {
     const { exitCode, stdout, stderr } = await run([command, ...rest], world);
     expect(headings(stdout)).toEqual([`${command} failed: ${summary}`]);
@@ -203,6 +231,7 @@ describe('a step that fails', () => {
     ['build-base', { baseBuild: FAILED }, ['check done', 'build-base failed']],
     ['build', { appBuild: FAILED }, ['check done', 'build-base done', 'build failed']],
     ['publish', { push: FAILED }, ['check done', 'build-base done', 'build done', 'publish failed']],
+    ['switch', { pull: FAILED }, ['check done', 'build-base done', 'build done', 'publish done', 'switch failed']],
   ])('%s ends a deploy, which names it on stderr, prints its ID and exits 1', async (step, world, expected) => {
     const { exitCode, stdout, stderr } = await run(['deploy', TAG], world);
     expect(headings(stdout).map((line) => line.split(': ')[0])).toEqual([...expected, `deploy ${ID}`]);
@@ -231,12 +260,13 @@ describe('a deploy in progress', () => {
       seen.push(headings(stdout.read()).map((line) => line.split(': ')[0] ?? ''));
       return {};
     };
-    await run(['deploy', TAG], { baseBuild: look, appBuild: look, push: look }, app, stdout);
+    await run(['deploy', TAG], { baseBuild: look, appBuild: look, push: look, pull: look }, app, stdout);
     expect(seen).toEqual([
       ['check done'],
       ['check done', 'build-base done'],
       ['check done', 'build-base done', 'build done'],
       ['check done', 'build-base done', 'build done'],
+      ['check done', 'build-base done', 'build done', 'publish done'],
     ]);
   });
 });
@@ -250,6 +280,7 @@ describe('wrong usage', () => {
     ['check without a tag', ['check'], 'check needs a tag'],
     ['build without a tag', ['build'], 'build needs a tag'],
     ['publish without a tag', ['publish'], 'publish needs a tag'],
+    ['switch without a tag', ['switch'], 'switch needs a tag'],
     ['deploy without a tag', ['deploy'], 'deploy needs a tag'],
     ['an argument after the tag', ['deploy', TAG, 'v1.5.0'], 'deploy takes one tag and nothing else'],
     ['a tag for build-base', ['build-base', TAG], 'build-base takes no argument'],
@@ -282,11 +313,20 @@ describe('the help', () => {
       '  build-base',
       '  build <tag>',
       '  publish <tag>',
+      '  switch <tag>',
       '  deploy <tag>',
     ]);
     expect(stderr).toBe('');
     expect(calls).toEqual([]);
     expect(exitCode).toBe(0);
+  });
+
+  it('names the five steps, and no longer says that none starts a container', async () => {
+    const { stdout } = await run(['--help']);
+    expect(stdout).toContain('\n  deploy <tag>   run the five above in order, up to the first that fails\n');
+    expect(stdout).toMatch(/\n {2}switch <tag> {3}start the new version[^\n]+\n/);
+    expect(stdout).not.toContain('No command starts a container');
+    expect(stdout.endsWith('2 when no step could start.\n')).toBe(true);
   });
 });
 
