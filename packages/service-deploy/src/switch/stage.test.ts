@@ -353,7 +353,7 @@ describe('stage, when the start command fails', () => {
   it('goes on when a container is there whose labels cannot be read', async () => {
     const host = runningHost();
     host.fail({ step: 'up', answer: FAILS });
-    host.fail({ step: 'ps', answer: { exitCode: 0, stdout: `${'c3'.repeat(32)}|running||||${DEPLOY}\n` } });
+    host.fail({ step: 'ps', answer: { exitCode: 0, stdout: `${'c3'.repeat(32)}|running|orders||||${DEPLOY}\n` } });
 
     expect(await runStage(host)).toMatchObject({ ok: true, finding: { status: 'warning' } });
     expect(host.files.has(NEXT)).toBe(true);

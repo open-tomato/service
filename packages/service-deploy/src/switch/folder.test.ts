@@ -265,7 +265,7 @@ describe('the containers', () => {
   it.each([
     ['not reached', NO_CONNECTION, 'ssh connection'],
     ['refused', REFUSED, 'refused'],
-    ['unusable', { exitCode: 0, stdout: `${SECRET}|running|serve|a||\n` }, 'label'],
+    ['unusable', { exitCode: 0, stdout: `${SECRET}|running|orders|serve|a||\n` }, 'label'],
   ])('are a gap when the list is %s, and none counts as running', async (_, answer, detail) => {
     const host = createFakeHost(IN_A);
     host.fail({ step: 'ps', answer });

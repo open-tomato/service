@@ -51,7 +51,7 @@ const HOOKS = line('drwxr-xr-x', 'hooks');
 function container(slot: 'a' | 'b', state = 'running'): string {
   return `${(slot === 'a'
     ? '1'
-    : '2').repeat(64)}|${state}|serve|${slot}|orders-serve-abc123|orders-20261115-090000\n`;
+    : '2').repeat(64)}|${state}|orders|serve|${slot}|orders-serve-abc123|orders-20261115-090000\n`;
 }
 
 /** A host that runs slot a and has nothing left over. */

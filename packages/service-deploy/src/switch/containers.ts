@@ -4,6 +4,7 @@ import type { Runner } from '../runner.js';
 
 import { ask, unanswered } from '../checks/reply.js';
 import { dockerCommand, QUICK_TIMEOUT_MS } from '../commands.js';
+import { APP_ID_PATTERN } from '../input.js';
 
 /** The time limit of {@link stopContainers}: 120 seconds. */
 export const STOP_TIMEOUT_MS = 120_000;
@@ -25,6 +26,8 @@ export interface ListedContainer {
   /** The whole ID, 64 characters long. */
   readonly id: string;
   readonly state: ContainerState;
+  /** The app its label names: Compose takes it from the host's `.env`, so it can be another than the deploy's. */
+  readonly app: string;
   /** The service it runs, such as `serve`. */
   readonly role: string;
   readonly slot: Slot;
@@ -56,7 +59,7 @@ const SEPARATOR = '|';
 const LIST_FORMAT = [
   '{{.ID}}',
   '{{.State}}',
-  ...['role', 'slot', 'instance', 'deploy'].map((name) => `{{.Label "open-tomato.${name}"}}`),
+  ...['app', 'role', 'slot', 'instance', 'deploy'].map((name) => `{{.Label "open-tomato.${name}"}}`),
 ].join(SEPARATOR);
 const INSPECT_FORMAT = [
   '{{.ID}}',
@@ -111,16 +114,17 @@ function readLines<Entry>(stdout: string, read: (fields: readonly string[]) => E
 }
 
 function readListed(fields: readonly string[]): ListedContainer | undefined {
-  const [id = '', status = '', role = '', slot = '', instance = '', deploy = ''] = fields;
+  const [id = '', status = '', app = '', role = '', slot = '', instance = '', deploy = ''] = fields;
   const state = oneOf(STATES, status);
-  const fits = fields.length === 6
+  const fits = fields.length === 7
     && CONTAINER_ID.test(id)
+    && APP_ID_PATTERN.test(app)
     && ROLE.test(role)
     && SLOT.test(slot)
     && INSTANCE.test(instance)
     && DEPLOY.test(deploy);
   return fits && state
-    ? { id, state, role, slot: slot as Slot, instance, deploy }
+    ? { id, state, app, role, slot: slot as Slot, instance, deploy }
     : undefined;
 }
 

@@ -40,6 +40,9 @@ container could hide a slot that runs.
 
 - An ID is 64 hexadecimal digits.
 - A state and a health are ones that Docker has.
+- An app has the form of an `APP_ID`. It is the one the container's label names. In
+  a list by deploy it can be another app than the deploy's, since Compose fills that
+  label from the host's `.env`; `src/switch/verify.ts` compares the two.
 - A role and an instance name are lowercase letters, digits and `-`. The instance
   name ends up in the name of a log file, so it can be no path.
 - A slot is `a` or `b`, and a deploy ID ends in a date and a time.

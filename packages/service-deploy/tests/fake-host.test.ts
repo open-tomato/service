@@ -238,8 +238,8 @@ describe('starting a slot', () => {
     const answer = await listContainers(host.run, FAKE_SSH_HOST, { deploy: DEPLOY });
     expect(answer).toMatchObject({ ok: true });
     expect(answer.ok && answer.value).toEqual(expect.arrayContaining([
-      { id: one(host, 'serve').id, state: 'running', role: 'serve', slot: 'b', instance: 'orders-serve-k3f9a2', deploy: DEPLOY },
-      { id: one(host, 'mcp').id, state: 'running', role: 'mcp', slot: 'b', instance: 'orders-mcp-k3f9a2', deploy: DEPLOY },
+      { id: one(host, 'serve').id, state: 'running', app: 'orders', role: 'serve', slot: 'b', instance: 'orders-serve-k3f9a2', deploy: DEPLOY },
+      { id: one(host, 'mcp').id, state: 'running', app: 'orders', role: 'mcp', slot: 'b', instance: 'orders-mcp-k3f9a2', deploy: DEPLOY },
     ]));
     expect(answer.ok && answer.value).toHaveLength(2);
     expect(new Set(ids(host.containers())).size).toBe(4);

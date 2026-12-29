@@ -49,8 +49,8 @@ function docker(answer: Answer = {}): Fake {
 }
 
 /** One line of the listing; a value left out is one a deploy writes. */
-function row({ id = SERVE, state = 'running', role = 'serve', slot = 'a', instance = 'orders-serve-k3f9a2', deploy = DEPLOY } = {}) {
-  return `${[id, state, role, slot, instance, deploy].join('|')}\n`;
+function row({ id = SERVE, state = 'running', app = 'orders', role = 'serve', slot = 'a', instance = 'orders-serve-k3f9a2', deploy = DEPLOY } = {}) {
+  return `${[id, state, app, role, slot, instance, deploy].join('|')}\n`;
 }
 
 function list(stdout: string) {
@@ -102,7 +102,7 @@ describe('listContainers', () => {
         '--filter',
         filter,
         '--format',
-        '{{.ID}}|{{.State}}|{{.Label "open-tomato.role"}}|{{.Label "open-tomato.slot"}}|{{.Label "open-tomato.instance"}}|{{.Label "open-tomato.deploy"}}',
+        '{{.ID}}|{{.State}}|{{.Label "open-tomato.app"}}|{{.Label "open-tomato.role"}}|{{.Label "open-tomato.slot"}}|{{.Label "open-tomato.instance"}}|{{.Label "open-tomato.deploy"}}',
       ],
       timeoutMs: QUICK_TIMEOUT_MS,
     });
@@ -114,8 +114,8 @@ describe('listContainers', () => {
     expect(await list(stdout)).toEqual({
       ok: true,
       value: [
-        { id: SERVE, state: 'running', role: 'serve', slot: 'a', instance: 'orders-serve-k3f9a2', deploy: DEPLOY },
-        { id: MCP, state: 'created', role: 'mcp', slot: 'b', instance: 'orders-mcp-k3f9a2', deploy: DEPLOY },
+        { id: SERVE, state: 'running', app: 'orders', role: 'serve', slot: 'a', instance: 'orders-serve-k3f9a2', deploy: DEPLOY },
+        { id: MCP, state: 'created', app: 'orders', role: 'mcp', slot: 'b', instance: 'orders-mcp-k3f9a2', deploy: DEPLOY },
       ],
     });
   });
@@ -134,6 +134,8 @@ describe('listContainers', () => {
     ['an ID that reads as an option', { id: '--volumes' }],
     ['no ID', { id: '' }],
     ['an unknown state', { state: SECRET }],
+    ['no app', { app: '' }],
+    ['an app in capitals', { app: 'Orders' }],
     ['no role', { role: '' }],
     ['a role with a space', { role: 'serve now' }],
     ['a role in capitals', { role: 'Serve' }],
@@ -153,6 +155,11 @@ describe('listContainers', () => {
       kind: 'unusable',
       reason: 'a container on the host has an ID, a state or an open-tomato label that no deploy gives it',
     });
+  });
+
+  it('gives the app a container of the deploy names, also when it is another one', async () => {
+    const answer = await listContainers(docker({ stdout: row({ app: 'other' }) }).run, HOST, { deploy: DEPLOY });
+    expect(answer).toMatchObject({ ok: true, value: [{ app: 'other' }] });
   });
 
   it('takes the longest instance name an app can have', async () => {
