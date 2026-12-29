@@ -212,6 +212,16 @@ string are refused with the message, that an accepted function is kept as the
 same one and that the key is absent when it is not given;
 `tests/types.test.ts` checks that `MCPConfig` takes a sync and an async check
 over `IncomingMessage` and refuses one that answers a string in its type.
+`tests/createMCP.authorize.integration.test.ts` starts real servers on ports
+the system picks. It checks that the SDK's client connects and lists tools
+with the credential and is refused with `401` without it, before `setup`
+runs; that an open session's id with no credential gets `401`; that the
+`HEALTH_PORT` routes answer `200` without asking the check; that a check
+that throws leaves one record holding the error's name, not its message or
+the header, and a server that still serves; and that with the option unset
+an `initialize` opens a session, a `GET` with no session id gets `400` and
+an unknown id gets `404`. Asking the check after the session table has had
+the request fails every case but the unset one.
 `tests/createMCP.ports.integration.test.ts` catches the logger where
 `createMCP` builds it, holds both ports with real sockets, and checks the
 fallback, the strict rejection, and the message of
@@ -235,7 +245,9 @@ setting `destination` beside `channels` fails the other three.
 `tests/stdio-logs.integration.test.ts` spawns `tests/fixtures/stdio-server.ts`
 under `MCP_TRANSPORT=stdio` and `LOG_LEVEL=debug`, and checks that stdout
 carries only JSON-RPC messages while the `debug` and `info` tool lines reach
-stderr.
+stderr. The fixture's `authorize` writes a marker to stderr and answers
+`false`, and the test checks that the tool call is answered all the same and
+that the marker never appears.
 
 ## Usage
 
