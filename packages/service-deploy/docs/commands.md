@@ -59,8 +59,10 @@ With a host, `dockerCommand` sets `DOCKER_HOST` and removes `DOCKER_CONTEXT`
 and `BUILDX_BUILDER`, so the operator's own choice of context or builder does
 not apply to the deploy. Without a host, this machine's Docker settings hold.
 
-`GIT_AUTH_TOKEN` is removed from every command. Only a `docker` command given
-`gitAuthToken` carries it, in its environment and never in an argument.
+`GIT_AUTH_TOKEN` is removed from every command. Only two kinds carry it, and
+never in an argument: a `docker` command given `gitAuthToken`, which carries
+the token in its environment, and a `git` command given a `login`, which
+carries it there as base64 in a header setting. See git's login below.
 
 ## git's login
 
