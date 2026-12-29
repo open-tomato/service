@@ -43,7 +43,7 @@ function captureLogger(): Captured {
   };
 }
 
-function buildApp(logger: Logger, config: Partial<ResolvedServiceConfig> = {}): express.Application {
+function buildApp(logger: Logger, config: Partial<ResolvedServiceConfig> = {}): express.Express {
   const app = express();
   applyMiddleware(app, { serviceId: SERVICE_ID, ...config } as ResolvedServiceConfig, logger);
   app.get('/', (req, res) => {
@@ -423,5 +423,100 @@ describe('applyMiddleware — closing record of a failed request', () => {
     expect(Object.keys(completed ?? {}).sort()).toEqual(
       ['level', 'msg', 'req', 'res', 'responseTime', 'service', 'time', 'traceId'],
     );
+  });
+});
+
+const UPGRADE = 'upgrade-insecure-requests';
+/** helmet's headers besides the content security policy, the same on http and https. */
+const OTHER_HELMET_HEADERS = [
+  'cross-origin-opener-policy',
+  'cross-origin-resource-policy',
+  'origin-agent-cluster',
+  'referrer-policy',
+  'strict-transport-security',
+  'x-content-type-options',
+  'x-dns-prefetch-control',
+  'x-download-options',
+  'x-frame-options',
+  'x-permitted-cross-domain-policies',
+  'x-xss-protection',
+];
+
+function directivesOf(response: request.Response): string[] {
+  return response.get('content-security-policy')
+    ?.split(';')
+    .map((directive) => directive.trim())
+    .filter((directive) => directive.length > 0) ?? [];
+}
+
+describe('applyMiddleware — upgrade-insecure-requests', () => {
+  let captured: Captured;
+
+  beforeEach(() => {
+    captured = captureLogger();
+  });
+
+  it('leaves upgrade-insecure-requests out of the policy of a plain http response', async () => {
+    const response = await request(buildApp(captured.logger)).get('/');
+
+    expect(directivesOf(response)).not.toContain(UPGRADE);
+  });
+
+  it('keeps upgrade-insecure-requests on a TLS connection with no X-Forwarded-Proto', async () => {
+    const app = buildApp(captured.logger);
+    // supertest speaks plain http, so the request object is told its connection was TLS.
+    Object.defineProperty(app.request, 'secure', { configurable: true, get: () => true });
+
+    const response = await request(app).get('/');
+
+    expect(directivesOf(response)).toContain(UPGRADE);
+  });
+
+  it('keeps upgrade-insecure-requests when X-Forwarded-Proto says https', async () => {
+    const response = await request(buildApp(captured.logger)).get('/')
+      .set('x-forwarded-proto', 'https');
+
+    expect(directivesOf(response)).toContain(UPGRADE);
+  });
+
+  it('reads the first X-Forwarded-Proto value, the one the client used', async () => {
+    const app = buildApp(captured.logger);
+
+    const outerHttps = await request(app).get('/')
+      .set('x-forwarded-proto', 'https, http');
+    const outerHttp = await request(app).get('/')
+      .set('x-forwarded-proto', 'http, https');
+    const spacedUpperCase = await request(app).get('/')
+      .set('x-forwarded-proto', 'HTTPS , http');
+
+    expect(directivesOf(outerHttps)).toContain(UPGRADE);
+    expect(directivesOf(outerHttp)).not.toContain(UPGRADE);
+    expect(directivesOf(spacedUpperCase)).toContain(UPGRADE);
+  });
+
+  it('names X-Forwarded-Proto in Vary, so a shared cache keeps the two policies apart', async () => {
+    const app = buildApp(captured.logger);
+
+    const plain = await request(app).get('/');
+    const https = await request(app).get('/')
+      .set('x-forwarded-proto', 'https');
+
+    expect(plain.get('vary')).toMatch(/\bX-Forwarded-Proto\b/i);
+    expect(https.get('vary')).toMatch(/\bX-Forwarded-Proto\b/i);
+  });
+
+  it('gives plain http every other directive and helmet header of an https response', async () => {
+    const app = buildApp(captured.logger);
+
+    const plain = await request(app).get('/');
+    const https = await request(app).get('/')
+      .set('x-forwarded-proto', 'https');
+
+    expect(directivesOf(https)).toContain('default-src \'self\'');
+    expect(directivesOf(plain)).toEqual(directivesOf(https).filter((directive) => directive !== UPGRADE));
+    for (const header of OTHER_HELMET_HEADERS) {
+      expect(plain.get(header), header).toBeDefined();
+      expect(plain.get(header), header).toBe(https.get(header));
+    }
   });
 });
