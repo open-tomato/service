@@ -182,6 +182,11 @@ function runChild(trigger: string, stop = '') {
 
 describe('registerShutdown — exit codes', () => {
   const CRASH = 'throw new TypeError(\'boom\');';
+  /** A `stop()` body that holds the drain open for 100 ms and crashes 50 ms into it. */
+  const CRASH_DURING_STOP = `
+    setTimeout(() => { ${CRASH} }, 50);
+    await new Promise(resolve => setTimeout(resolve, 100));
+  `;
 
   it('logs an uncaught exception with the error itself and exits 1 after the drain', () => {
     const { status, records } = runChild(CRASH);
@@ -212,5 +217,53 @@ describe('registerShutdown — exit codes', () => {
     // A null signal: the handler exited, the signal's default action did not kill it.
     expect(signal).toBeNull();
     expect(status).toBe(0);
+  });
+
+  it.each(['SIGTERM', 'SIGINT'])('exits 1 when an exception lands during the drain of a %s', (name) => {
+    const { status, signal, records } = runChild(`process.kill(process.pid, '${name}');`, CRASH_DURING_STOP);
+
+    const errors = records.filter(record => record.level === 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.message).toBe('uncaught exception — shutting down');
+    expect(errors[0]?.err).toMatchObject({ isError: true, name: 'TypeError', message: 'boom' });
+    // The signal started the one shutdown, and the exception started no second one.
+    const initiated = records.filter(record => record.message === 'shutdown initiated');
+    expect(initiated).toHaveLength(1);
+    expect(initiated[0]?.signal).toBe(name);
+    // The exception cut nothing short: the drain ran to its end before the exit.
+    expect(records.at(-1)).toMatchObject({ message: 'dependency stopped', dep: 'dep-1' });
+    expect(signal).toBeNull();
+    expect(status).toBe(1);
+  });
+
+  it('exits 1 when the exception lands in the last tick of the last stop()', () => {
+    // A nextTick callback runs once the promise queue is empty, so after the shutdown has moved on.
+    const { status, records } = runChild(
+      'process.kill(process.pid, \'SIGTERM\');',
+      `process.nextTick(() => { ${CRASH} });`,
+    );
+
+    const errors = records.filter(record => record.level === 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.err).toMatchObject({ isError: true, name: 'TypeError', message: 'boom' });
+    expect(records.filter(record => record.message === 'dependency stopped')).toHaveLength(1);
+    expect(status).toBe(1);
+  });
+
+  it.each(['SIGTERM', 'SIGINT'])('still exits 1 when a %s arrives during the drain of a crash', (name) => {
+    // The second listener records the arrival, which the shutdown's own handler does not log.
+    const { status, signal, records } = runChild(CRASH, `
+      process.once('${name}', () => logger.info('signal arrived'));
+      process.kill(process.pid, '${name}');
+      await new Promise(resolve => setTimeout(resolve, 50));
+    `);
+
+    expect(records.filter(record => record.message === 'signal arrived')).toHaveLength(1);
+    const initiated = records.filter(record => record.message === 'shutdown initiated');
+    expect(initiated).toHaveLength(1);
+    expect(initiated[0]?.signal).toBe('uncaughtException');
+    expect(records.at(-1)).toMatchObject({ message: 'dependency stopped', dep: 'dep-1' });
+    expect(signal).toBeNull();
+    expect(status).toBe(1);
   });
 });
