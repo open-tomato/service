@@ -5,6 +5,11 @@
  * and runs `npm publish` on the tarball. A prerelease publishes under the
  * `next` dist-tag.
  *
+ * A package under `images/` ships as a container image, never to npm: the
+ * run prints one line saying so and exits 0 before it packs anything. The
+ * skip sits here because `rafa release publish` runs this script for every
+ * tagged package, and prints "Published" for a skipped one too.
+ *
  * `rafa release publish` runs it in each package's folder as
  * `release.publishCommand`: `bun ../../scripts/publish-package.ts`. Extra
  * arguments pass through to `npm publish`, such as `--dry-run`.
@@ -15,11 +20,14 @@
  * already on its way, so that answer exits 0.
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
-import { distTag, packPackage, readLegalFiles, readWorkspaceVersions, tarballProblems } from './pack';
+import { distTag, packPackage, readLegalFiles, readWorkspaceVersions, REPO_ROOT, tarballProblems } from './pack';
+
+/** The folder whose packages ship as container images and never to npm. */
+const IMAGES_DIR = join(REPO_ROOT, 'images');
 
 /**
  * The `npm publish` command for a packed tarball.
@@ -62,6 +70,11 @@ async function runPassingStderr(command: readonly string[]): Promise<{ exitCode:
 }
 
 if (import.meta.main) {
+  if (dirname(process.cwd()) === IMAGES_DIR) {
+    const { name, version } = JSON.parse(readFileSync('package.json', 'utf8')) as { name: string; version: string };
+    console.log(`${name}@${version}: skipped, an image package is not published to npm`);
+    process.exit(0);
+  }
   const outDir = mkdtempSync(join(tmpdir(), 'publish-'));
   try {
     const versions = readWorkspaceVersions();

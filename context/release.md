@@ -1,7 +1,8 @@
 # Release
 
-Each public package versions on its own and publishes to npmjs under the
-`@open-tomato` scope.
+Each public package under `packages/` versions on its own and publishes to
+npmjs under the `@open-tomato` scope. A package under `images/` is an image
+package: it is versioned and tagged the same way, and never published to npm.
 
 ## Release lines
 
@@ -47,6 +48,10 @@ Each public package versions on its own and publishes to npmjs under the
    the package as the pack check does, refuses a tarball the check
    rejects, and runs `npm publish` on the tarball. npm trusted publishing
    signs in from the workflow and adds provenance, so no token is stored.
+   For an image package the script packs and uploads nothing: it prints
+   `<name>@<version>: skipped, an image package is not published to npm`
+   and exits 0. rafa prints "Published" for it all the same, so the skip
+   line is what to read, never that word.
 
 Settle and tag therefore never run as one `&&` chain: the line settle
 prints decides whether the tag comes next.
