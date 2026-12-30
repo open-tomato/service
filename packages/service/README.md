@@ -157,7 +157,8 @@ console.log(await runtime.stop()); // { stopped: ['inventory', 'cache'], failed:
 - **One start.** `ensureStarted()` starts once: calls made during a start
   share it, and a call once running resolves at once. If a dependency
   fails, the ones already started are stopped in reverse, the call rejects
-  with that error, and the next call tries again.
+  with that error, and the next call tries again. A dependency you restarted
+  in between with `restartDependency` counts as started.
 - **A stop that always finishes.** `stop()` never rejects. Each
   dependency gets `stopTimeoutMs` (10 000 by default); one that fails or
   outlasts it is reported, and the rest still stop.

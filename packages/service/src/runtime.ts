@@ -81,6 +81,7 @@ export interface Runtime<D extends DependencyRecord, C extends DependencyRecord>
    * made while a start is in progress share it, and a call once running
    * resolves at once. When one fails, those already started are stopped in
    * reverse, the call rejects with that error, and the next call tries again.
+   * A dependency that a control restart brought up meanwhile counts as started.
    *
    * @throws The failing dependency's error; or an `Error` while stopping.
    */
@@ -184,11 +185,17 @@ async function stopEach(entries: readonly Dependency[], timeoutMs: number, logge
 /**
  * Starts `entries` in order. When one fails, stops those already started,
  * in reverse, and rethrows; the failed one keeps its own `error` status.
+ * One for which `isStarted` holds counts as started without a `start()`.
  */
-async function startAll(entries: readonly Dependency[], timeoutMs: number, logger: Logger): Promise<void> {
+async function startAll(entries: readonly Dependency[], isStarted: (entry: Dependency) => boolean, timeoutMs: number, logger: Logger): Promise<void> {
   const started: Dependency[] = [];
 
   for (const entry of entries) {
+    if (isStarted(entry)) {
+      started.push(entry);
+      logger.info({ dependency: entry.name }, 'dependency already running');
+      continue;
+    }
     try {
       await entry.start();
     } catch (err) {
@@ -312,6 +319,9 @@ export function createRuntime<
     ...Object.values(clients).map((target) => ({ kind: 'client' as const, target })),
   ], { timeoutMs: timing.timeoutMs, cacheMs: timing.cacheMs, logger });
 
+  // A client reads `running` before any start, so that status says nothing about whether it was started.
+  const runningBeforeStart: ReadonlySet<Dependency> = new Set(entries.filter(({ status }) => status === 'running'));
+
   let state: RuntimeState = 'idle';
   let starting: Promise<void> | null = null;
   let stopping: Promise<StopResult> | null = null;
@@ -319,10 +329,15 @@ export function createRuntime<
   let startFailed = false;
   let lastStartRetryAt: number | undefined;
 
+  /** Whether `entry` was started outside the runtime, as by a control restart after a failed start. */
+  function isStarted(entry: Dependency): boolean {
+    return entry.status === 'running' && !runningBeforeStart.has(entry);
+  }
+
   async function begin(): Promise<void> {
     state = 'starting';
     try {
-      await startAll(entries, stopTimeoutMs, logger);
+      await startAll(entries, isStarted, stopTimeoutMs, logger);
       state = 'running';
       startFailed = false;
     } catch (err) {

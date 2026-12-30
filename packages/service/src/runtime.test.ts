@@ -3,6 +3,7 @@ import type { Dependency, DependencyStatus, TypedDependency } from './types.js';
 
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
+import { resetClient, restartDependency } from './control.js';
 import { createDependency } from './dependency.js';
 import { createHttpClient } from './http-client.js';
 import { createConsoleLogger } from './logger.js';
@@ -189,6 +190,138 @@ describe('createRuntime — ensureStarted', () => {
     await expect(runtime.ensureStarted()).rejects.toThrow(/stopping/);
     gate.resolve();
     await stopping;
+  });
+});
+
+describe('createRuntime — a dependency restarted while the runtime is not running', () => {
+  /** A runtime whose `db` fails to start until `up` is called; `cache` starts after it. */
+  function withDatabaseDown(cache: { onStart?: () => void } = {}) {
+    const log: string[] = [];
+    let isUp = false;
+    const db = tracked('db', log, {
+      onStart() {
+        if (!isUp) throw new Error('db is down');
+      },
+    });
+    const runtime = createRuntime({
+      serviceId: 'orders',
+      logger: silent,
+      dependencies: { db, cache: tracked('cache', log, cache) },
+      health: { checkCacheMs: 0 },
+    });
+    return { log, runtime, up: () => { isUp = true; } };
+  }
+
+  it('starts the rest after a failed start, and leaves the restarted one running', async () => {
+    const { log, runtime, up } = withDatabaseDown();
+    await expect(runtime.ensureStarted()).rejects.toThrow('db is down');
+    up();
+    await restartDependency(runtime, 'db');
+    log.length = 0;
+
+    await runtime.ensureStarted();
+
+    expect(log).toEqual(['start cache']);
+    expect(runtime.state).toBe('running');
+  });
+
+  it('turns ready on the next health poll', async () => {
+    const { runtime, up } = withDatabaseDown();
+    await expect(runtime.ensureStarted()).rejects.toThrow('db is down');
+    up();
+    await restartDependency(runtime, 'db');
+
+    expect(await runtime.checkHealth()).toEqual({ status: 'ok', ready: true, dependencies: { db: 'running', cache: 'running' } });
+  });
+
+  it('starts the rest when the restart came before any start', async () => {
+    const { log, runtime, up } = withDatabaseDown();
+    up();
+    await restartDependency(runtime, 'db');
+
+    await runtime.ensureStarted();
+
+    expect(log).toEqual(['start db', 'start cache']);
+    expect(runtime.state).toBe('running');
+  });
+
+  it('stops the restarted one too when a later one fails, and starts it again on the next try', async () => {
+    let cacheFails = true;
+    const { log, runtime, up } = withDatabaseDown({
+      onStart() {
+        if (cacheFails) throw new Error('cache is down');
+      },
+    });
+    up();
+    await restartDependency(runtime, 'db');
+    log.length = 0;
+
+    await expect(runtime.ensureStarted()).rejects.toThrow('cache is down');
+    expect(log).toEqual(['start cache', 'stop db']);
+
+    cacheFails = false;
+    await runtime.ensureStarted();
+    expect(log).toEqual(['start cache', 'stop db', 'start db', 'start cache']);
+  });
+
+  it('starts the rest when the restart came after a stop', async () => {
+    const { log, runtime, up } = withDatabaseDown();
+    up();
+    await runtime.ensureStarted();
+    await runtime.stop();
+    await restartDependency(runtime, 'db');
+    log.length = 0;
+
+    await runtime.ensureStarted();
+
+    expect(log).toEqual(['start cache']);
+    expect(runtime.state).toBe('running');
+  });
+
+  it('starts after a client was reset between a failed start and the next', async () => {
+    let isUp = false;
+    const db = tracked('db', [], {
+      onStart() {
+        if (!isUp) throw new Error('db is down');
+      },
+    });
+    const inventory = createHttpClient({ stock: async (): Promise<number> => 3 }, { name: 'inventory' });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db }, clients: { inventory } });
+    await expect(runtime.ensureStarted()).rejects.toThrow('db is down');
+    isUp = true;
+    await resetClient(runtime, 'inventory');
+
+    await runtime.ensureStarted();
+
+    expect(runtime.state).toBe('running');
+    expect(inventory.status).toBe('running');
+  });
+
+  it('stops the restarted one with the others', async () => {
+    const { runtime, up } = withDatabaseDown();
+    up();
+    await restartDependency(runtime, 'db');
+    await runtime.ensureStarted();
+
+    expect(await runtime.stop()).toEqual({ stopped: ['cache', 'db'], failed: [], timedOut: [] });
+  });
+
+  it('still starts an entry that read running before any start, as a client does', async () => {
+    const start = vi.fn(async () => undefined);
+    const inventory: Dependency = { name: 'inventory', status: 'running', start, stop: async () => undefined };
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, clients: { inventory } });
+
+    await runtime.ensureStarted();
+
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('still refuses a dependency that was started before the runtime was made', async () => {
+    const db = tracked('db', []);
+    await db.start();
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db } });
+
+    await expect(runtime.ensureStarted()).rejects.toThrow('already running');
   });
 });
 
