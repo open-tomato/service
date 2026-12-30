@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.3 — 2026-12-30, A dependency restarted after a failed start no longer blocks the runtime; A service stopped after a failed start stays stopped; A stop no longer waits forever on a start that hangs
+<!-- rafa:fragments fix-161-restart-before-start fix-stop-cancels-start-retry fix-stop-limits-start-wait -->
+
+- runtime: a dependency restarted with `restartDependency` while the runtime is not running counts as started, so the next `ensureStarted()`, or the readiness poll after a failed start, starts the rest and the service turns ready. Every later start failed with "Cannot start a dependency that is already running" before, and the service stayed unready with its database back (#161)
+- runtime: `stop()` after a failed start now moves the runtime to `stopped`, so a later readiness poll no longer retries the start and brings the service back up. It also stops a dependency restarted with `restartDependency` since that start. The runtime stayed `idle` before, and the next poll opened its connections again. `ensureStarted()` still starts a stopped runtime
+- runtime: `stop()` waits at most `stopTimeoutMs` for a dependency's `start()` that hangs, then stops what had started and reports the hanging one in `timedOut`. It waited without a limit before, so a connection that hung during the start blocked the shutdown. The `ensureStarted()` calls that waited reject, a connection that opens later is closed at once, and a new `ensureStarted()` rejects until the hanging `start()` settles
+
 ## 2.3.2 — 2026-12-30, Log filters stack across copies of the core; The core's error classes keep their names in a minified bundle
 <!-- rafa:fragments fix-log-filter-across-core-copies fix-error-names-in-bundles -->
 
