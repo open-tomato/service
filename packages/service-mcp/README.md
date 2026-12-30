@@ -55,6 +55,99 @@ the session, so the server's logger writes to stderr with nothing set, the
 config overrides that pick: `logger: { destination: 'stdout' }` puts the logs
 back on stdout, which is only safe over HTTP. See [Logging](#logging).
 
+## Who may call the server
+
+Over HTTP, a server without `authorize` serves every caller that reaches its
+port. `authorize` is a check on each request: only an answer of exactly
+`true` lets the request reach a session. The first example takes an API key
+from the environment and compares it in constant time. It refuses every
+request while the key is unset or empty, so a header such as
+`Bearer undefined` never passes:
+
+```ts
+import { createHash, timingSafeEqual } from 'node:crypto';
+
+import { createMCP } from '@open-tomato/service-mcp';
+
+const API_KEY = process.env['API_KEY'] ?? '';
+
+// Hashing both sides gives equal lengths, which timingSafeEqual requires.
+const digest = (text: string): Buffer => createHash('sha256').update(text)
+  .digest();
+
+createMCP({
+  serviceId: 'notes',
+  authorize(req) {
+    if (API_KEY === '') return false;
+    const header = req.headers.authorization ?? '';
+    return timingSafeEqual(digest(header), digest(`Bearer ${API_KEY}`));
+  },
+  setup() {
+    // register the tools here
+  },
+});
+```
+
+The second accepts that key, or a token the app minted at its own login:
+
+```ts
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+
+import { createMCP } from '@open-tomato/service-mcp';
+
+const API_KEY = process.env['API_KEY'] ?? '';
+
+const digest = (text: string): Buffer => createHash('sha256').update(text)
+  .digest();
+
+// Tokens the app minted, each with its expiry in milliseconds.
+const minted = new Map<string, number>();
+
+export function mintToken(): string {
+  const token = randomBytes(32).toString('base64url');
+  minted.set(token, Date.now() + 60 * 60 * 1000);
+  return token;
+}
+
+function isMinted(token: string): boolean {
+  const expires = minted.get(token);
+  return expires !== undefined && expires > Date.now();
+}
+
+createMCP({
+  serviceId: 'notes',
+  authorize(req) {
+    const header = req.headers.authorization ?? '';
+    if (!header.startsWith('Bearer ')) return false;
+    const token = header.slice('Bearer '.length);
+    if (API_KEY !== '' && timingSafeEqual(digest(token), digest(API_KEY))) return true;
+    return isMinted(token);
+  },
+  setup() {
+    // register the tools here
+  },
+});
+```
+
+The check is asked on every HTTP request, whatever its method or path. A
+request that carries an open session's id is asked too, before the session
+table sees it. Anything but `true` is refused the same way: `401`, with
+`WWW-Authenticate: Bearer` and the body `{"error":"unauthorized"}`, so a
+missing or malformed header looks like a wrong key. A check that throws or
+rejects answers `500` with `{"error":"internal"}`, opens no session, and
+logs one `error` record, `MCP authorize check failed`. The record names the
+error's `name` and nothing else of it: not its message, its stack, the
+request's headers or a token.
+
+Keep the check to a header read and a lookup. It must not read the body,
+since the session table reads it next and would get an empty stream. The
+check is awaited on every request, so a slow one slows every request. A
+refused request's body is never parsed: the runtime throws it away.
+
+The check runs once per request, so an event stream that is already open is
+not asked again. Stdio never calls it, and neither does the health server,
+so the health route answers without a credential.
+
 ## Calling other services from a tool
 
 ```ts
@@ -375,6 +468,7 @@ builds on the first.
 | `health.checkCacheMs` | `5000` | milliseconds a ready run is shared with later polls, 0 or more |
 | `logger` | defaults | `LoggerOptions` for the server's logger, `format` included |
 | `errors` | none | the core's `errors` option: `onError` and `format`, which a failing tool call reads (see [Tool calls](#tool-calls)); `throwOnError: true` is refused, as the paragraph below the variables table says |
+| `authorize` | none | HTTP only: asked on every request, and only `true` lets one through; a throw answers `500`, see [Who may call the server](#who-may-call-the-server) |
 
 | Environment variable | Default | Meaning |
 |---|---|---|

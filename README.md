@@ -28,6 +28,10 @@ framework, so a service is mostly configuration and its endpoints.
 | [`@open-tomato/service-logger`](packages/service-logger) | [![npm](https://img.shields.io/npm/v/@open-tomato/service-logger?label=npm&color=cb3837)](https://www.npmjs.com/package/@open-tomato/service-logger) | a pino logger with header redaction, for Node and the browser |
 | [`@open-tomato/service-deploy`](packages/service-deploy) | [![npm](https://img.shields.io/npm/v/@open-tomato/service-deploy?label=npm&color=cb3837)](https://www.npmjs.com/package/@open-tomato/service-deploy) | deploy steps for an app on the stack and the `service-deploy` command, in development |
 
+[`images/service-base`](images/service-base) is the container image an app on
+the stack starts from, in development: Bun and a monitor that starts the
+service and watches it. It is an image and never an npm package.
+
 Install the core and the adapter for your framework:
 
 ```sh

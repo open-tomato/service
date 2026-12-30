@@ -1,12 +1,17 @@
 export { deploy, DEPLOY_STEPS } from './deploy.js';
 export { deployId } from './records.js';
+export { rollback } from './rollback.js';
 export { createRunner } from './runner.js';
 export { buildBase } from './steps/build-base.js';
 export { build } from './steps/build.js';
 export { check } from './steps/check.js';
 export { publish } from './steps/publish.js';
+export { switchVersion } from './steps/switch.js';
 export type { DeployOptions, DeployStep } from './deploy.js';
+export type { RandomSource } from './host-file.js';
 export type { InputSource } from './input.js';
 export type { DeployRecord, Finding, StepName, StepRecord } from './records.js';
+export type { RollbackOptions } from './rollback.js';
 export type { Command, CommandResult, CreateRunnerOptions, OutputSink, Runner, RunOptions } from './runner.js';
 export type { BuildBaseSource } from './steps/build-base.js';
+export type { StepContext } from './steps/context.js';

@@ -1,0 +1,42 @@
+name: ${APP_ID}-${APP_SLOT}
+
+services:
+  serve:
+    image: ${REGISTRY}/open-tomato/${APP_ID}:${APP_TAG}
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      INSTANCE_ID: ${APP_ID}-serve-${INSTANCE_SUFFIX}
+      DEPLOY_ID: ${DEPLOY_ID}
+      SERVICE_VERSION: "${APP_TAG}"
+    labels:
+      open-tomato.app: ${APP_ID}
+      open-tomato.repo: ${APP_REPO}
+      open-tomato.role: serve
+      open-tomato.instance: ${APP_ID}-serve-${INSTANCE_SUFFIX}
+      open-tomato.version: "${APP_TAG}"
+      open-tomato.slot: ${APP_SLOT}
+      open-tomato.deploy: ${DEPLOY_ID}
+
+  mcp:
+    image: ${REGISTRY}/open-tomato/${APP_ID}:${APP_TAG}
+    command: ["mcp"]
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      serve:
+        condition: service_healthy
+    environment:
+      INSTANCE_ID: ${APP_ID}-mcp-${INSTANCE_SUFFIX}
+      DEPLOY_ID: ${DEPLOY_ID}
+      SERVICE_VERSION: "${APP_TAG}"
+    labels:
+      open-tomato.app: ${APP_ID}
+      open-tomato.repo: ${APP_REPO}
+      open-tomato.role: mcp
+      open-tomato.instance: ${APP_ID}-mcp-${INSTANCE_SUFFIX}
+      open-tomato.version: "${APP_TAG}"
+      open-tomato.slot: ${APP_SLOT}
+      open-tomato.deploy: ${DEPLOY_ID}

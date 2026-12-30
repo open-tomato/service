@@ -9,6 +9,7 @@ import type { ClientsMap, HealthConfig, MCPConfig, MCPContext } from '../src/typ
 import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
 import type { Logger } from '@open-tomato/service';
+import type { IncomingMessage } from 'node:http';
 
 import { describe, expect, it } from 'vitest';
 
@@ -66,6 +67,33 @@ describe('MCPConfig', () => {
     };
 
     expect(config.serviceId).toBe('errors-svc');
+  });
+
+  it('accepts a sync and an async authorize over IncomingMessage (satisfies)', () => {
+    const sync = (req: IncomingMessage): boolean => req.headers.authorization !== undefined;
+    const async = async (req: IncomingMessage): Promise<boolean> => sync(req);
+    const base = {
+      serviceId: 'authorize-svc',
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      setup: (_server: unknown, _ctx: unknown) => {},
+    };
+    const syncConfig = { ...base, authorize: sync } satisfies MCPConfig;
+    const asyncConfig = { ...base, authorize: async } satisfies MCPConfig;
+
+    expect(syncConfig.authorize).toBe(sync);
+    expect(asyncConfig.authorize).toBe(async);
+  });
+
+  it('refuses an authorize that answers no boolean in its type', () => {
+    const config: MCPConfig = {
+      serviceId: 'authorize-svc',
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      setup: (_server: unknown, _ctx: unknown) => {},
+      // @ts-expect-error -- authorize answers a boolean or a promise of one
+      authorize: () => 'true',
+    };
+
+    expect(config.serviceId).toBe('authorize-svc');
   });
 
   it('accepts a minimal config (satisfies)', () => {

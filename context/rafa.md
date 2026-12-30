@@ -109,6 +109,11 @@ Tasks route by shape to the agents in rafa's default `routing`:
 `code-reviewer` for review, `build-error-resolver` for repairs and
 `doc-updater` for prose.
 
+A task session may have no `Skill` tool: the agents here that list their
+`tools` leave it out, and a call answers `No such tool available: Skill`. A
+task told to use a skill then reads `.claude/skills/<name>/SKILL.md`, and the
+files it points to, directly.
+
 A maintainer's own user-tier skills and agents are not part of this
 repository, and a loop session never sees them. A maintainer may list the
 ones used for this repository in `.rafa/private-skills.md`, which is

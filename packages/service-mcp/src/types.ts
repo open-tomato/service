@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Logger, ClientsMap, ErrorsConfig, IdentityConfig, ServiceIdentity, TypedClient } from '@open-tomato/service';
 import type { LoggerOptions } from '@open-tomato/service-logger';
+import type { IncomingMessage } from 'node:http';
 
 export type { ClientsMap };
 
@@ -225,6 +226,22 @@ export interface MCPConfig {
    * result whose text is `<code>: <message>`.
    */
   errors?: Omit<ErrorsConfig, 'throwOnError'> & { readonly throwOnError?: false }
+
+  /**
+   * Decides whether an HTTP request may reach an MCP session. It is asked on
+   * every HTTP request, whatever the method or path, one that carries an open
+   * session's id included. Only an answer of exactly `true` lets the request
+   * through; any other answer is refused with `401`. A throw or a rejection
+   * answers `500`, and the log gets the error's name only.
+   *
+   * It reads the request's headers and never its body, which the session
+   * reads next. The `stdio` transport and the health server never call it.
+   * When omitted, every request is let through.
+   *
+   * @param req - The incoming request, its body unread.
+   * @returns `true`, or a promise of it, to let the request through.
+   */
+  authorize?: (req: IncomingMessage) => boolean | Promise<boolean>
 }
 
 /**
@@ -268,4 +285,6 @@ export interface ResolvedMCPConfig {
   logger?: LoggerOptions
   /** @see MCPConfig.errors */
   errors?: Omit<ErrorsConfig, 'throwOnError'> & { readonly throwOnError?: false }
+  /** @see MCPConfig.authorize */
+  authorize?: (req: IncomingMessage) => boolean | Promise<boolean>
 }

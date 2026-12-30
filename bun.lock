@@ -16,23 +16,31 @@
         "zod": "^4.6.7",
       },
     },
+    "images/service-base": {
+      "name": "@open-tomato/service-base",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@open-tomato/service-express": "workspace:^",
+        "@open-tomato/service-mcp": "workspace:^",
+      },
+    },
     "packages/service": {
       "name": "@open-tomato/service",
-      "version": "2.1.0",
+      "version": "2.3.0",
       "dependencies": {
         "zod": "^4.6.7",
       },
     },
     "packages/service-deploy": {
       "name": "@open-tomato/service-deploy",
-      "version": "0.0.0",
+      "version": "1.0.0",
       "bin": {
         "service-deploy": "./dist/cli.js",
       },
     },
     "packages/service-express": {
       "name": "@open-tomato/service-express",
-      "version": "2.1.1",
+      "version": "2.2.1",
       "dependencies": {
         "@open-tomato/service": "workspace:^",
         "@open-tomato/service-logger": "workspace:^",
@@ -64,7 +72,7 @@
     },
     "packages/service-mcp": {
       "name": "@open-tomato/service-mcp",
-      "version": "2.2.0",
+      "version": "2.3.0",
       "dependencies": {
         "@modelcontextprotocol/sdk": "^1.32.2",
         "@open-tomato/service": "workspace:^",
@@ -173,6 +181,8 @@
     "@open-tomato/eslint-plugin": ["@open-tomato/eslint-plugin@0.2.0", "", { "peerDependencies": { "eslint": "^9.39.0" } }, "sha512-kc2opkT2zCJxdlQfkBEqXTzugTqVYq1TI4s2yH+u+FIK7fC5+pxErl36ZgGsV7z1yetEjyxUjDw8L0kSRAc7Wg=="],
 
     "@open-tomato/service": ["@open-tomato/service@workspace:packages/service"],
+
+    "@open-tomato/service-base": ["@open-tomato/service-base@workspace:images/service-base"],
 
     "@open-tomato/service-deploy": ["@open-tomato/service-deploy@workspace:packages/service-deploy"],
 
@@ -680,7 +690,7 @@
 
     "hermes-parser": ["hermes-parser@0.25.1", "", { "dependencies": { "hermes-estree": "0.25.1" } }, "sha512-6pEjquH3rqaI6cYAXYPcz9MS4rY6R4ngRgrgfDshRptUZIc3lw0MCIJIGDj9++mfySOuPTHB4nrSW99BCvOPIA=="],
 
-    "hono": ["hono@4.13.16", "", {}, "sha512-AOLOEhvrV+iH92xXCnFr/5+3KjPKcI3xP63XJtX5spAnkznPdHijlIsUTpi7/9EhWqrTCekw5c5zh1K+YsVw7A=="],
+    "hono": ["hono@4.13.28", "", {}, "sha512-LasKPaq2ZPkVTAOZj374th7lD1UXJx3Pl6dBmGzMi1KAoLd9JIiRABP8mlA3oKKF5JQmVD3EtBMUjVY6CtCwtw=="],
 
     "hookified": ["hookified@1.15.1", "", {}, "sha512-MvG/clsADq1GPM2KGo2nyfaWVyn9naPiXrqIe4jYjXNZQt238kWyOGrsyc/DmRAQ+Re6yeo6yX/yoNCG5KAEVg=="],
 

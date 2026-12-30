@@ -1,0 +1,5 @@
+#!/bin/sh
+# Starts the monitor from its own folder, so that Bun loads no bunfig.toml and no .env of the app into it.
+app=$PWD
+cd /opt/service-monitor || exit 1
+exec bun ./main.ts "$app" "$@"

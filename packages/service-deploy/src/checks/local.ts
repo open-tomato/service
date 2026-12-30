@@ -12,9 +12,10 @@ import { baseImage } from '../input.js';
 
 import { askRegistry, readRegistry } from './registry.js';
 import { ask, cutShort, gap, ok, unanswered, unreachable, warning } from './reply.js';
+import { readTemplate } from './template.js';
 
 /** The part of the checked input this machine and the remotes are checked against. */
-export type LocalInput = Pick<DeployInput, 'tag' | 'repoUrl' | 'sshHost' | 'registry'>;
+export type LocalInput = Pick<DeployInput, 'appId' | 'tag' | 'repoUrl' | 'sshHost' | 'registry'>;
 
 type Env = InputSource['env'];
 
@@ -56,7 +57,7 @@ function checkGit(reply: Reply): Finding {
     );
 }
 
-function checkTag(reply: Reply, { tag, repoUrl }: LocalInput): Finding {
+function checkTag(reply: Reply, { tag, repoUrl }: LocalInput, env: Env): Finding {
   const name = 'tag-on-remote';
   const { exitCode, stdout } = reply.result;
   // The pattern matches the end of a ref, so a ref that only ends like the tag is listed too.
@@ -66,10 +67,17 @@ function checkTag(reply: Reply, { tag, repoUrl }: LocalInput): Finding {
   if (exitCode === 0 || exitCode === NO_SUCH_REF) {
     return gap(name, `the tag ${tag} is not on the app's remote`, `run "git push origin ${tag}", or deploy a tag that is there`);
   }
-  const reason = cutShort(reply, 'the app\'s remote') ?? 'the app\'s remote gave no answer, or asks for a login git has not stored';
+  const reason = cutShort(reply, 'the app\'s remote');
+  if (env['GIT_AUTH_TOKEN']) {
+    return gap(
+      name,
+      `the tag ${tag} could not be checked: ${reason ?? 'the app\'s remote gave no answer, or refused GIT_AUTH_TOKEN'}`,
+      `set GIT_AUTH_TOKEN in the environment to a token that can read ${repoUrl}, or unset it for a public repo, and make sure this machine can reach the remote; if the repo moved or was renamed, set "repository" in package.json to its new URL`,
+    );
+  }
   return gap(
     name,
-    `the tag ${tag} could not be checked: ${reason}`,
+    `the tag ${tag} could not be checked: ${reason ?? 'the app\'s remote gave no answer, or asks for a login git has not stored'}`,
     `run "git ls-remote ${repoUrl}" on this machine and repair what it reports: it has to answer without a prompt`,
   );
 }
@@ -255,20 +263,23 @@ function withoutLogin(repoUrl: string): readonly string[] {
  * @param run - Runs the commands, in the app's folder. They run at once, but for
  * the search of the tracked files, which waits for the host's name.
  * @param input - The checked input. Its values reach no shell on the host.
- * @param env - The operator's environment. Read for whether `GIT_AUTH_TOKEN` is
- * set and for where Docker's config is.
- * @returns The findings, always the same eight in the same order.
+ * @param env - The operator's environment. Read for `GIT_AUTH_TOKEN`, which
+ * the tag's lookup logs in with, for `GIT_CONFIG_COUNT` and for where Docker's
+ * config is.
+ * @returns The findings, always the same nine in the same order.
  */
 export async function checkLocal(run: Runner, input: LocalInput, env: Env): Promise<readonly Finding[]> {
   const { tag, repoUrl, sshHost, registry } = input;
-  const lookup = ['ls-remote', '--exit-code', '--tags', '--', repoUrl, `refs/tags/${tag}`];
+  const ref = `refs/tags/${tag}`;
+  const lookup = ['ls-remote', '--exit-code', '--tags', '--', repoUrl, ref];
   const quick = { timeoutMs: QUICK_TIMEOUT_MS };
 
-  const [buildx, git, onRemote, anonymous, manifest, hostKeys, trackedFiles, login] = await Promise.all([
+  const [buildx, git, onRemote, anonymous, template, manifest, hostKeys, trackedFiles, login] = await Promise.all([
     ask(run, dockerCommand(['buildx', 'version'], quick)),
     ask(run, gitCommand(['--version'])),
-    ask(run, gitCommand(lookup)),
+    ask(run, gitCommand(lookup, { login: { repoUrl, env } })),
     ask(run, gitCommand([...withoutLogin(repoUrl), ...lookup])),
+    readTemplate(run, input),
     askRegistry(run, baseImage(input)),
     ask(run, sshCommand(sshHost, 'dockerConfigKeys')),
     checkTrackedFiles(run, input),
@@ -278,7 +289,8 @@ export async function checkLocal(run: Runner, input: LocalInput, env: Env): Prom
   return [
     checkBuildx(buildx),
     checkGit(git),
-    checkTag(onRemote, input),
+    checkTag(onRemote, input, env),
+    template.finding,
     checkRepoAccess(anonymous, env),
     checkRegistryAccess(manifest, input),
     login,

@@ -24,6 +24,8 @@ export interface PackedManifest {
   readonly version: string;
   readonly private?: boolean;
   readonly exports?: unknown;
+  /** One command's file, or a map from each command's name to its file. */
+  readonly bin?: string | Readonly<Record<string, string>>;
   readonly dependencies?: Readonly<Record<string, string>>;
   readonly peerDependencies?: Readonly<Record<string, string>>;
   readonly optionalDependencies?: Readonly<Record<string, string>>;
@@ -38,6 +40,8 @@ export interface PackedTarball {
   readonly license: string;
   /** The packed `NOTICE`, or `''` when the tarball has none. */
   readonly notice: string;
+  /** The first two characters of each `bin` file the tarball ships, by its path in `entries`. */
+  readonly binOpenings: Readonly<Record<string, string>>;
 }
 
 /** The repository's own `LICENSE` and `NOTICE`, which every tarball must match. */
@@ -71,12 +75,24 @@ export function exportTargets(exports: unknown): string[] {
   return Object.values(exports).flatMap(exportTargets);
 }
 
+/** Each file a manifest's `bin` names, once, without the leading `./`. */
+function binTargets(bin: PackedManifest['bin']): string[] {
+  const targets = typeof bin === 'string'
+    ? [bin]
+    : Object.values(bin ?? {});
+  return [...new Set(targets.map((target) => target.replace(/^\.\//, '')))];
+}
+
+/** What a `bin` file opens with, so that a shell starts it with the interpreter it names. */
+const SHEBANG = '#!';
+
 /**
  * The problems of a packed tarball: a root file it lacks, a legal file
  * that differs from the repository's, a source map, a test or a file
- * outside `dist/` it ships, an export target it lacks, a dependency still
- * on the workspace protocol, and a range for a workspace package that its
- * version does not satisfy.
+ * outside `dist/` it ships, an export target it lacks, a `bin` target it
+ * lacks or ships without an opening `#!`, a dependency still on the
+ * workspace protocol, and a range for a workspace package that its version
+ * does not satisfy.
  *
  * @param packed - The tarball, read back with {@link packPackage}.
  * @param legal - The repository's `LICENSE` and `NOTICE`.
@@ -103,6 +119,11 @@ export function tarballProblems(packed: PackedTarball, legal: LegalFiles, worksp
   const unexported = exportTargets(packed.manifest.exports)
     .filter((target) => !shipped.has(target))
     .map((target) => `exports ${target}, which the tarball lacks`);
+  const badBins = binTargets(packed.manifest.bin).flatMap((target) => {
+    if (!shipped.has(target)) return [`bin ${target}, which the tarball lacks`];
+    if (packed.binOpenings[target] !== SHEBANG) return [`bin ${target}, which does not open with ${SHEBANG}`];
+    return [];
+  });
   const workspaceRanges = DEPENDENCY_FIELDS.flatMap((field) => Object.entries(packed.manifest[field] ?? {})
     .filter(([, range]) => range.startsWith('workspace:'))
     .map(([name, range]) => `${field} ${name} is ${range}`));
@@ -110,7 +131,7 @@ export function tarballProblems(packed: PackedTarball, legal: LegalFiles, worksp
     .filter(([name, range]) => !range.startsWith('workspace:') && workspaceVersions[name] !== undefined
       && !Bun.semver.satisfies(workspaceVersions[name], range))
     .map(([name, range]) => `${field} ${name} is ${range}, which ${workspaceVersions[name]} in this workspace does not satisfy`));
-  return [...missing, ...legalDrift, ...extra, ...unexported, ...workspaceRanges, ...unsatisfied];
+  return [...missing, ...legalDrift, ...extra, ...unexported, ...badBins, ...workspaceRanges, ...unsatisfied];
 }
 
 function resolveRange(field: string, name: string, range: string, workspaceVersions: WorkspaceVersions): string {
@@ -205,9 +226,18 @@ export function packPackage(dir: string, outDir: string, workspaceVersions: Work
     .filter((line) => line !== '' && !line.endsWith('/'))
     .map((line) => line.replace(/^package\//, ''));
   const manifest = JSON.parse(readPacked(path, 'package.json', entries)) as PackedManifest;
+  const binOpenings = Object.fromEntries(binTargets(manifest.bin)
+    .filter((target) => entries.includes(target))
+    .map((target) => [target, readPacked(path, target, entries).slice(0, SHEBANG.length)]));
   return {
     path,
-    packed: { entries, manifest, license: readPacked(path, 'LICENSE', entries), notice: readPacked(path, 'NOTICE', entries) },
+    packed: {
+      entries,
+      manifest,
+      license: readPacked(path, 'LICENSE', entries),
+      notice: readPacked(path, 'NOTICE', entries),
+      binOpenings,
+    },
   };
 }
 

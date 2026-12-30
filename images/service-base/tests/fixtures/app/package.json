@@ -1,0 +1,11 @@
+{
+  "name": "service-base-fixture-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db:migrate": "bun migrate.js",
+    "serve": "bun serve.js",
+    "mcp": "bun mcp.js"
+  }
+}

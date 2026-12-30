@@ -1,34 +1,24 @@
 import type { DeployInput } from '../input.js';
 import type { Finding } from '../records.js';
 import type { CommandResult, Runner } from '../runner.js';
+import type { Listing } from './app-folder.js';
 import type { Reply } from './reply.js';
 
-import { dockerCommand, QUICK_TIMEOUT_MS, sftpListCommand, sshCommand } from '../commands.js';
+import { dockerCommand, QUICK_TIMEOUT_MS, sshCommand } from '../commands.js';
+import { readFolder } from '../switch/folder.js';
 
+import { isFolder } from './app-folder.js';
 import { ask, gap, ok, unanswered, unreachable, warning } from './reply.js';
 
 /** The part of the checked input the host is checked against. */
 export type RemoteInput = Pick<DeployInput, 'appId' | 'sshHost' | 'root' | 'proxyNetwork'>;
 
-/** One entry of a folder on the host. */
-export interface ListedEntry {
-  /** The type and the permissions, such as `drwxr-xr-x`. */
-  readonly mode: string;
-  /** The owner's name, or its number where the host has no name for it. */
-  readonly owner: string;
-}
-
-type Listing = ReadonlyMap<string, ListedEntry>;
-
 /** The uid an app runs as in its container. */
 const APP_UID = '1000';
 
 const NO_SUCH_NETWORK = /No such network|network \S+ not found/;
-const NO_SUCH_FOLDER = /^Can't ls: .* not found/m;
 /** `getent` ends with this when it ran and found no account. */
 const NO_SUCH_ACCOUNT = 2;
-
-const LISTED = /^([a-z-][rwxsStT-]{9})\S*\s+\S+\s+(\S+)\s/;
 
 const GC_SIZES = ['defaultKeepStorage', 'defaultReservedSpace', 'defaultMaxUsedSpace'] as const;
 const GC_RULE_SIZES = ['keepStorage', 'reservedSpace', 'maxUsedSpace'] as const;
@@ -81,49 +71,6 @@ function checkProxyNetwork(reply: Reply, input: RemoteInput): Finding {
 }
 
 /**
- * Reads what sftp prints for `ls -lan <folder>`.
- *
- * @param stdout - The output, its echo of the command included.
- * @param folder - The folder as it was given to sftp, which opens every path with it.
- * @returns Each entry by its name, `.` and `..` included. Empty when the path is not a folder.
- */
-export function parseListing(stdout: string, folder: string): Listing {
-  const prefix = ` ${folder}/`;
-  return new Map(stdout.split('\n').flatMap((line) => {
-    const [, mode, owner] = LISTED.exec(line) ?? [];
-    // A name cannot hold a slash, so the prefix marks where the path starts.
-    const at = line.indexOf(prefix);
-    return mode !== undefined && owner !== undefined && at !== -1
-      ? [[line.slice(at + prefix.length), { mode, owner }] as const]
-      : [];
-  }));
-}
-
-function isFolder({ mode }: ListedEntry): boolean {
-  return mode.startsWith('d');
-}
-
-function checkFile(name: string, file: string, purpose: string, folder: string, listing: Listing): Finding {
-  const entry = listing.get(file);
-  const fix = `create the file ${folder}/${file} on the host, with ${purpose}`;
-  if (!entry) return gap(name, `the app's folder has no ${file}`, fix);
-  return isFolder(entry)
-    ? gap(name, `${file} in the app's folder is a folder, not a file`, `remove that folder, then ${fix}`)
-    : ok(name, `the app's folder holds ${file}`);
-}
-
-function checkUnfinished(folder: string, listing: Listing): Finding {
-  const name = 'unfinished-deploy';
-  return listing.has('compose.next.yaml')
-    ? gap(
-      name,
-      'compose.next.yaml is left in the app\'s folder: a deploy did not finish',
-      `make sure no deploy of this app is running, then remove ${folder}/compose.next.yaml on the host`,
-    )
-    : ok(name, 'no unfinished deploy is left');
-}
-
-/**
  * Whether an owner is uid 1000, or `undefined` when the owner is a name and the
  * host did not say which name uid 1000 has.
  */
@@ -136,7 +83,7 @@ function isAppUid(owner: string, { exitCode, stdout }: CommandResult): boolean |
     : undefined;
 }
 
-function checkData(folder: string, listing: Listing, account: Reply): Finding {
+function checkData(folder: string, listing: Listing, account: Reply | undefined): Finding {
   const name = 'data-folder';
   const path = `${folder}/data`;
   const chown = `run "sudo chown -R ${APP_UID}:${APP_UID} ${path}" on the host`;
@@ -144,7 +91,7 @@ function checkData(folder: string, listing: Listing, account: Reply): Finding {
   const writable = ok(name, `uid ${APP_UID} can write the data folder`);
 
   const entry = listing.get('data');
-  if (!entry) return gap(name, 'the app\'s folder has no data', create);
+  if (!entry || !account) return gap(name, 'the app\'s folder has no data', create);
   if (entry.mode.startsWith('l')) {
     return warning(
       name,
@@ -174,43 +121,15 @@ function checkData(folder: string, listing: Listing, account: Reply): Finding {
     : gap(name, `the data folder does not belong to uid ${APP_UID}, which the app runs as`, chown);
 }
 
-function checkFolder(reply: Reply, account: Reply, input: RemoteInput, folder: string): readonly Finding[] {
-  const name = 'app-folder';
-  const reason = unanswered(reply);
-  if (reason) return [unreachable(name, 'the app\'s folder and the files in it', reason, input.sshHost)];
+/** Checks the app's folder with at most two connections at once, and with none after a listing that gave no answer. */
+async function checkFolder(run: Runner, { appId, sshHost, root }: RemoteInput): Promise<readonly Finding[]> {
+  const { findings, listing } = await readFolder(run, { appId, sshHost, root });
+  if (!listing) return findings;
 
-  const { exitCode, stdout, stderr } = reply.result;
-  const missing = exitCode !== 0 && NO_SUCH_FOLDER.test(stderr);
-  if (exitCode !== 0 && !missing) {
-    return [gap(
-      name,
-      `the app's folder ${folder} could not be listed, so nothing in it was checked`,
-      `let the login read ${folder} on the host`,
-    )];
-  }
-
-  const listing = parseListing(stdout, folder);
-  if (!missing && listing.size === 0) {
-    return [gap(
-      name,
-      `${folder} on the host is not a folder, so nothing in it was checked`,
-      'move it away and create the app\'s folder in its place, or correct DEPLOY_ROOT',
-    )];
-  }
-
-  return [
-    missing
-      ? gap(
-        name,
-        `the app's folder ${folder} does not exist on the host, or the login cannot see it`,
-        `create ${folder} on the host, or correct DEPLOY_ROOT`,
-      )
-      : ok(name, `the app's folder ${folder} exists`),
-    checkFile('env-file', '.env', 'the app\'s settings', folder, listing),
-    checkFile('compose-override', 'compose.override.yaml', 'what is particular to this host', folder, listing),
-    checkUnfinished(folder, listing),
-    checkData(folder, listing, account),
-  ];
+  const account = listing.has('data')
+    ? await ask(run, sshCommand(sshHost, 'appAccount'))
+    : undefined;
+  return [...findings, checkData(`${root}/${appId}`, listing, account)];
 }
 
 /** The field `key` of a parsed JSON value. Docker reads the names in any case, so this does too. */
@@ -256,31 +175,29 @@ function checkBuildCache(reply: Reply, input: RemoteInput): Finding {
 /**
  * Checks the host a deploy goes to, over Docker, ssh and sftp. Writes nothing.
  *
- * @param run - Runs the commands, all at once.
- * @param input - The checked input. Its values reach no shell on the host.
+ * @param run - Runs the commands, at most six at once.
+ * @param input - The checked input. Only the app's folder reaches a shell on the host.
  * @returns The findings, always in the same order. When the host cannot be
  * reached each check is a gap that says so; the app's folder is then one gap,
  * with none for the files in it.
  */
 export async function checkRemote(run: Runner, input: RemoteInput): Promise<readonly Finding[]> {
-  const { appId, sshHost, root, proxyNetwork } = input;
-  const folder = `${root}/${appId}`;
+  const { sshHost, proxyNetwork } = input;
   const onHost = { sshHost, timeoutMs: QUICK_TIMEOUT_MS };
 
-  const [docker, network, compose, account, daemon, listing] = await Promise.all([
+  const [docker, network, compose, daemon, folder] = await Promise.all([
     ask(run, dockerCommand(['version', '--format', '{{.Server.Version}}'], onHost)),
     ask(run, dockerCommand(['network', 'inspect', '--format', '{{.Name}}', proxyNetwork], onHost)),
     ask(run, sshCommand(sshHost, 'composeVersion')),
-    ask(run, sshCommand(sshHost, 'appAccount')),
     ask(run, sshCommand(sshHost, 'daemonConfig')),
-    ask(run, sftpListCommand(sshHost, folder)),
+    checkFolder(run, input),
   ]);
 
   return [
     checkDocker(docker, input),
     checkCompose(compose, input),
     checkProxyNetwork(network, input),
-    ...checkFolder(listing, account, input, folder),
+    ...folder,
     checkBuildCache(daemon, input),
   ];
 }

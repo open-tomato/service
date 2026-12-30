@@ -1,30 +1,33 @@
+import type { FakeHost, FakeHostOptions } from './fake-host.js';
 import type { Command } from '../src/runner.js';
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { REMOTE_COMMANDS } from '../src/commands.js';
+import { FOLDER_COMMANDS, REMOTE_COMMANDS } from '../src/commands.js';
 import { BASE_VERSION } from '../src/input.js';
 import { main } from '../src/main.js';
 
+import { createFakeHost, FAKE_FOLDER, FAKE_SSH_HOST, healthySlots } from './fake-host.js';
 import { createFakeRunner } from './fake-runner.js';
 
 const TAG = 'v1.4.0';
+const TEMPLATE = readFileSync(new URL('./fixtures/compose.yaml', import.meta.url), 'utf8');
 const NEXT_TAG = 'v1.5.0';
-const ALIAS = 'deploy-host';
 const REGISTRY = 'registry.example.com:5000';
 const REPO = 'https://git.example.com/acme/orders-app.git';
 const NETWORK = 'proxy-net';
-const FOLDER = '/srv/apps/orders';
 const TOKEN = 'fake-token-abcd';
 /** The header value BuildKit logs in with, which holds the token too. */
 const TOKEN_HEADER = Buffer.from(`x-access-token:${TOKEN}`).toString('base64');
 const BASE = `${REGISTRY}/open-tomato/service-base:${BASE_VERSION}`;
-const BASE_URL = `https://github.com/open-tomato/service.git#@open-tomato/service-base@${BASE_VERSION}:images/service-base`;
+const BASE_URL = `https://github.com/open-tomato/service.git#refs/tags/@open-tomato/service-base@${BASE_VERSION}:images/service-base`;
+/** The IDs of the first two runs of a stack. */
 const ID = 'orders-20261116-143552';
+const SECOND_ID = 'orders-20261116-143652';
 const UNKNOWN_ID = 'unknown-20261116-143552';
 
 const SHELL_CHARACTERS: readonly (readonly [name: string, character: string])[] = [
@@ -55,14 +58,12 @@ function buildApp(tag: string): readonly string[] {
     `APP_VERSION=${tag}`,
     '--tag',
     appImage(tag),
-    `${REPO}#${tag}`,
+    `${REPO}#refs/tags/${tag}`,
   ];
 }
 
-/** What the fake host, registry and git remote hold. The commands read it, and a build or a push changes it. */
+/** What the host's Docker, the registry and the git remote hold. The commands read it, and a build or a push changes it. */
 interface State {
-  /** The names in the app's folder on the host, its data folder aside. */
-  readonly files: Set<string>;
   readonly networks: Set<string>;
   /** The images the host's Docker holds. */
   readonly hostImages: Set<string>;
@@ -116,13 +117,20 @@ function after({ args }: Command, flag: string): string {
   return args[args.indexOf(flag) + 1] ?? '';
 }
 
+/** Whether the app's remote has a tag whose full ref is `ref`. A bare tag is no ref, since a branch may share its name. */
+function holdsRef({ tags }: State, ref: string): boolean {
+  return [...tags].some((tag) => ref === `refs/tags/${tag}`);
+}
+
 /**
  * One host, registry and git remote, ready for a first deploy, and the command
- * run against them. Each run sees what the ones before it left.
+ * run against them. Each run sees what the ones before it left, and starts a
+ * minute after the one before, since an ID holds the second of its start.
  */
-function createStack() {
+function createStack(options: FakeHostOptions = {}) {
+  const host = createFakeHost(options);
+  let runs = 0;
   const state: State = {
-    files: new Set(['.env', 'compose.override.yaml']),
     networks: new Set([NETWORK]),
     hostImages: new Set(),
     registry: new Set(),
@@ -154,7 +162,7 @@ function createStack() {
           if (!state.hostImages.has(base) && !state.registry.has(base)) {
             return { exitCode: 1, stderr: `${base}: not found\n` };
           }
-          if (!state.tags.has(url.slice(url.indexOf('#') + 1))) {
+          if (!holdsRef(state, url.slice(url.indexOf('#') + 1))) {
             return { exitCode: 1, stderr: 'repository does not contain ref\n' };
           }
         }
@@ -173,12 +181,14 @@ function createStack() {
       },
     },
     { when: 'git --version' },
+    { when: 'git rev-parse' },
+    { when: 'git show', answer: { stdout: TEMPLATE } },
     {
       when: /^git .*ls-remote /,
       answer: (command) => {
-        const tag = last(command).replace('refs/tags/', '');
-        return state.tags.has(tag)
-          ? { stdout: `${'a'.repeat(40)}\trefs/tags/${tag}\n` }
+        const ref = last(command);
+        return holdsRef(state, ref)
+          ? { stdout: `${'a'.repeat(40)}\t${ref}\n` }
           : { exitCode: 2 };
       },
     },
@@ -188,29 +198,20 @@ function createStack() {
     { when: /^ssh .* cat \/etc\/docker\/daemon\.json$/, answer: { stdout: '{"builder":{"gc":{"defaultKeepStorage":"20GB"}}}' } },
     { when: /^ssh .* docker compose version$/ },
     { when: /^ssh .* getent passwd 1000$/ },
-    {
-      when: 'sftp',
-      answer: () => {
-        const entries = [
-          ['drwxr-xr-x', '.'],
-          ['drwxr-xr-x', 'data'],
-          ...[...state.files].map((name) => ['-rw-------', name]),
-        ];
-        const lines = entries.map(([mode, name]) => `${mode}    ? 1000     1000         4096 Dec 28 03:25 ${FOLDER}/${name}`);
-        return { stdout: [`sftp> ls -lan ${FOLDER}`, ...lines, ''].join('\n') };
-      },
-    },
+    ...host.script,
   ]);
 
   async function run(argv: readonly string[], cwd = app): Promise<Run> {
     const before = fake.calls.length;
+    const started = new Date(Date.UTC(2026, 10, 16, 14, 35 + runs, 52, 900));
+    runs += 1;
     let stdout = '';
     let stderr = '';
     const exitCode = await main(argv, {
       run: fake.run,
       cwd,
       env: {
-        DEPLOY_SSH_HOST: ALIAS,
+        DEPLOY_SSH_HOST: FAKE_SSH_HOST,
         DEPLOY_REGISTRY: REGISTRY,
         DEPLOY_ROOT: '/srv/apps',
         DEPLOY_PROXY_NETWORK: NETWORK,
@@ -227,13 +228,16 @@ function createStack() {
           stderr += String(chunk);
         },
       },
-      now: () => new Date('2026-11-16T14:35:52.900Z'),
+      now: () => started,
+      wait: host.wait,
+      random: () => 0,
+      actor: 'casey',
     });
-    expect(fake.unscripted).toEqual([]);
+    expect([...fake.unscripted, ...host.unscripted]).toEqual([]);
     return { exitCode, stdout, stderr, calls: fake.calls.slice(before) };
   }
 
-  return { state, calls: fake.calls, run };
+  return { state, host, calls: fake.calls, run };
 }
 
 /** The builds and pushes among `calls`, in order. */
@@ -276,47 +280,52 @@ describe('input with a shell character in it', () => {
 });
 
 describe('a gap in check', () => {
-  it.each<[string, (state: State) => void, string]>([
-    ['the app\'s folder has no .env', ({ files }) => files.delete('.env'), 'env-file'],
-    ['the tag was never pushed', ({ tags }) => tags.delete(TAG), 'tag-on-remote'],
-    ['the host has no proxy network', ({ networks }) => networks.clear(), 'proxy-network'],
-    ['a deploy did not finish', ({ files }) => files.add('compose.next.yaml'), 'unfinished-deploy'],
-  ])('since %s starts no build and no push', async (_case, spoil, finding) => {
+  it.each<[string, (stack: { readonly state: State; readonly host: FakeHost }) => void, string]>([
+    ['the app\'s folder has no .env', ({ host }) => host.files.delete('.env'), 'env-file'],
+    ['the tag was never pushed', ({ state }) => state.tags.delete(TAG), 'tag-on-remote'],
+    ['the host has no proxy network', ({ state }) => state.networks.clear(), 'proxy-network'],
+    ['a deploy did not finish', ({ host }) => host.files.set('compose.next.yaml', TEMPLATE), 'unfinished-deploy'],
+  ])('since %s starts no build, no push and no container', async (_case, spoil, finding) => {
     const stack = createStack();
-    spoil(stack.state);
+    spoil(stack);
     const { exitCode, stdout, calls } = await stack.run(['deploy', TAG]);
     expect(headings(stdout)).toEqual(['check failed', `deploy ${ID}`]);
     expect(stdout).toContain(`\n  gap      ${finding}: `);
     // The host was asked, so the gap is what stopped the builds.
     expect(calls.length).toBeGreaterThan(0);
     expect(buildsAndPushes(calls)).toEqual([]);
+    expect(stack.host.containers()).toEqual([]);
     expect(exitCode).toBe(1);
   });
 });
 
 describe('a clean deploy', () => {
-  it('builds the base and the app on the host, then pushes both, in that order', async () => {
+  it('builds the base and the app on the host, pushes both and starts the app, in that order', async () => {
     const stack = createStack();
     const { exitCode, stdout, stderr, calls } = await stack.run(['deploy', TAG]);
 
     const ran = buildsAndPushes(calls);
     expect(argumentsOf(ran)).toEqual([BUILD_BASE, buildApp(TAG), ['push', BASE], ['push', appImage(TAG)]]);
-    for (const command of ran) expect(command.env?.['DOCKER_HOST']).toBe(`ssh://${ALIAS}`);
+    for (const command of ran) expect(command.env?.['DOCKER_HOST']).toBe(`ssh://${FAKE_SSH_HOST}`);
+    // The start comes after the last push.
+    expect(calls.findIndex((command) => last(command).endsWith(' up -d'))).toBeGreaterThan(calls.indexOf(ran.at(-1) as Command));
+    expect(healthySlots(stack.host.containers())).toEqual(['a']);
     expect([...stack.state.registry]).toEqual([BASE, appImage(TAG)]);
-    expect(headings(stdout)).toEqual(['check done', 'build-base done', 'build done', 'publish done', `deploy ${ID}`]);
+    expect(headings(stdout)).toEqual(['check done', 'build-base done', 'build done', 'publish done', 'switch done', `deploy ${ID}`]);
     expect(stderr).toBe('');
     expect(exitCode).toBe(0);
   });
 
-  it('followed by a second one neither builds nor pushes the base again', async () => {
+  it('followed by a second one neither builds nor pushes the base again, and takes the other slot', async () => {
     const stack = createStack();
     await stack.run(['deploy', TAG]);
     stack.state.tags.add(NEXT_TAG);
 
     const { exitCode, stdout, calls } = await stack.run(['deploy', NEXT_TAG]);
     expect(argumentsOf(buildsAndPushes(calls))).toEqual([buildApp(NEXT_TAG), ['push', appImage(NEXT_TAG)]]);
-    expect(headings(stdout)).toEqual(['check done', 'build-base skipped', 'build done', 'publish done', `deploy ${ID}`]);
+    expect(headings(stdout)).toEqual(['check done', 'build-base skipped', 'build done', 'publish done', 'switch done', `deploy ${SECOND_ID}`]);
     expect([...stack.state.registry]).toEqual([BASE, appImage(TAG), appImage(NEXT_TAG)]);
+    expect(healthySlots(stack.host.containers())).toEqual(['b']);
     expect(exitCode).toBe(0);
   });
 });
@@ -340,24 +349,44 @@ describe('a push that the proxy refuses', () => {
 });
 
 describe('every command recorded', () => {
+  /** The files that belong to the operator. */
+  const GUARDED = ['.env', 'compose.override.yaml'];
+  /** Each line an sftp batch may hold. The last three change the host. */
+  const BATCH_LINES = [
+    new RegExp(`^ls -lan ${FAKE_FOLDER}(?:/hooks)?$`),
+    new RegExp(`^cd ${FAKE_FOLDER}$`),
+    /^-mkdir deploy-logs$/,
+    /^put "[^"]+" \S+$/,
+    /^rename \S+ \S+$/,
+    /^rm \S+$/,
+  ];
+
   /** The commands and the printed text of a whole history of one stack: each way a deploy can go. */
   let recorded: readonly Command[];
   let printed: string;
   let exitCodes: readonly number[];
+  let guardedBefore: readonly (string | undefined)[];
+  let guardedAfter: readonly (string | undefined)[];
 
   beforeAll(async () => {
-    const { state, calls, run } = createStack();
+    const { state, host, calls, run } = createStack({ hooks: ['pre-switch'] });
+    const guarded = () => GUARDED.map((name) => host.files.get(name));
     const runs: Run[] = [];
     const deploy = async (tag: string) => runs.push(await run(['deploy', tag]));
+    guardedBefore = guarded();
 
-    state.files.delete('.env');
+    host.files.delete('.env');
     await deploy(TAG);
-    state.files.add('.env');
+    host.files.set('.env', guardedBefore[0] ?? '');
     state.proxyRefusal = '413 Payload Too Large\n';
     await deploy(TAG);
     delete state.proxyRefusal;
     await deploy(TAG);
     state.tags.add(NEXT_TAG);
+    host.hooks.add('start');
+    // The new version does not get healthy, so its slot is cleared. The second try does.
+    host.behave('serve', { unhealthyAfter: 5 }, { healthyAfter: 5 });
+    await deploy(NEXT_TAG);
     await deploy(NEXT_TAG);
     // A build's output that quotes the token in the two forms git gives it.
     state.buildFailure = `fatal: ${REPO} refused ${TOKEN}\nAuthorization: basic ${TOKEN_HEADER}\n`;
@@ -367,26 +396,40 @@ describe('every command recorded', () => {
     recorded = calls;
     printed = runs.map(({ stdout, stderr }) => `${stdout}${stderr}`).join('');
     exitCodes = runs.map(({ exitCode }) => exitCode);
+    guardedAfter = guarded();
   });
 
+  /** The lines of every sftp batch. */
+  function batchLines(): readonly string[] {
+    return recorded.filter(({ program }) => program === 'sftp')
+      .flatMap(({ stdin = '' }) => stdin.split('\n').slice(0, -1));
+  }
+
   it('comes from a history that went every way', () => {
-    expect(exitCodes).toEqual([1, 1, 0, 0, 1, 1]);
+    expect(exitCodes).toEqual([1, 1, 0, 1, 0, 1, 1]);
     const programs = new Set(recorded.map(({ program }) => program));
     expect([...programs].sort()).toEqual(['docker', 'git', 'sftp', 'ssh']);
   });
 
-  it('is, over ssh, one of the constants or the reading of the alias', () => {
+  it('is, over ssh, one of the constants, one of the folder commands in the app\'s folder or the reading of the alias', () => {
     const calls = recorded.filter(({ program }) => program === 'ssh');
-    const onHost = (remote: string) => ['-T', '-o', 'BatchMode=yes', '--', ALIAS, remote];
-    // `ssh -G` prints the local config and connects to nothing.
-    const allowed = [...Object.values(REMOTE_COMMANDS).map(onHost), ['-G', '-o', 'BatchMode=yes', '--', ALIAS]];
+    const constants = Object.values(REMOTE_COMMANDS);
+    const inFolder = Object.values(FOLDER_COMMANDS).map((text) => `cd ${FAKE_FOLDER} && ${text}`);
+    const allowed = [
+      ...constants.map((remote) => ['-T', '-o', 'BatchMode=yes', '--', FAKE_SSH_HOST, remote]),
+      ...inFolder.map((remote) => ['-T', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', '--', FAKE_SSH_HOST, remote]),
+      // `ssh -G` prints the local config and connects to nothing.
+      ['-G', '-o', 'BatchMode=yes', '--', FAKE_SSH_HOST],
+    ];
 
     for (const { args, stdin } of calls) {
       expect(allowed).toContainEqual(args);
       expect(stdin).toBeUndefined();
     }
+    // Every one of them was in play, but for the file that only a rollback reads.
+    const unused = `cd ${FAKE_FOLDER} && ${FOLDER_COMMANDS.previousComposeFile}`;
     const seen = new Set(calls.map((command) => last(command)));
-    expect([...seen].sort()).toEqual([...Object.values(REMOTE_COMMANDS), ALIAS].sort());
+    expect([...seen].sort()).toEqual([...constants, ...inFolder, FAKE_SSH_HOST].filter((each) => each !== unused).sort());
   });
 
   it('holds the token in no argument and in no printed line', () => {
@@ -403,19 +446,34 @@ describe('every command recorded', () => {
     }
   });
 
-  it('writes to neither .env nor compose.override.yaml', () => {
-    for (const { program, args, stdin } of recorded) {
-      expect([program, ...args, stdin ?? ''].join(' ')).not.toMatch(/\.env\b|compose\.override\.yaml/);
+  it('names neither .env nor compose.override.yaml in an upload, a rename or a removal', () => {
+    const changed = new Set<string>();
+    for (const line of batchLines()) {
+      expect(BATCH_LINES.some((form) => form.test(line))).toBe(true);
+      const [verb = '', ...names] = line.replace(/^put ".*" /, 'put ').split(' ');
+      if (['put', 'rename', 'rm'].includes(verb)) for (const name of names) changed.add(`${verb} ${name}`);
     }
-    // A write need not name its file, so what can reach the host is held to commands that write none.
-    // sftp only lists, and ssh is held to its constants by the case above.
-    const transfers = recorded.filter(({ program }) => program === 'sftp');
-    expect(transfers.length).toBeGreaterThan(0);
-    for (const { stdin } of transfers) expect(stdin).toBe(`ls -lan ${FOLDER}\n`);
+    // Each kind of change was in play, and these are all the files it named.
+    expect([...changed].sort()).toEqual([
+      'put compose.next.yaml',
+      'put deploy-logs/orders-20261116-143752.json',
+      'put deploy-logs/orders-20261116-143852-orders-mcp-aaaaaa.log',
+      'put deploy-logs/orders-20261116-143852-orders-serve-aaaaaa.log',
+      'put deploy-logs/orders-20261116-143852.json',
+      'put deploy-logs/orders-20261116-143952.json',
+      'rename compose.next.yaml',
+      'rename compose.previous.yaml',
+      'rename compose.yaml',
+      'rm compose.next.yaml',
+    ]);
+    for (const name of changed) for (const guarded of GUARDED) expect(name).not.toContain(guarded);
+    expect(guardedAfter).toEqual(guardedBefore);
+  });
 
+  it('is, for Docker, none that writes a file', () => {
     const dockerCalls = recorded.filter(({ program }) => program === 'docker');
     for (const { args } of dockerCalls) {
-      expect(args.join(' ')).toMatch(/^(buildx build|buildx version|push|version|network inspect|--debug manifest inspect)( |$)/);
+      expect(args.join(' ')).toMatch(/^(buildx build|buildx version|push|ps|version|network inspect|--debug manifest inspect|inspect|logs|rm|stop)( |$)/);
       expect(args).not.toContain('--output');
       expect(args).not.toContain('-o');
     }

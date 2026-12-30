@@ -4,7 +4,8 @@
  *
  * Spawns `fixtures/stdio-server.ts` under `MCP_TRANSPORT=stdio` and
  * `LOG_LEVEL=debug`, drives it with JSON-RPC lines on its stdin, and collects
- * its stdout and stderr whole.
+ * its stdout and stderr whole. The fixture's `authorize` answers `false`, so
+ * an answered tool call shows that stdio never asks it.
  */
 import type { ChildProcess } from 'node:child_process';
 
@@ -16,7 +17,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { CALL_MESSAGE, CALL_TOOL_NAME, DEBUG_MESSAGE, INFO_MESSAGE, TOOL_NAME, TOOL_RESULT } from './fixtures/stdio-constants.js';
+import { AUTHORIZE_MARKER, CALL_MESSAGE, CALL_TOOL_NAME, DEBUG_MESSAGE, INFO_MESSAGE, TOOL_NAME, TOOL_RESULT } from './fixtures/stdio-constants.js';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/stdio-server.ts', import.meta.url));
 const REGISTER_HOOK = fileURLToPath(new URL('./fixtures/register-ts-resolve.mjs', import.meta.url));
@@ -130,6 +131,15 @@ describe('createMCP over stdio — log output', () => {
     const response = messages.find(message => message.id === CALL_ID);
 
     expect(response?.result?.content).toEqual([{ type: 'text', text: TOOL_RESULT }]);
+  });
+
+  it('answers the tool call without ever calling authorize', () => {
+    const response = messages.find(message => message.id === CALL_ID);
+
+    expect(response?.result?.content).toEqual([{ type: 'text', text: TOOL_RESULT }]);
+    // GUARD: the tool's own line arrived, so stderr is being collected.
+    expect(stderr).toContain(INFO_MESSAGE);
+    expect(stderr).not.toContain(AUTHORIZE_MARKER);
   });
 
   it('writes the debug and info lines to stderr', () => {

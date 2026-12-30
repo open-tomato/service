@@ -1,7 +1,8 @@
 # Release
 
-Each public package versions on its own and publishes to npmjs under the
-`@open-tomato` scope.
+Each public package under `packages/` versions on its own and publishes to
+npmjs under the `@open-tomato` scope. A package under `images/` is an image
+package: it is versioned and tagged the same way, and never published to npm.
 
 ## Release lines
 
@@ -47,6 +48,10 @@ Each public package versions on its own and publishes to npmjs under the
    the package as the pack check does, refuses a tarball the check
    rejects, and runs `npm publish` on the tarball. npm trusted publishing
    signs in from the workflow and adds provenance, so no token is stored.
+   For an image package the script packs and uploads nothing: it prints
+   `<name>@<version>: skipped, an image package is not published to npm`
+   and exits 0. rafa prints "Published" for it all the same, so the skip
+   line is what to read, never that word.
 
 Settle and tag therefore never run as one `&&` chain: the line settle
 prints decides whether the tag comes next.
@@ -59,9 +64,10 @@ The workflow's job runs only while the repository variable
 The `pack` gate packs every public package from a staged copy whose
 `workspace:` ranges are filled in from each sibling's own `package.json`,
 then checks the tarball: `LICENSE` and `NOTICE` equal to the root copies,
-every path the `exports` map names, every range for a workspace package
-satisfied by its version, and nothing outside `dist/` besides
-`package.json`, `README.md`, `LICENSE` and `NOTICE`.
+every path the `exports` map names, every file `bin` names, which must also
+open with `#!`, every range for a workspace package satisfied by its
+version, and nothing outside `dist/` besides `package.json`, `README.md`,
+`LICENSE` and `NOTICE`.
 
 It stages because `bun pm pack` fills `workspace:^` in from `bun.lock`,
 and `rafa release settle` moves the manifests, not the lockfile. The
