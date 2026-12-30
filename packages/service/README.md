@@ -161,7 +161,8 @@ console.log(await runtime.stop()); // { stopped: ['inventory', 'cache'], failed:
   in between with `restartDependency` counts as started.
 - **A stop that always finishes.** `stop()` never rejects. Each
   dependency gets `stopTimeoutMs` (10 000 by default); one that fails or
-  outlasts it is reported, and the rest still stop.
+  outlasts it is reported, and the rest still stop. After a failed start,
+  it also keeps the ready poll from starting the service again.
 - **Names.** Health reports and logs use each dependency's own `name`,
   which must be unique across dependencies and clients; `createRuntime`
   throws a `TypeError` otherwise.

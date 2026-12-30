@@ -1,7 +1,7 @@
 import type { HealthCheck } from './health-check.js';
 import type { HealthEntry, HealthReport } from './health.js';
 import type { Logger } from './logger.js';
-import type { Dependency } from './types.js';
+import type { Dependency, DependencyStatus } from './types.js';
 
 import { createHealthCheck, DEFAULT_CHECK_CACHE_MS, DEFAULT_CHECK_TIMEOUT_MS } from './health-check.js';
 import { aggregateHealth } from './health.js';
@@ -88,8 +88,11 @@ export interface Runtime<D extends DependencyRecord, C extends DependencyRecord>
   ensureStarted(): Promise<void>;
   /**
    * Stops the clients, then the dependencies, in reverse start order. Waits
-   * for a start in progress first; does nothing when not started. Never
-   * rejects: a failed or slow stop is reported, and the rest still stop.
+   * for a start in progress first; does nothing when never started or
+   * already stopped. After a failed start it ends the health poll's retries,
+   * until the next `ensureStarted()`, and stops a dependency restarted
+   * since. Never rejects: a failed or slow stop is reported, and the rest
+   * still stop.
    */
   stop(): Promise<StopResult>;
   /**
@@ -120,6 +123,9 @@ const NOT_STOPPED: StopResult = { stopped: [], failed: [], timedOut: [] };
 const STARTED_STATES: ReadonlySet<RuntimeState> = new Set(['running', 'stopping', 'stopped']);
 
 const STOPPING_STATES: ReadonlySet<RuntimeState> = new Set(['stopping', 'stopped']);
+
+/** The statuses in which a dependency holds what its `start()` opened. */
+const OPEN_STATUSES: ReadonlySet<DependencyStatus> = new Set(['running', 'degraded', 'paused']);
 
 const RETRY_TIMED_OUT = Symbol('start retry timed out');
 
@@ -411,9 +417,15 @@ export function createRuntime<
 
   async function halt(): Promise<StopResult> {
     if (starting) await starting.catch(() => undefined);
-    if (state !== 'running') return NOT_STOPPED;
+    const isRunning = state === 'running';
+    // After a failed start, only `stopped` keeps a later poll from retrying it.
+    const isAwaitingRetry = state === 'idle' && startFailed;
+    if (!isRunning && !isAwaitingRetry) return NOT_STOPPED;
     state = 'stopping';
-    const result = await stopEach([...entries].reverse(), stopTimeoutMs, logger);
+    const toStop = isRunning
+      ? [...entries]
+      : entries.filter((entry) => OPEN_STATUSES.has(entry.status) && !runningBeforeStart.has(entry));
+    const result = await stopEach(toStop.reverse(), stopTimeoutMs, logger);
     state = 'stopped';
     return result;
   }
