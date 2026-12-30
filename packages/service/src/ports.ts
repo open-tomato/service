@@ -27,6 +27,8 @@ export interface PortRange {
  * ```
  */
 export class PortInUseError extends AppError {
+  static override readonly name: string = 'PortInUseError';
+
   /** The port asked for. */
   readonly port: number;
   /** The config key that sets the port, such as `port` or `PORT`. */
