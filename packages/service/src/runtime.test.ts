@@ -3,7 +3,7 @@ import type { Dependency, DependencyStatus, TypedDependency } from './types.js';
 
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
-import { resetClient, restartDependency } from './control.js';
+import { pauseDependency, resetClient, restartDependency } from './control.js';
 import { createDependency } from './dependency.js';
 import { createHttpClient } from './http-client.js';
 import { createConsoleLogger } from './logger.js';
@@ -304,6 +304,32 @@ describe('createRuntime — a dependency restarted while the runtime is not runn
     await runtime.ensureStarted();
 
     expect(await runtime.stop()).toEqual({ stopped: ['cache', 'db'], failed: [], timedOut: [] });
+  });
+
+  it('stops the restarted one when the stop comes before the next start', async () => {
+    const { log, runtime, up } = withDatabaseDown();
+    await expect(runtime.ensureStarted()).rejects.toThrow('db is down');
+    up();
+    await restartDependency(runtime, 'db');
+    log.length = 0;
+
+    await expect(runtime.stop()).resolves.toEqual({ stopped: ['db'], failed: [], timedOut: [] });
+
+    expect(log).toEqual(['stop db']);
+    expect(runtime.state).toBe('stopped');
+  });
+
+  it('stops the restarted one when it was paused since', async () => {
+    const { log, runtime, up } = withDatabaseDown();
+    await expect(runtime.ensureStarted()).rejects.toThrow('db is down');
+    up();
+    await restartDependency(runtime, 'db');
+    await pauseDependency(runtime, 'db');
+    log.length = 0;
+
+    await expect(runtime.stop()).resolves.toEqual({ stopped: ['db'], failed: [], timedOut: [] });
+
+    expect(log).toEqual(['stop db']);
   });
 
   it('still starts an entry that read running before any start, as a client does', async () => {
@@ -842,6 +868,84 @@ describe('createRuntime — checkHealth outside running', () => {
 
     expect(starts.count).toBe(1);
     expect(runtime.state).toBe('stopped');
+  });
+
+  it('does not start on a poll once stopped after a failed start', async () => {
+    const link = { down: true };
+    const starts = { count: 0 };
+    const runtime = createRuntime({
+      serviceId: 'orders',
+      logger: silent,
+      dependencies: { db: flaky('db', link, starts) },
+      health: { checkCacheMs: 100 },
+    });
+    await expect(runtime.ensureStarted()).rejects.toThrow('fault');
+
+    await expect(runtime.stop()).resolves.toEqual({ stopped: [], failed: [], timedOut: [] });
+    link.down = false;
+    await advance(100);
+
+    await expect(runtime.checkHealth()).resolves.toEqual({ status: 'error', ready: false, dependencies: { db: 'error' } });
+    expect(starts.count).toBe(1);
+    expect(runtime.state).toBe('stopped');
+  });
+
+  it('does not start on a poll after a stop that came during a first start that fails', async () => {
+    const gate = deferred();
+    const starts: (() => Promise<void>)[] = [
+      () => gate.promise.then(() => Promise.reject(new Error('fault'))),
+      () => Promise.resolve(),
+    ];
+    const db = createDependency({ name: 'db', onStart: () => starts.shift()!() });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db } });
+
+    const starting = runtime.ensureStarted();
+    const stopping = runtime.stop();
+    gate.resolve();
+    await expect(starting).rejects.toThrow('fault');
+    await stopping;
+
+    await expect(runtime.checkHealth()).resolves.toMatchObject({ ready: false });
+    expect(starts).toHaveLength(1);
+    expect(runtime.state).toBe('stopped');
+  });
+
+  it('does not start on a poll after a stop that came during a failing retry', async () => {
+    const gate = deferred();
+    const starts: (() => Promise<void>)[] = [
+      () => Promise.reject(new Error('fault')),
+      () => gate.promise.then(() => Promise.reject(new Error('fault'))),
+      () => Promise.resolve(),
+    ];
+    const db = createDependency({ name: 'db', onStart: () => starts.shift()!() });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db }, health: { checkCacheMs: 100 } });
+    await expect(runtime.ensureStarted()).rejects.toThrow('fault');
+
+    const poll = runtime.checkHealth();
+    const stopping = runtime.stop();
+    gate.resolve();
+    await expect(poll).resolves.toMatchObject({ ready: false });
+    await stopping;
+    await advance(100);
+
+    await expect(runtime.checkHealth()).resolves.toMatchObject({ ready: false });
+    expect(starts).toHaveLength(1);
+    expect(runtime.state).toBe('stopped');
+  });
+
+  it('starts on request after such a stop, and polls retry again when that start fails', async () => {
+    const link = { down: true };
+    const starts = { count: 0 };
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db: flaky('db', link, starts) } });
+    await expect(runtime.ensureStarted()).rejects.toThrow('fault');
+    await runtime.stop();
+
+    await expect(runtime.ensureStarted()).rejects.toThrow('fault');
+    link.down = false;
+
+    await expect(runtime.checkHealth()).resolves.toMatchObject({ ready: true });
+    expect(starts.count).toBe(3);
+    expect(runtime.state).toBe('running');
   });
 });
 

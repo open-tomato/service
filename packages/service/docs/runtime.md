@@ -28,6 +28,9 @@ The runtime's `state` is `idle`, `starting`, `running`, `stopping` or
 - `stop()` stops the clients, then the dependencies, in reverse start
   order. Each `stop()` gets `stopTimeoutMs` (default 10 000). The call
   never rejects: it reports each name as stopped, failed or timed out.
+  After a failed start it stops only a dependency restarted since, paused or
+  not, and the runtime goes to `stopped`, so no health poll starts it again.
+  Before any start it does nothing.
 
 A key that JavaScript reads as an array index, such as `"1"`, is refused,
 since it would start before every other key.
@@ -82,8 +85,10 @@ connection does not turn the service ready. A start that never settles is
 never retried, so give `onStart` a connect timeout of its own. A poll whose
 retry succeeds then runs the checks, so it can take up to two timeouts.
 
-Only a runtime that failed to start is retried. One that never started,
-or that started and was stopped, is left as it is.
+Only a runtime that failed to start is retried. One that never started, or
+that was stopped, is left as it is, even when its last start failed. An
+`ensureStarted()` starts a stopped one, and when that start fails, the
+polls retry it again.
 
 ## Options
 
@@ -157,4 +162,5 @@ running and is not ready until it settles, whether a poll or a request
 began it, and when it hangs on a later dependency than the one that failed;
 a failed start of an optional dependency is not ready either; a slow first
 start, and one after a stop, stay ready, though an earlier start failed;
-and a stopped runtime is not restarted.
+and a stopped runtime is not restarted, also when its last start had
+failed, or was failing while it stopped.
