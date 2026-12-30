@@ -48,6 +48,36 @@ describe('AppError', () => {
     expect(text).toBe('NotFoundError: order not found (NOT_FOUND)');
   });
 
+  it('names a subclass after itself, whichever class it extends', () => {
+    class QuotaError extends AppError {}
+    class OrderNotFoundError extends NotFoundError {}
+
+    expect(new QuotaError({ message: 'quota used up', statusCode: 429, code: 'QUOTA' }).name).toBe('QuotaError');
+    expect(new OrderNotFoundError().name).toBe('OrderNotFoundError');
+  });
+
+  it('names a subclass without a name of its own after the class it extends', () => {
+    const [Nameless] = [class extends NotFoundError {}];
+    const [Deeper] = [class extends Nameless {}];
+
+    expect(Nameless.name).toBe('');
+    expect(new Nameless().name).toBe('NotFoundError');
+    expect(String(new Deeper('order not found'))).toBe('NotFoundError: order not found (NOT_FOUND)');
+  });
+
+  it('names a subclass by the name it writes out, on the class or on the error', () => {
+    const [OnClass] = [class extends AppError {
+      static override readonly name: string = 'QuotaError';
+    }];
+    const [OnError] = [class extends AppError {
+      override readonly name = 'QuotaError';
+    }];
+    const options = { message: 'quota used up', statusCode: 429, code: 'QUOTA' };
+
+    expect(new OnClass(options).name).toBe('QuotaError');
+    expect(new OnError(options).name).toBe('QuotaError');
+  });
+
   it('lets a subclass override toString again', () => {
     class QuietError extends AppError {
       override toString(): string {

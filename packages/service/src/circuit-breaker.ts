@@ -36,6 +36,9 @@ const openErrors = sharedWeakSet('open-tomato.service.circuit-open-errors');
  * ```
  */
 export class CircuitOpenError extends Error {
+  /** The class's name, written out so a bundler cannot shorten it. */
+  static override readonly name: string = 'CircuitOpenError';
+
   constructor() {
     super('Circuit is open — call rejected');
     this.name = 'CircuitOpenError';

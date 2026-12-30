@@ -35,9 +35,23 @@ interface ErrorOptions {
 }
 
 /**
+ * The name of an error's class, or of the nearest class it extends that has
+ * one: a bundler can leave an app's own class with an empty name.
+ */
+function classNameOf(errorClass: typeof AppError): string {
+  let named = errorClass;
+  while (named.name === '') named = Object.getPrototypeOf(named) as typeof AppError;
+  return named.name;
+}
+
+/**
  * An error a service throws on purpose, carrying the HTTP status, the code
  * and the details its response should have. The error handler answers with
  * `statusCode` and {@link AppError.toJSON}.
+ *
+ * Its `name` is its class's. The core's classes write theirs out, since a
+ * bundler can shorten or drop a class's name. A subclass of your own keeps its
+ * name in a bundle when it writes out a `static name` too.
  *
  * @example
  * ```ts
@@ -45,6 +59,9 @@ interface ErrorOptions {
  * ```
  */
 export class AppError extends Error {
+  /** The class's name, written out so a bundler cannot shorten it. */
+  static override readonly name: string = 'AppError';
+
   /** The HTTP status to answer with. */
   readonly statusCode: number;
   /** A machine-readable code, such as `"NOT_FOUND"`. */
@@ -67,7 +84,7 @@ export class AppError extends Error {
     cause?: unknown;
   }) {
     super(opts.message, { cause: opts.cause });
-    this.name = new.target.name;
+    this.name = classNameOf(new.target);
     this.statusCode = opts.statusCode;
     this.code = opts.code;
     this.details = opts.details;
@@ -100,6 +117,8 @@ export class AppError extends Error {
 
 /** A resource that does not exist. Answers 404 `NOT_FOUND`. */
 export class NotFoundError extends AppError {
+  static override readonly name: string = 'NotFoundError';
+
   constructor(message = 'Not found', details?: unknown, opts?: ErrorOptions) {
     super({ message, statusCode: 404, code: 'NOT_FOUND', details, cause: opts?.cause });
   }
@@ -107,6 +126,8 @@ export class NotFoundError extends AppError {
 
 /** A request without valid credentials. Answers 401 `UNAUTHORIZED`. */
 export class UnauthorizedError extends AppError {
+  static override readonly name: string = 'UnauthorizedError';
+
   constructor(message = 'Unauthorized', details?: unknown, opts?: ErrorOptions) {
     super({ message, statusCode: 401, code: 'UNAUTHORIZED', details, cause: opts?.cause });
   }
@@ -114,6 +135,8 @@ export class UnauthorizedError extends AppError {
 
 /** A caller without permission for the action. Answers 403 `FORBIDDEN`. */
 export class ForbiddenError extends AppError {
+  static override readonly name: string = 'ForbiddenError';
+
   constructor(message = 'Forbidden', details?: unknown, opts?: ErrorOptions) {
     super({ message, statusCode: 403, code: 'FORBIDDEN', details, cause: opts?.cause });
   }
@@ -121,6 +144,8 @@ export class ForbiddenError extends AppError {
 
 /** Input that failed validation, field by field. Answers 422 `VALIDATION_ERROR`. */
 export class ValidationError extends AppError {
+  static override readonly name: string = 'ValidationError';
+
   declare readonly details: readonly FieldError[] | undefined;
 
   constructor(message = 'Validation failed', details?: readonly FieldError[], opts?: ErrorOptions) {
@@ -130,6 +155,8 @@ export class ValidationError extends AppError {
 
 /** A change that conflicts with existing state, such as a duplicate key. Answers 409 `CONFLICT`. */
 export class ConflictError extends AppError {
+  static override readonly name: string = 'ConflictError';
+
   constructor(message = 'Conflict', details?: unknown, opts?: ErrorOptions) {
     super({ message, statusCode: 409, code: 'CONFLICT', details, cause: opts?.cause });
   }
@@ -137,6 +164,8 @@ export class ConflictError extends AppError {
 
 /** A malformed request. Answers 400 `BAD_REQUEST`. */
 export class BadRequestError extends AppError {
+  static override readonly name: string = 'BadRequestError';
+
   constructor(message = 'Bad request', details?: unknown, opts?: ErrorOptions) {
     super({ message, statusCode: 400, code: 'BAD_REQUEST', details, cause: opts?.cause });
   }
@@ -148,6 +177,8 @@ export class BadRequestError extends AppError {
  * so internal context never reaches a caller.
  */
 export class InternalError extends AppError {
+  static override readonly name: string = 'InternalError';
+
   constructor(message = 'Internal error', details?: unknown, opts?: ErrorOptions) {
     const safeDetails = readEnv('NODE_ENV') === 'production'
       ? undefined

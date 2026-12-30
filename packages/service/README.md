@@ -571,6 +571,24 @@ first, and with the peer's own status and message from the second.
 | `InternalError` | 500 | `INTERNAL_ERROR`; its details are dropped when `NODE_ENV` is `production` |
 | `AppError` | any | any, for a code of your own |
 
+Each class writes out its own name, so `err.name` and the `err.type` of a log
+line keep it in a minified bundle, as `next build` makes. A bundler shortens
+or drops the name of a class of your own, so write that out too:
+
+```ts
+import { AppError } from '@open-tomato/service';
+
+class QuotaError extends AppError {
+  static override readonly name: string = 'QuotaError';
+}
+
+throw new QuotaError({ message: 'quota used up', statusCode: 429, code: 'QUOTA_EXCEEDED' });
+```
+
+TypeScript refuses a static `name` when it compiles for a target below ES2022.
+Write `override readonly name = 'QuotaError'` there, which keeps `err.name`
+and not `err.type`.
+
 ### Reporting errors
 
 The `errors` config says what a service does with an error it answers. Every
