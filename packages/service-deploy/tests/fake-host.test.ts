@@ -273,6 +273,37 @@ describe('starting a slot', () => {
   });
 });
 
+describe('starting a slot whose override scales a service', () => {
+  const SCALED = 'services:\n  serve:\n    scale: 2\n';
+
+  it('starts as many containers as the scale, under one instance name, and keeps them when it runs again', async () => {
+    const host = await startedHost({ files: { 'compose.override.yaml': SCALED } });
+    const before = ids(fresh(host));
+
+    expect(fresh(host).map(({ role, instance }) => [role, instance])).toEqual([
+      ['serve', 'orders-serve-k3f9a2'],
+      ['serve', 'orders-serve-k3f9a2'],
+      ['mcp', 'orders-mcp-k3f9a2'],
+    ]);
+
+    await folderCommand(host, 'up');
+    expect(ids(fresh(host))).toEqual(before);
+  });
+
+  it('makes only the one that is missing', async () => {
+    const host = await startedHost({ files: { 'compose.override.yaml': SCALED } });
+    const [first, second] = fresh(host).filter(({ role }) => role === 'serve');
+
+    await removeContainers(host.run, FAKE_SSH_HOST, [first?.id ?? '']);
+    await folderCommand(host, 'up');
+
+    const serves = ids(fresh(host).filter(({ role }) => role === 'serve'));
+    expect(serves).toHaveLength(2);
+    expect(serves).toContain(second?.id);
+    expect(serves).not.toContain(first?.id);
+  });
+});
+
 describe('starting a slot that ran an earlier version', () => {
   it('puts new containers in the place of those the file no longer describes, as Compose does', async () => {
     const host = createFakeHost({ containers: OLD, files: { [NEXT]: composeFor('a') } });

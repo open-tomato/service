@@ -23,6 +23,8 @@ const TEMPLATE = readFileSync(new URL('../../tests/fixtures/compose.yaml', impor
 const INPUT = { appId: 'orders', sshHost: FAKE_SSH_HOST, root: '/srv/apps' } as const;
 
 const OLD: readonly SeedContainer[] = ['serve', 'mcp'].map((role) => ({ role, slot: 'a', deploy: OLD_DEPLOY }));
+/** A host's override that runs two containers of serve. */
+const SCALED = { 'compose.override.yaml': 'services:\n  serve:\n    scale: 2\n' } as const;
 
 const FAILS = { exitCode: 1, stderr: `it broke ${SECRET}\n` } as const;
 const NO_CONNECTION = { exitCode: 255, stderr: `ssh: connect to host 192.0.2.10 port 22: exited with exit status 255 ${SECRET}\n` } as const;
@@ -30,6 +32,8 @@ const UNUSABLE = { exitCode: 0, stdout: `${SECRET}|running|orders|serve|b||\n` }
 
 /** What the phase does in one poll that the host answers. */
 const POLL = ['wait', 'ps', 'inspect'];
+/** More waits than any case needs, so a phase that never ends fails its test instead of holding up the run. */
+const MAX_WAITS = 200;
 
 function polls(count: number): readonly string[] {
   return Array.from({ length: count }, () => POLL).flat();
@@ -77,6 +81,8 @@ async function runVerify(host: FakeHost, { hooks = [], onWait }: Case = {}) {
   const wait = async (ms: number) => {
     expect(ms).toBe(5000);
     journal.push('wait');
+    // The phase turns the throw into a gap, so the test's own expectations fail.
+    if (journal.filter((each) => each === 'wait').length > MAX_WAITS) throw new Error(`more than ${MAX_WAITS} waits`);
     await host.wait(ms);
     await onWait?.(journal.filter((each) => each === 'wait').length);
   };
@@ -101,8 +107,13 @@ async function start(host: FakeHost, hooks: readonly Hook[] = []): Promise<FakeH
   return host;
 }
 
+function idsOf(host: FakeHost, role: string): readonly string[] {
+  return host.containers().filter((each) => each.role === role && each.deploy !== OLD_DEPLOY)
+    .map(({ id }) => id);
+}
+
 function idOf(host: FakeHost, role: string): string {
-  return host.containers().find((each) => each.role === role && each.deploy !== OLD_DEPLOY)?.id ?? '';
+  return idsOf(host, role)[0] ?? '';
 }
 
 function removeFrom(host: FakeHost, role: string) {
@@ -234,6 +245,45 @@ describe('verify, when a container keeps ending', () => {
     expect(removed).toEqual([[serve], [mcp]]);
     expect(finding.detail).toMatch(new RegExp(`${SERVE}.*${MCP}`));
     expect(journal).toEqual([...polls(3), 'rm', 'up', ...polls(3), 'rm', 'up', ...POLL]);
+  });
+
+  it('gives each container of a scaled service its own fresh start', async () => {
+    const host = hostWith({ files: SCALED });
+    host.behave('serve', { exitsEvery: 5 }, { exitsEvery: 10 }, { healthyAfter: 5 });
+    await start(host);
+    const serves = idsOf(host, 'serve');
+
+    const { ok, finding, journal, removed } = await runVerify(host);
+
+    expect(ok).toBe(true);
+    expect(serves).toHaveLength(2);
+    expect(removed).toEqual(serves.map((id) => [id]));
+    expect(finding.detail).toBe(`${SERVE} and ${MCP} are healthy, but only after ${SERVE} had ended ${MAX_RESTARTS} times or more and was removed and started again`);
+    expect(journal).toEqual([...polls(3), 'rm', 'up', ...polls(3), 'rm', 'up', ...POLL]);
+  });
+
+  it('fails a container that a removal made, while another of its service still has its fresh start', async () => {
+    const host = hostWith({ files: SCALED });
+    host.behave('serve', { exitsEvery: 5 }, { healthyAfter: 5 }, { exitsEvery: 5 });
+
+    const { failed, journal } = await runVerify(await start(host));
+
+    expect(failed).toEqual([{ instance: SERVE, why: expect.stringContaining('removed and started again'), state: 'running', health: 'starting', restarts: 3 }]);
+    expect(journal).toEqual([...polls(3), 'rm', 'up', ...polls(3)]);
+  });
+
+  it('fails a container that is still listed after a removal the host said it did', async () => {
+    const host = hostWith();
+    host.behave('serve', { exitsEvery: 5 });
+    host.fail({ step: 'rm', answer: { exitCode: 0 } });
+    await start(host);
+    const serve = idOf(host, 'serve');
+
+    const { failed, journal, removed } = await runVerify(host);
+
+    expect(removed).toEqual([[serve]]);
+    expect(failed).toEqual([{ instance: SERVE, why: expect.stringContaining('removed and started again'), state: 'running', health: 'starting', restarts: 4 }]);
+    expect(journal).toEqual([...polls(3), 'rm', 'up', ...POLL]);
   });
 
   it('removes both together and starts once when they reach the limit at the same poll', async () => {

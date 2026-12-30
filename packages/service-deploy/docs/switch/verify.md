@@ -14,7 +14,7 @@ all of them.
 |---|---|
 | `serve` and `mcp` both run and are `healthy` | the phase passes, at once |
 | a container with 3 or more restarts | it is removed by its ID, the start command runs again, and 12 new polls begin |
-| the same instance with 3 restarts again | the phase fails, at once |
+| a container that a removal made, or one removed and still listed, with 3 restarts | the phase fails, at once |
 | a container with the label of another app | the phase fails, at once |
 | a container that is `starting`, `unhealthy`, missing or never started | the next poll |
 | no answer from the host, or none that can be read | the next poll |
@@ -24,9 +24,11 @@ After the last poll, everything that is not healthy fails.
 - **Restarts** are Docker's own count. Docker's restart policy starts a container again
   only when it has ended. One that is `unhealthy` keeps running, so this phase neither
   restarts nor removes it.
-- **Once for each container.** `serve` and `mcp` can each be started again one time. When
-  both reach 3 restarts at the same poll, they are removed together and the start command
-  runs once.
+- **Once for each container.** Each container can be removed and started anew one time, so
+  each container of a service that the host's override scales has its own. A container
+  that a removal made gets none, and one first seen after a removal in its service counts
+  as made by it. When two reach 3 restarts at the same poll, they are removed together and
+  the start command runs once.
 - **The start command** is `startSlot` of `src/switch/stage.ts`, so a `hooks/start` is
   used here too. When it fails, the containers are judged all the same.
 - **A removal that fails** is tried again at the next poll. Nothing is started before it

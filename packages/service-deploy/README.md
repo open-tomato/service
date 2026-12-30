@@ -161,9 +161,8 @@ keeps it from being filled. It has to hold:
   from the host's `.env`, such as `${APP_ID}` and `${REGISTRY}`;
 - the labels `open-tomato.app`, `open-tomato.role`, `open-tomato.slot`,
   `open-tomato.instance` and `open-tomato.deploy` on each service, with the
-  instance as `${APP_ID}-<role>-${INSTANCE_SUFFIX}`. `check` looks for `app`,
-  `role`, `slot` and `deploy`, and not for `instance`, which the listing needs.
-  See the limits;
+  instance as `${APP_ID}-<role>-${INSTANCE_SUFFIX}`. `check` looks for all
+  five, but not at their values or at which service sets them. See the limits;
 - both services built from the base image, which carries its health check:
   `service-health`, every 15 seconds after a start period of 30 seconds. Verify
   counts only `healthy`, and a container without a health check never gets it.
@@ -257,11 +256,15 @@ A release that dropped or renamed a column cannot be rolled back by tag.
   it for its own Compose commands. A plain `docker compose` reads the `.env`
   and would give both slots one project, so the new version would replace the
   old one in place.
-- **The `instance` label is not checked.** `check` does not look for
-  `open-tomato.instance`, but the listing reads it. One container without the
-  label makes the whole listing unusable, so no poll can judge the deploy's
-  containers, and `check` does not say so. Set the label on each service, as the
-  template above says.
+- **A label is checked as text.** `check` finds each label once in the
+  template and does not read its value, so a label set on `serve` and not on
+  `mcp` passes. The listing reads five labels: `app`, `role`, `slot`,
+  `instance` and `deploy`. A container that lacks one, or holds a value that
+  does not fit, is left out of a listing that filters on that label, as most
+  do on `deploy`. Any other listing it is in cannot be used. So an `mcp`
+  without `deploy` fails `verify` as having no container, and one without
+  `instance` leaves no poll able to judge the deploy. Set each label on each
+  service, as the template above says.
 - **Nothing stops two deploys of one app at once.** Two deploys that read the
   folder at the same moment both find it clean. Only a `compose.next.yaml` that
   is already there stops the second. Run one deploy of an app at a time.
