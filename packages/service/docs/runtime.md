@@ -18,6 +18,13 @@ The runtime's `state` is `idle`, `starting`, `running`, `stopping` or
   are stopped in reverse, the call rejects with that error, and the
   runtime goes back to `idle`, so the next call tries again. A call while
   `stopping` rejects.
+- A dependency restarted through the control operations while the runtime
+  is not running counts as started: the next `ensureStarted()` starts the
+  rest around it, and stops it with the others when a later one fails. An
+  entry that read `running` when the runtime was created is still started,
+  since a client reads so before its first start. A `Dependency` written by
+  hand must therefore not turn `running` before its `start()`, or that
+  `start()` is never called.
 - `stop()` stops the clients, then the dependencies, in reverse start
   order. Each `stop()` gets `stopTimeoutMs` (default 10 000). The call
   never rejects: it reports each name as stopped, failed or timed out.
@@ -132,8 +139,9 @@ can carry the connection's address.
 ## Tests
 
 `src/runtime.test.ts` covers the start and stop order, the typed records,
-`ensureStarted()` sharing a start and rolling back a failed one, `stop()`
-with a slow and a failing dependency, and the option checks. For health,
+`ensureStarted()` sharing a start and rolling back a failed one, a
+dependency restarted before a start and after a failed one, `stop()` with a
+slow and a failing dependency, and the option checks. For health,
 `health()` counts a client in `error` only when it is required, a
 dependency unless `required` is `false`, and is not ready while stopping
 or stopped though every entry reads `running`. `checkHealth()` runs on
