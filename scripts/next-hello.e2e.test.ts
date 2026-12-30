@@ -126,12 +126,14 @@ interface QuotesStub {
   readonly url: string;
   readonly arrived: Promise<void>;
   setDelay(ms: number): void;
+  setStatus(status: number): void;
   stop(): void;
 }
 
 /** Serves the quotes stub on a free port. */
 function startQuotesStub(): QuotesStub {
   let delayMs = 0;
+  let status = 200;
   let notifyArrived: () => void = () => undefined;
   const arrived = new Promise<void>((resolve) => {
     notifyArrived = resolve;
@@ -145,7 +147,7 @@ function startQuotesStub(): QuotesStub {
         notifyArrived();
         await Bun.sleep(delayMs); // the upstream's latency, not a wait for readiness
       }
-      return Response.json(STUB_QUOTE);
+      return Response.json(STUB_QUOTE, { status });
     },
   });
   return {
@@ -153,6 +155,9 @@ function startQuotesStub(): QuotesStub {
     arrived,
     setDelay: (ms) => {
       delayMs = ms;
+    },
+    setStatus: (next) => {
+      status = next;
     },
     stop: () => {
       void server.stop(true);
@@ -328,6 +333,19 @@ describe.skipIf(notice !== undefined)('next-hello end to end', () => {
     const expected = routePaths();
     expect(expected.length).toBeGreaterThan(0);
     expect(documented).toEqual(expect.arrayContaining(expected));
+  }, TEST_TIMEOUT_MS);
+
+  // The client was made in instrumentation.ts's copy of the modules; only a built app loads two.
+  test('answers 502 at /api/quotes when the quotes API fails, started eager', async () => {
+    stub.setStatus(500);
+    try {
+      const { status, body } = await getJson(first, '/api/quotes');
+
+      expect(status).toBe(502);
+      expect(body).toEqual({ success: false, error: { name: 'Error', message: 'Bad gateway' } });
+    } finally {
+      stub.setStatus(200);
+    }
   }, TEST_TIMEOUT_MS);
 
   test('finishes a delayed /api/quotes request across SIGTERM and exits 143', async () => {

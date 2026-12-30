@@ -58,14 +58,17 @@ export interface QuotesClientOptions {
   readonly circuitBreaker?: CircuitBreakerConfig;
 }
 
+/** The name every {@link QuotesUpstreamError} carries, in any copy of this module. */
+const QUOTES_UPSTREAM_ERROR = 'QuotesUpstreamError';
+
 /**
  * Thrown by one failed attempt: the upstream did not answer in time or at
  * all, answered a non-2xx status, or answered a body that is not a quote.
  * Its message names the failure and the status, never the upstream's URL or
- * its body.
+ * its body. Tell it apart with {@link isQuotesUpstreamError}.
  */
 export class QuotesUpstreamError extends Error {
-  override readonly name = 'QuotesUpstreamError';
+  override readonly name = QUOTES_UPSTREAM_ERROR;
 
   /** The upstream's HTTP status, when it answered one. */
   readonly status: number | undefined;
@@ -76,6 +79,16 @@ export class QuotesUpstreamError extends Error {
       : { cause: options.cause });
     this.status = options.status;
   }
+}
+
+/**
+ * Tells whether `error` is a {@link QuotesUpstreamError}, by its name.
+ * `instanceof` is not enough: Next.js loads this file once for
+ * `instrumentation.ts` and once for the routes, so a client that
+ * `register()` created throws the other copy's class.
+ */
+export function isQuotesUpstreamError(error: unknown): error is QuotesUpstreamError {
+  return error instanceof Error && error.name === QUOTES_UPSTREAM_ERROR;
 }
 
 /**

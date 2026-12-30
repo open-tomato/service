@@ -1,7 +1,8 @@
 import type { RandomQuoteResponse } from '../../../src/api/contracts/quotes';
+import type { QuotesUpstreamError } from '../../../src/service/quotes-client';
 
 import { answerError, ok } from '../../../src/api/envelope';
-import { QuotesUpstreamError } from '../../../src/service/quotes-client';
+import { isQuotesUpstreamError } from '../../../src/service/quotes-client';
 import { ensureStarted, getRuntime } from '../../../src/service/runtime';
 
 /** Every request asks the upstream afresh; Next.js never renders this route at build time. */
@@ -45,7 +46,7 @@ export async function GET(request: Request): Promise<Response> {
     const quote: RandomQuoteResponse = await getRuntime().clients.quotes.random();
     return ok(quote);
   } catch (error) {
-    return answerError(error instanceof QuotesUpstreamError
+    return answerError(isQuotesUpstreamError(error)
       ? badGateway(error)
       : error, request);
   }

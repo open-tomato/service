@@ -69,6 +69,13 @@ the action names, and ask before overwriting one that already exists.
 - **A database error is logged by its fault code alone.** `faultCode` from
   `src/service/postgres.ts` reads the code along the `cause` chain. A driver's
   message can carry the connection's address, so it is never logged.
+- **An error class of the app's own is told apart by its `name`.** Next.js
+  loads the class once for `instrumentation.ts` and once for the routes, so
+  `instanceof` in a route reads `false` for an error thrown by a client that
+  `register()` created. Export a check beside the class, shaped like the
+  example's `isQuotesUpstreamError` in `src/service/quotes-client.ts`. Of the
+  core's own classes, `CircuitOpenError` works with `instanceof` from core
+  2.3.1, and `AppError` and its subclasses do not.
 - **Env is read through `src/config.ts`.** A bad key throws a `ConfigError`
   that names the key, never its value. A connection string is never written
   into a file; it comes from env.

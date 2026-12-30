@@ -204,6 +204,12 @@ These are the rules the code follows. The Next.js skill carries them too.
 - **A Postgres failure is logged by its fault code alone**, a failed check
   included. `faultCode` reads the `code` along the `cause` chain. A driver's
   message can carry the connection's address, so it is never logged.
+- **An error class of the app's own is told apart by its `name`.** Next.js
+  loads the class once for `instrumentation.ts` and once for the routes, so
+  `instanceof` in a route reads `false` for an error thrown by a client that
+  `register()` created. `isQuotesUpstreamError` checks the name. Of the
+  core's own classes, `instanceof` works for `CircuitOpenError` there, and
+  not for `AppError` and its subclasses.
 - **`src/` imports no `next` module.** Only `app/` and `instrumentation.ts`
   import `next`.
 - **No `runtime = 'edge'`** in any file. The target is Node.
@@ -244,6 +250,8 @@ These are the rules the code follows. The Next.js skill carries them too.
   while one hangs because the database never answers the connection.
 - **The quotes API is down.** The app stays ready, because the core does not
   count a client towards `ready` unless it is marked `required: true`.
+  `/api/quotes` answers 502, and 503 while the breaker is open, which it is
+  after five failed calls in a row.
 - **Vercel cuts a shutdown at 500 ms.** The Postgres stop gives its pool up
   to five seconds, and a host that cuts a shutdown sooner ends the process
   first, so the pool is closed by disconnect.
