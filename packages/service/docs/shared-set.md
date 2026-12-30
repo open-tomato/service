@@ -8,16 +8,18 @@ their errors with the other.
 A module's own state and classes are not shared between copies. A `WeakSet`
 one copy fills is empty in the other, and `instanceof` reads `false` for an
 error of the other copy's class. `sharedWeakSet(key)` returns one set for the
-whole process, held on `globalThis` under `Symbol.for(key)`. It is not
-exported from the entry.
+whole process, held on `globalThis` under `Symbol.for(key)`.
+`sharedWeakMap(key)` does the same for a `WeakMap`. Neither is exported from
+the entry.
 
-## What uses it
+## What uses them
 
-| Set | Filled by | Read by |
+| Set or map | Filled by | Read by |
 |---|---|---|
 | the peer's errors | `createHttpClient` | `toErrorResponse` |
 | the breaker's errors | the `CircuitOpenError` constructor | `instanceof CircuitOpenError` |
 | the escalated errors | `reportError` | `isEscalated`, `AppError.escalated` |
+| the filtered loggers | `withFilter` | `withFilter` |
 
 ## Why `instanceof` itself reads the set
 
@@ -34,9 +36,26 @@ were rejected:
 A subclass of `CircuitOpenError` keeps the usual check of its own prototype,
 so the parent's errors are not read as the subclass's.
 
-The sets are shared between copies that have them. Next to a copy of core
-2.3.0, which has only the first, the other two checks answer as they did
-before.
+Copies share the sets and the map they both have. Core 2.3.0 has only the
+first set, and 2.3.1 has the three sets without the map. Next to one of
+those, a check on what it lacks answers as it did before.
+
+## Why the logger map holds functions
+
+`withFilter` stacks a scope's rules on the ones a filtered logger already
+has, so it has to know that logger's rules. The map could hold the rules and
+the logger under them. It holds a function instead, made by the copy that
+filtered the logger, which takes the new filter and returns the stacked
+logger. Two things follow:
+
+- **The copy that filtered the logger applies its rules.** Two copies can be
+  two versions, and an older one given the rules would skip a kind it doesn't
+  know, without an error. The function takes a plain `LogFilter`, and a
+  version that doesn't know one of its rules throws a `TypeError`. A field of
+  the filter itself that it doesn't know is ignored, so a new field on
+  `LogFilter` needs a new key for the map.
+- **The logger under the filter stays private.** It writes without the
+  rules, and `globalThis` is readable by any code in the process.
 
 ## What is still per copy
 
@@ -47,16 +66,17 @@ before.
   message to the generic ones.
 - **An error class of the service's own**, when `instrumentation.ts` and a
   route both load the file that defines it.
-- **The record of filtered loggers.** `withFilter` given a logger that another
-  copy filtered wraps it instead of stacking the rules, so the child's rules
-  run before the parent's. A child rule that changes the text a parent's
-  pattern looks for can then keep the parent from matching.
 
 ## How it is tested
 
-`src/shared-set.test.ts` checks one set per key, and the same set from a
-second copy of the module. The two-copy cases of each user are in its own
-test file: `circuit-breaker.test.ts`, `escalation.test.ts` and
-`upstream.test.ts` load the core twice with `vi.resetModules()`, make the
-error in one copy and read it in the other. `upstream.test.ts` also pins the
-key core 2.3.0 uses for its set.
+`src/shared-set.test.ts` checks one set and one map per key, and the same
+ones from a second copy of the module. The two-copy cases of each user are in
+its own test file, which loads the core twice with `vi.resetModules()`:
+
+- `circuit-breaker.test.ts`, `escalation.test.ts` and `upstream.test.ts` make
+  the error in one copy and read it in the other. `upstream.test.ts` also
+  pins the key core 2.3.0 uses for its set.
+- `log-filter.test.ts` filters a logger in one copy and adds a scope's rules
+  in the other. The child's rule rewrites the text the parent's pattern looks
+  for, so the token stays in the record unless the parent's runs first. The
+  file also pins the map's key and what the map holds.

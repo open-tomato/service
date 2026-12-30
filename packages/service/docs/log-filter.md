@@ -77,6 +77,16 @@ the parent's rule runs first.
 underlying logger with the stacked filter rather than nesting a second
 wrapper. The parent's rules and the child's both apply, once each.
 
+The order is what keeps a secret hidden. Take a parent that redacts
+`/Bearer \S+/` and a child that redacts `/Bearer/`. Nested, the child would
+run first and turn `Bearer abc123` into `[redacted] abc123`, which the
+parent's pattern no longer matches, so the token would be written.
+
+Stacking also holds when another copy of the core made the logger, as in a
+Next.js app, where `instrumentation.ts` and the routes each load one.
+`shared-set.md` describes how. Next to a copy of core 2.3.1 or earlier, it
+nests as before.
+
 ## Applying a filter
 
 `applyFilter(filter, fields)` returns the filtered copy, and never changes
@@ -155,7 +165,8 @@ and deep values, and a live `Error`; `withFilter` over a recording
 `Logger` stub, with the call's object and message filtered, the input
 left unchanged, a child's bindings filtered once, a `level` set over a
 logger that has none ignored, and one set over a frozen logger throwing;
-and `explainFilter`, including a misspelled path reported as unmatched.
+stacking across two copies of the module, with the parent's rules first; and
+`explainFilter`, including a misspelled path reported as unmatched.
 
 `src/log-filter.integration.test.ts` runs the same rules through
 `createConsoleLogger` into a recording sink. It checks a `Bearer` token in
