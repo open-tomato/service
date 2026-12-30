@@ -1,7 +1,7 @@
 import type { FilterRule, LogFilter } from './log-filter.js';
 import type { Logger } from './logger.js';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   applyFilter,
@@ -452,6 +452,14 @@ describe('withFilter', () => {
     expect(() => withFilter(logger, { rules })).toThrow(/^filter rule 0: /);
   });
 
+  it('refuses a malformed filter over a logger it made with the same TypeError', () => {
+    const log = withFilter(recordingLogger(newRecording()), { rules: [bearerRule] });
+    const rules = [{ path: '', action: 'redact' }] as unknown as FilterRule[];
+
+    expect(() => withFilter(log, { rules })).toThrow(TypeError);
+    expect(() => withFilter(log, { rules })).toThrow(/^filter rule 0: /);
+  });
+
   it('returns the same logger for a filter with no rules and no allow list', () => {
     const logger = recordingLogger(newRecording());
 
@@ -614,6 +622,76 @@ describe('withFilter', () => {
       log.level = 'debug';
     }).toThrow(TypeError);
     expect(log.level).toBe('warn');
+  });
+});
+
+/** Loads a fresh copy of the module, as a bundler that splits the core does. */
+async function loadCopy(): Promise<typeof import('./log-filter.js')> {
+  vi.resetModules();
+  return import('./log-filter.js');
+}
+
+describe('across two module copies of the core', () => {
+  const tokenRule: FilterRule = { pattern: /Bearer \S+/, action: 'redact' };
+  /** Rewrites the text {@link tokenRule} looks for, so running it first leaves the token in place. */
+  const schemeRule: FilterRule = { pattern: /Bearer/, action: 'redact' };
+
+  it('keeps under a fixed key a function that stacks a plain LogFilter, so versions share it', () => {
+    const recording = newRecording();
+    const log = withFilter(recordingLogger(recording), { rules: [tokenRule] });
+
+    const maps = globalThis as Record<symbol, WeakMap<Logger, (filter: LogFilter) => Logger> | undefined>;
+    const stackOn = maps[Symbol.for('open-tomato.service.filtered-loggers')]?.get(log);
+    stackOn?.({ rules: [schemeRule] }).info('sent Bearer abc123');
+
+    expect(recording.calls[0]?.args).toEqual([`sent ${REDACTED}`]);
+  });
+
+  it('runs the parent\'s rules first when another copy made the parent', async () => {
+    const maker = await loadCopy();
+    const scoper = await loadCopy();
+    const recording = newRecording();
+    const parent = maker.withFilter(recordingLogger(recording), { rules: [tokenRule] });
+
+    scoper.withFilter(parent, { rules: [schemeRule] }).info({ note: 'Bearer abc123' }, 'sent Bearer abc123');
+
+    expect(maker.withFilter).not.toBe(scoper.withFilter);
+    expect(recording.calls[0]?.args).toEqual([{ note: REDACTED }, `sent ${REDACTED}`]);
+  });
+
+  it('runs them first for a child of the parent too, and filters the child\'s bindings', async () => {
+    const maker = await loadCopy();
+    const scoper = await loadCopy();
+    const recording = newRecording();
+    const parent = maker.withFilter(recordingLogger(recording), { rules: [tokenRule] });
+
+    const scope = scoper.withFilter(parent.child({ scope: 'charge' }), { rules: [schemeRule] });
+    scope.child({ token: 'Bearer abc123' }).info('sent Bearer abc123');
+
+    expect(recording.childBindings).toEqual([{ scope: 'charge' }, { token: REDACTED }]);
+    expect(recording.calls[0]?.args).toEqual([`sent ${REDACTED}`]);
+  });
+
+  it('keeps the order over three filters when two copies take turns', async () => {
+    const maker = await loadCopy();
+    const scoper = await loadCopy();
+    const recording = newRecording();
+    const root = maker.withFilter(recordingLogger(recording), { rules: [{ pattern: /a/, action: 'redact' }] });
+    const domain = scoper.withFilter(root, { rules: [{ pattern: /\[redacted\]/, action: { truncate: 4 } }] });
+    const scope = maker.withFilter(domain, { rules: [{ pattern: /\[red…/, action: { mask: 3 } }] });
+
+    scope.info('a');
+
+    // Each rule matches only what the one before it wrote: '[redacted]', then '[red…', then '…ed…'.
+    expect(recording.calls[0]?.args).toEqual(['…ed…']);
+  });
+
+  it('returns the logger itself for an empty filter when another copy made it', async () => {
+    const maker = await loadCopy();
+    const scoper = await loadCopy();
+    const log = maker.withFilter(recordingLogger(newRecording()), { rules: [tokenRule] });
+
+    expect(scoper.withFilter(log, {})).toBe(log);
   });
 });
 

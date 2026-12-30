@@ -2,6 +2,8 @@
 
 import type { Logger } from './logger.js';
 
+import { sharedWeakMap } from './shared-set.js';
+
 /**
  * What a rule does to what it matches.
  *
@@ -389,14 +391,22 @@ type LevelMethod = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 
 const LEVEL_METHODS: readonly LevelMethod[] = ['trace', 'debug', 'info', 'warn', 'error', 'fatal'];
 
-/** What a wrapper made by {@link withFilter} wraps, and the filter it applies. */
-interface FilteredLogger {
-  readonly inner: Logger;
-  readonly filter: CompiledFilter;
-}
+/** Stacks one more filter on the wrapper it was recorded for, as {@link withFilter} describes. */
+type StackOn = (filter: LogFilter) => Logger;
 
-/** The wrappers {@link withFilter} made, so a wrapper given to it again stacks rather than nests. */
-const filteredLoggers = new WeakMap<Logger, FilteredLogger>();
+/**
+ * How to stack on each wrapper {@link withFilter} made, so a wrapper given to it again stacks
+ * rather than nests. Every copy of the core in the process reads it, from the first version that
+ * shares it. It holds a function of the copy that made the wrapper, so that copy applies its own
+ * rules even when the versions differ. That copy ignores a {@link LogFilter} field it does not
+ * know, so a new field needs a new key.
+ */
+const filteredLoggers = sharedWeakMap<Logger, StackOn>('open-tomato.service.filtered-loggers');
+
+/** Whether `filter` holds no rules and no allow list, so it changes nothing. */
+function isEmpty(filter: CompiledFilter): boolean {
+  return filter.rules.length === 0 && filter.allow === undefined;
+}
 
 /** A {@link Logger} that may carry a `level`, as pino's does; the core's interface declares none. */
 type LevelledLogger = Logger & { level?: unknown };
@@ -430,7 +440,12 @@ function wrapLogger(inner: LevelledLogger, filter: CompiledFilter): Logger {
       if ('level' in inner) inner.level = value;
     },
   } as unknown as Logger;
-  filteredLoggers.set(wrapper, { inner, filter });
+  filteredLoggers.set(wrapper, (child) => {
+    const compiled = compileFilter(child);
+    return isEmpty(compiled)
+      ? wrapper
+      : wrapLogger(inner, stackFilters(filter, compiled));
+  });
   return wrapper;
 }
 
@@ -446,8 +461,9 @@ function wrapLogger(inner: LevelledLogger, filter: CompiledFilter): Logger {
  *
  * Given a logger this function made, it stacks `filter` on that logger's own with
  * {@link stackFilters} and wraps the same underlying logger, so the parent's rules apply first
- * and a child can never undo them. A filter with no rules and no allow list returns `logger`
- * itself, so a scope without rules costs nothing.
+ * and a child can never undo them. That holds when another copy of the core made the logger, as in
+ * a Next.js app, unless that copy is 2.3.1 or earlier. A filter with no rules and no allow list
+ * returns `logger` itself, so a scope without rules costs nothing.
  *
  * The wrapper's `level` reads and writes `logger`'s own. Over a logger with no `level`, such as
  * the console logger, it reads `undefined` and setting it does nothing; where `logger` refuses the
@@ -472,11 +488,12 @@ function wrapLogger(inner: LevelledLogger, filter: CompiledFilter): Logger {
  * ```
  */
 export function withFilter(logger: Logger, filter: LogFilter): Logger {
+  const stackOn = filteredLoggers.get(logger);
+  if (stackOn !== undefined) return stackOn(filter);
   const compiled = compileFilter(filter);
-  if (compiled.rules.length === 0 && compiled.allow === undefined) return logger;
-  const parent = filteredLoggers.get(logger);
-  if (parent === undefined) return wrapLogger(logger, compiled);
-  return wrapLogger(parent.inner, stackFilters(parent.filter, compiled));
+  return isEmpty(compiled)
+    ? logger
+    : wrapLogger(logger, compiled);
 }
 
 /**
