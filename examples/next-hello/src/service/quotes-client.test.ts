@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServiceLogger } from './logger';
 import {
   createQuotesClient,
+  isQuotesUpstreamError,
   QUOTES_CLIENT,
   QuotesUpstreamError,
   randomQuoteUrl,
@@ -182,5 +183,29 @@ describe('createQuotesClient', () => {
     expect(runtime.health()).toEqual({ status: 'ok', ready: true, dependencies: { [QUOTES_CLIENT]: 'running' } });
     await runtime.stop();
     expect(quotes.status).toBe('stopped');
+  });
+});
+
+describe('isQuotesUpstreamError', () => {
+  it('holds for this file\'s own error', () => {
+    expect(isQuotesUpstreamError(new QuotesUpstreamError('quotes upstream unreachable'))).toBe(true);
+  });
+
+  it('holds for the error of another copy of the module, where instanceof does not', async () => {
+    vi.resetModules();
+    const other = await import('./quotes-client');
+    const error: unknown = new other.QuotesUpstreamError('quotes upstream answered 500', { status: 500 });
+
+    expect(error instanceof QuotesUpstreamError).toBe(false);
+    expect(isQuotesUpstreamError(error)).toBe(true);
+  });
+
+  it.each([
+    ['a plain error', new Error('stub-failure')],
+    ['the core\'s open breaker', new CircuitOpenError()],
+    ['an object that only carries the name', { name: 'QuotesUpstreamError' }],
+    ['nothing', undefined],
+  ])('does not hold for %s', (_label, value) => {
+    expect(isQuotesUpstreamError(value)).toBe(false);
   });
 });

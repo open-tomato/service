@@ -68,15 +68,23 @@ function unreachable(): Answer {
   };
 }
 
+/** What {@link useRuntime} takes beside the upstream's answer. */
+interface RuntimeSetup {
+  /** The one dependency's start; it succeeds when absent. */
+  readonly start?: () => Promise<void>;
+  /** Makes the quotes client; this file's own copy when absent. */
+  readonly createClient?: typeof createQuotesClient;
+}
+
 /** Installs a runtime holding only the quotes client over a stub upstream: one attempt a call, so no backoff. */
-function useRuntime(answer: Answer, start: () => Promise<void> = async () => {}): void {
+function useRuntime(answer: Answer, { start = async () => {}, createClient = createQuotesClient }: RuntimeSetup = {}): void {
   held.runtime = createRuntime({
     serviceId: 'next-hello',
     dependencies: {
       gate: { name: 'gate', status: 'running', start, stop: async () => {} },
     },
     clients: {
-      quotes: createQuotesClient({
+      quotes: createClient({
         baseUrl: QUOTES_URL,
         fetch: stubFetch(answer),
         retry: { attempts: 1 },
@@ -151,6 +159,18 @@ describe('GET /api/quotes', () => {
     expect(JSON.stringify(body)).not.toContain('example.com');
   });
 
+  it('answers 502 too when another copy of the module made the client, as register() does', async () => {
+    vi.resetModules();
+    const other = await import('../../../src/service/quotes-client');
+    useRuntime(upstream({ message: 'stub-broken' }, 500), { createClient: other.createQuotesClient });
+
+    const { status, body } = await random();
+
+    expect(other.QuotesUpstreamError).not.toBe(QuotesUpstreamError);
+    expect(status).toBe(502);
+    expect(body).toEqual(BAD_GATEWAY_BODY);
+  });
+
   it('reports a failed upstream once, by trace id', async () => {
     useRuntime(upstream({}, 404));
 
@@ -174,8 +194,10 @@ describe('GET /api/quotes', () => {
   });
 
   it('answers a failed start with a generic 500, asking the upstream nothing', async () => {
-    useRuntime(upstream(STUB_QUOTE), async () => {
-      throw new Error(`start failed at ${QUOTES_URL}`);
+    useRuntime(upstream(STUB_QUOTE), {
+      start: async () => {
+        throw new Error(`start failed at ${QUOTES_URL}`);
+      },
     });
 
     const { status, body } = await random();
