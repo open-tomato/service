@@ -430,6 +430,174 @@ describe('createRuntime — stop', () => {
   });
 });
 
+describe('createRuntime — stop during a start that hangs', () => {
+  /** A runtime whose `db` hangs in its start until `gate` opens; `cache` starts before it, `queue` after. */
+  function withHangingDatabase() {
+    const log: string[] = [];
+    const gate = deferred();
+    const link = { hangs: true, down: false };
+    const db = tracked('db', log, {
+      async onStart() {
+        if (link.hangs) await gate.promise;
+        if (link.down) throw new Error('db is down');
+      },
+    });
+    const runtime = createRuntime({
+      serviceId: 'orders',
+      logger: silent,
+      dependencies: { cache: tracked('cache', log), db, queue: tracked('queue', log) },
+      stopTimeoutMs: 10,
+    });
+    const starting = runtime.ensureStarted();
+    starting.catch(() => undefined);
+    return { db, gate, link, log, runtime, starting };
+  }
+
+  it('gives up on the start after stopTimeoutMs, and stops what had started', async () => {
+    const { log, runtime } = withHangingDatabase();
+
+    await expect(runtime.stop()).resolves.toEqual({ stopped: ['cache'], failed: [], timedOut: ['db'] });
+
+    expect(log).toEqual(['start cache', 'start db', 'stop cache']);
+    expect(runtime.state).toBe('stopped');
+    await expect(runtime.checkHealth()).resolves.toMatchObject({ ready: false });
+  });
+
+  it('rejects the calls that waited for that start', async () => {
+    const { runtime, starting } = withHangingDatabase();
+
+    await runtime.stop();
+
+    await expect(starting).rejects.toThrow('createRuntime: "orders" was stopped while "db" was starting');
+  });
+
+  it('closes what that start opens later, and starts nothing after it', async () => {
+    const { db, gate, log, runtime } = withHangingDatabase();
+    await runtime.stop();
+    log.length = 0;
+
+    gate.resolve();
+
+    await vi.waitFor(() => expect(db.status).toBe('stopped'));
+    expect(log).toEqual(['stop db']);
+    expect(runtime.state).toBe('stopped');
+  });
+
+  it('refuses a new start until that one has settled, then starts again', async () => {
+    const { db, gate, link, log, runtime } = withHangingDatabase();
+    await runtime.stop();
+    link.hangs = false;
+    log.length = 0;
+
+    await expect(runtime.ensureStarted()).rejects.toThrow('createRuntime: "orders" cannot start until the last start of "db" has settled');
+    expect(log).toEqual([]);
+    expect(runtime.state).toBe('stopped');
+    gate.resolve();
+    await vi.waitFor(() => expect(db.status).toBe('stopped'));
+    log.length = 0;
+    await runtime.ensureStarted();
+
+    expect(log).toEqual(['start cache', 'start db', 'start queue']);
+    expect(runtime.state).toBe('running');
+  });
+
+  it('starts again after that start failed late', async () => {
+    const { db, gate, link, log, runtime } = withHangingDatabase();
+    await runtime.stop();
+    log.length = 0;
+    link.down = true;
+
+    gate.resolve();
+    await vi.waitFor(() => expect(db.status).toBe('error'));
+    expect(log).toEqual([]);
+    link.down = false;
+    await runtime.ensureStarted();
+
+    expect(runtime.state).toBe('running');
+  });
+
+  it('gives up once for concurrent stops, and leaves the late close to the start', async () => {
+    const { db, gate, log, runtime } = withHangingDatabase();
+
+    const [first, second] = await Promise.all([runtime.stop(), runtime.stop()]);
+    gate.resolve();
+    await vi.waitFor(() => expect(db.status).toBe('stopped'));
+
+    expect(second).toEqual(first);
+    expect(log).toEqual(['start cache', 'start db', 'stop cache', 'stop db']);
+  });
+
+  it('waits for a rollback that outlasts the limit, since each of its stops has its own', async () => {
+    const log: string[] = [];
+    const hang = () => new Promise<void>(() => undefined);
+    const runtime = createRuntime({
+      serviceId: 'orders',
+      logger: silent,
+      dependencies: {
+        cache: tracked('cache', log),
+        slow: tracked('slow', log, { onStop: hang }),
+        slower: tracked('slower', log, { onStop: hang }),
+        db: tracked('db', log, { onStart: () => Promise.reject(new Error('db is down')) }),
+      },
+      stopTimeoutMs: 10,
+    });
+    const starting = runtime.ensureStarted();
+    starting.catch(() => undefined);
+
+    await expect(runtime.stop()).resolves.toEqual({ stopped: [], failed: [], timedOut: [] });
+
+    await expect(starting).rejects.toThrow('db is down');
+    expect(log.slice(-3)).toEqual(['stop slower', 'stop slow', 'stop cache']);
+    expect(runtime.state).toBe('stopped');
+  });
+
+  it('gives up on a hanging start that a health poll had retried', async () => {
+    const starts: (() => Promise<void>)[] = [
+      () => Promise.reject(new Error('db is down')),
+      () => new Promise<void>(() => undefined),
+    ];
+    const db = createDependency({ name: 'db', onStart: () => starts.shift()!() });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db }, stopTimeoutMs: 10 });
+    await expect(runtime.ensureStarted()).rejects.toThrow('db is down');
+    const poll = runtime.checkHealth();
+
+    await expect(runtime.stop()).resolves.toEqual({ stopped: [], failed: [], timedOut: ['db'] });
+
+    await expect(poll).resolves.toMatchObject({ ready: false });
+    expect(runtime.state).toBe('stopped');
+  });
+
+  it('stops a client that had started before the one that hangs', async () => {
+    const inventory = createHttpClient({ stock: async (): Promise<number> => 3 }, { name: 'inventory' });
+    const billing = tracked('billing', [], { onStart: () => new Promise<void>(() => undefined) });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, clients: { inventory, billing }, stopTimeoutMs: 10 });
+    runtime.ensureStarted().catch(() => undefined);
+
+    await expect(runtime.stop()).resolves.toEqual({ stopped: ['inventory'], failed: [], timedOut: ['billing'] });
+
+    expect(inventory.status).toBe('stopped');
+  });
+
+  it('stops a dependency restarted before the retried start hung', async () => {
+    const log: string[] = [];
+    let isUp = false;
+    const db = tracked('db', log, {
+      onStart() {
+        if (!isUp) throw new Error('db is down');
+        return new Promise<void>(() => undefined);
+      },
+    });
+    const cache = tracked('cache', log);
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db, cache }, stopTimeoutMs: 10 });
+    await expect(runtime.ensureStarted()).rejects.toThrow('db is down');
+    await restartDependency(runtime, 'cache');
+    isUp = true;
+    runtime.ensureStarted().catch(() => undefined);
+
+    await expect(runtime.stop()).resolves.toEqual({ stopped: ['cache'], failed: [], timedOut: ['db'] });
+  });
+});
+
 describe('createRuntime — health', () => {
   it('follows the runtime through start and stop', async () => {
     const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db: tracked('db', []) } });
@@ -773,6 +941,7 @@ describe('createRuntime — checkHealth outside running', () => {
     link.down = false;
 
     const poll = runtime.checkHealth();
+    await flush();
     await advance(50);
 
     await expect(poll).resolves.toEqual({ status: 'error', ready: false, dependencies: { db: 'running', queue: 'error' } });

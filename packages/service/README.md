@@ -161,8 +161,10 @@ console.log(await runtime.stop()); // { stopped: ['inventory', 'cache'], failed:
   in between with `restartDependency` counts as started.
 - **A stop that always finishes.** `stop()` never rejects. Each
   dependency gets `stopTimeoutMs` (10 000 by default); one that fails or
-  outlasts it is reported, and the rest still stop. After a failed start,
-  it also keeps the ready poll from starting the service again.
+  outlasts it is reported, and the rest still stop. It waits as long for a
+  start in progress: one that hangs is reported too, and closed if it opens
+  later. After a failed start, it also keeps the ready poll from starting
+  the service again.
 - **Names.** Health reports and logs use each dependency's own `name`,
   which must be unique across dependencies and clients; `createRuntime`
   throws a `TypeError` otherwise.
@@ -433,7 +435,7 @@ console.log(config.port, config.version); // 3000 'unknown'
 | `version` | `'unknown'` | the version `controlStatus` reports |
 | `dependencies`, `clients` | `{}` | records of `Dependency` objects by key, as `createRuntime` takes them; a 1.x array is rejected |
 | `control` | none | `{ enabled, secret }`; the secret must be non-empty while `enabled` is true |
-| `stopTimeoutMs` | none, so `createRuntime` uses 10 000 | milliseconds each dependency gets to stop; 0 or more |
+| `stopTimeoutMs` | none, so `createRuntime` uses 10 000 | milliseconds each dependency gets to stop, and how long a stop waits for a start in progress; 0 or more |
 | `identity` | none | an `IdentityConfig` for `resolveIdentity`: `version`, `revision`, `deployId`, `instanceId` and `environment` set by hand, and `detectors`, which must be functions |
 | `requestLog` | none, so the default allow list applies: `user-agent`, `content-type`, `content-length`, `accept` | a `RequestLogConfig` for `requestHeaderFilter`: `headers.allow` replaces the default list, `headers.deny` drops a name and wins over both other lists, `headers.prefixes` keeps any header whose name starts with one; header names lowercased at parse; `authorization`, `cookie`, `set-cookie`, `x-api-key` and `proxy-authorization` are always kept as `'[redacted]'` |
 | `errors` | none, so every error is absorbed with the default body | an `ErrorsConfigSchema` for `reportError`: `onError` and `format` must be functions, `throwOnError` a boolean; see [Reporting errors](#reporting-errors) |

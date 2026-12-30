@@ -48,7 +48,10 @@ export interface RuntimeOptions<D extends DependencyRecord, C extends Dependency
   readonly clients?: C;
   /** Where the runtime logs; defaults to `createConsoleLogger(serviceId)`. */
   readonly logger?: Logger;
-  /** Milliseconds each dependency's `stop()` gets before it is reported as timed out; default 10 000. */
+  /**
+   * Milliseconds each dependency's `stop()` gets before it is reported as
+   * timed out, and how long a stop waits for a start in progress; default 10 000.
+   */
   readonly stopTimeoutMs?: number;
   /** The checks' timeout and cache window; see {@link RuntimeHealthOptions}. */
   readonly health?: RuntimeHealthOptions;
@@ -60,7 +63,10 @@ export interface StopResult {
   readonly stopped: readonly string[];
   /** Their `stop()` rejected. */
   readonly failed: readonly string[];
-  /** Their `stop()` outlasted the timeout; it may still settle later. */
+  /**
+   * Their `stop()` outlasted the timeout, and may still settle later; or
+   * the `start()` this stop waited for did, and is closed if it succeeds.
+   */
   readonly timedOut: readonly string[];
 }
 
@@ -83,13 +89,16 @@ export interface Runtime<D extends DependencyRecord, C extends DependencyRecord>
    * reverse, the call rejects with that error, and the next call tries again.
    * A dependency that a control restart brought up meanwhile counts as started.
    *
-   * @throws The failing dependency's error; or an `Error` while stopping.
+   * @throws The failing dependency's error; or an `Error` while stopping,
+   *   when a stop gives up on this start, or while the `start()` an earlier
+   *   stop gave up on has not settled and been closed.
    */
   ensureStarted(): Promise<void>;
   /**
    * Stops the clients, then the dependencies, in reverse start order. Waits
-   * for a start in progress first; does nothing when never started or
-   * already stopped. After a failed start it ends the health poll's retries,
+   * for a start in progress first, but gives up on it after
+   * `stopTimeoutMs`; does nothing when never started or already stopped.
+   * After a failed start it ends the health poll's retries,
    * until the next `ensureStarted()`, and stops a dependency restarted
    * since. Never rejects: a failed or slow stop is reported, and the rest
    * still stop.
@@ -117,6 +126,30 @@ type StopOutcome =
   | { readonly kind: 'stopped' }
   | { readonly kind: 'timedOut' }
   | { readonly kind: 'failed'; readonly error: unknown };
+
+/** A start that a stop gave up on: what had started by then, and the entry whose `start()` still hangs. */
+interface AbandonedStart {
+  readonly started: readonly Dependency[];
+  readonly hanging: Dependency;
+  /** The hanging `start()` itself. */
+  readonly work: Promise<void>;
+}
+
+type StartOutcome =
+  | { readonly kind: 'started' }
+  | { readonly kind: 'failed'; readonly error: unknown }
+  | ({ readonly kind: 'abandoned' } & AbandonedStart);
+
+/** What {@link startAll} needs from the runtime. */
+interface StartAllOptions {
+  /** Whether an entry already runs, and so counts as started without a `start()`. */
+  readonly isStarted: (entry: Dependency) => boolean;
+  /** Resolves when a stop gives up on this start. */
+  readonly givenUp: Promise<void>;
+  /** Milliseconds each `stop()` of a rollback gets. */
+  readonly stopTimeoutMs: number;
+  readonly logger: Logger;
+}
 
 const NOT_STOPPED: StopResult = { stopped: [], failed: [], timedOut: [] };
 
@@ -189,11 +222,12 @@ async function stopEach(entries: readonly Dependency[], timeoutMs: number, logge
 }
 
 /**
- * Starts `entries` in order. When one fails, stops those already started,
- * in reverse, and rethrows; the failed one keeps its own `error` status.
- * One for which `isStarted` holds counts as started without a `start()`.
+ * Starts `entries` in order and answers how that went; never rejects. When
+ * one fails, stops those already started, in reverse; the failed one keeps
+ * its own `error` status. When a stop gives up while one hangs, answers at
+ * once and leaves stopping the others to that stop.
  */
-async function startAll(entries: readonly Dependency[], isStarted: (entry: Dependency) => boolean, timeoutMs: number, logger: Logger): Promise<void> {
+async function startAll(entries: readonly Dependency[], { isStarted, givenUp, stopTimeoutMs, logger }: StartAllOptions): Promise<StartOutcome> {
   const started: Dependency[] = [];
 
   for (const entry of entries) {
@@ -203,15 +237,18 @@ async function startAll(entries: readonly Dependency[], isStarted: (entry: Depen
       continue;
     }
     try {
-      await entry.start();
-    } catch (err) {
-      logger.error({ dependency: entry.name, err }, 'dependency failed to start; rolling back');
-      await stopEach([...started].reverse(), timeoutMs, logger);
-      throw err;
+      const work = entry.start();
+      const isAbandoned = await Promise.race([work.then(() => false), givenUp.then(() => true)]);
+      if (isAbandoned) return { kind: 'abandoned', started, hanging: entry, work };
+    } catch (error) {
+      logger.error({ dependency: entry.name, err: error }, 'dependency failed to start; rolling back');
+      await stopEach([...started].reverse(), stopTimeoutMs, logger);
+      return { kind: 'failed', error };
     }
     started.push(entry);
     logger.info({ dependency: entry.name }, 'dependency started');
   }
+  return { kind: 'started' };
 }
 
 /** A key JavaScript treats as an array index, and so orders before every other key. */
@@ -334,29 +371,61 @@ export function createRuntime<
   let polling: Promise<HealthReport> | null = null;
   let startFailed = false;
   let lastStartRetryAt: number | undefined;
+  let giveUpOnStart: () => void = () => undefined;
+  let abandoned: AbandonedStart | null = null;
+  /** The entry whose `start()` a stop gave up on, until it settles and what it opened is closed. */
+  let unsettled: Dependency | null = null;
 
   /** Whether `entry` was started outside the runtime, as by a control restart after a failed start. */
   function isStarted(entry: Dependency): boolean {
     return entry.status === 'running' && !runningBeforeStart.has(entry);
   }
 
+  /** Whether `entry` was started outside the runtime and still holds what it opened, paused or not. */
+  function isLeftOpen(entry: Dependency): boolean {
+    return OPEN_STATUSES.has(entry.status) && !runningBeforeStart.has(entry) && entry !== unsettled;
+  }
+
+  /** Waits for a `start()` that a stop gave up on, and closes what it opened. */
+  async function closeWhenSettled({ hanging, work }: AbandonedStart): Promise<void> {
+    unsettled = hanging;
+    try {
+      await work;
+      await stopEach([hanging], stopTimeoutMs, logger);
+    } catch (err) {
+      logger.warn({ dependency: hanging.name, err }, 'dependency failed to start after a stop gave up on it');
+    } finally {
+      unsettled = null;
+    }
+  }
+
   async function begin(): Promise<void> {
     state = 'starting';
-    try {
-      await startAll(entries, isStarted, stopTimeoutMs, logger);
+    const givenUp = new Promise<void>((resolve) => { giveUpOnStart = resolve; });
+    const outcome = await startAll(entries, { isStarted, givenUp, stopTimeoutMs, logger });
+    startFailed = outcome.kind !== 'started';
+    if (outcome.kind === 'started') {
       state = 'running';
-      startFailed = false;
-    } catch (err) {
-      state = 'idle';
-      startFailed = true;
-      throw err;
+      return;
     }
+    if (outcome.kind === 'failed') {
+      state = 'idle';
+      throw outcome.error;
+    }
+    // Straight to `stopping`, so no call starts the runtime before the stop goes on.
+    state = 'stopping';
+    abandoned = outcome;
+    void closeWhenSettled(outcome);
+    throw new Error(`createRuntime: "${options.serviceId}" was stopped while "${outcome.hanging.name}" was starting`);
   }
 
   function ensureStarted(): Promise<void> {
     if (state === 'running') return Promise.resolve();
     if (state === 'stopping') {
       return Promise.reject(new Error(`createRuntime: "${options.serviceId}" is stopping`));
+    }
+    if (unsettled) {
+      return Promise.reject(new Error(`createRuntime: "${options.serviceId}" cannot start until the last start of "${unsettled.name}" has settled`));
     }
     starting ??= begin().finally(() => { starting = null; });
     return starting;
@@ -415,19 +484,34 @@ export function createRuntime<
     return report(await runner.run());
   }
 
+  /** Waits for the start in progress, and gives up on it after one stop timeout. */
+  async function settleStart(inProgress: Promise<void>): Promise<AbandonedStart | null> {
+    const timer = setTimeout(() => giveUpOnStart(), stopTimeoutMs);
+    await inProgress.catch(() => undefined);
+    clearTimeout(timer);
+    const given = abandoned;
+    abandoned = null;
+    if (given) logger.warn({ dependency: given.hanging.name, timeoutMs: stopTimeoutMs }, 'dependency start outlasted the stop timeout');
+    return given;
+  }
+
   async function halt(): Promise<StopResult> {
-    if (starting) await starting.catch(() => undefined);
+    const given = starting
+      ? await settleStart(starting)
+      : null;
     const isRunning = state === 'running';
     // After a failed start, only `stopped` keeps a later poll from retrying it.
     const isAwaitingRetry = state === 'idle' && startFailed;
-    if (!isRunning && !isAwaitingRetry) return NOT_STOPPED;
+    if (!isRunning && !isAwaitingRetry && !given) return NOT_STOPPED;
     state = 'stopping';
     const toStop = isRunning
       ? [...entries]
-      : entries.filter((entry) => OPEN_STATUSES.has(entry.status) && !runningBeforeStart.has(entry));
+      : entries.filter((entry) => given?.started.includes(entry) === true || isLeftOpen(entry));
     const result = await stopEach(toStop.reverse(), stopTimeoutMs, logger);
     state = 'stopped';
-    return result;
+    return given
+      ? { ...result, timedOut: [given.hanging.name, ...result.timedOut] }
+      : result;
   }
 
   return {

@@ -31,6 +31,14 @@ The runtime's `state` is `idle`, `starting`, `running`, `stopping` or
   After a failed start it stops only a dependency restarted since, paused or
   not, and the runtime goes to `stopped`, so no health poll starts it again.
   Before any start it does nothing.
+- A `stop()` during a start waits for it, since what the start opens has to
+  be closed. When a dependency is still starting `stopTimeoutMs` after the
+  call, the stop gives up on it: it stops what had started, reports that one
+  as timed out, and the `ensureStarted()` calls that waited reject. If that
+  `start()` succeeds later, the runtime closes it at once. Until it has
+  settled and been closed, a new `ensureStarted()` rejects and starts
+  nothing, since the same dependency cannot start twice. A rollback in
+  progress is waited for, each of its stops with its own `stopTimeoutMs`.
 
 A key that JavaScript reads as an array index, such as `"1"`, is refused,
 since it would start before every other key.
@@ -98,7 +106,7 @@ polls retry it again.
 | `dependencies` | `{}` | started in key order, before the clients |
 | `clients` | `{}` | started after the dependencies |
 | `logger` | `createConsoleLogger(serviceId)` | where the runtime and its runner log |
-| `stopTimeoutMs` | `10000` | milliseconds each `stop()` gets; finite, 0 or more |
+| `stopTimeoutMs` | `10000` | milliseconds each `stop()` gets, and how long a stop waits for a start in progress; finite, 0 or more |
 | `health.checkTimeoutMs` | `2000` | milliseconds each check, and a retried start, gets; finite, above 0 |
 | `health.checkCacheMs` | `5000` | milliseconds a poll's checks are shared, and the least time between two start retries; finite, 0 or more |
 
@@ -146,21 +154,22 @@ can carry the connection's address.
 `src/runtime.test.ts` covers the start and stop order, the typed records,
 `ensureStarted()` sharing a start and rolling back a failed one, a
 dependency restarted before a start and after a failed one, `stop()` with a
-slow and a failing dependency, and the option checks. For health,
-`health()` counts a client in `error` only when it is required, a
-dependency unless `required` is `false`, and is not ready while stopping
-or stopped though every entry reads `running`. `checkHealth()` runs on
-fake timers: a rejecting check reads `error` while the dependency's own
-status and `health()` stay `running`, with one log line each way;
-concurrent calls and the cache window run each check once; a hanging check
-fails at `checkTimeoutMs` with its signal aborted; clients count by
-`required`. Outside `running`, a lazy runtime is ready and neither starts
-nor checks; a stopping one runs no check and is not ready; a failed start
-is retried once per window and starts once the dependency is back;
-concurrent polls share one retry; a retry that outlasts the timeout is left
-running and is not ready until it settles, whether a poll or a request
-began it, and when it hangs on a later dependency than the one that failed;
-a failed start of an optional dependency is not ready either; a slow first
-start, and one after a stop, stay ready, though an earlier start failed;
-and a stopped runtime is not restarted, also when its last start had
-failed, or was failing while it stopped.
+slow and a failing dependency, a `stop()` that gives up on a start that
+hangs, with that start succeeding or failing later, and the option checks.
+For health, `health()` counts a client in `error` only when it is required,
+a dependency unless `required` is `false`, and is not ready while stopping
+or stopped though every entry reads `running`. `checkHealth()` runs on fake
+timers: a rejecting check reads `error` while the dependency's own status
+and `health()` stay `running`, with one log line each way; concurrent calls
+and the cache window run each check once; a hanging check fails at
+`checkTimeoutMs` with its signal aborted; clients count by `required`.
+Outside `running`, a lazy runtime is ready and neither starts nor checks; a
+stopping one runs no check and is not ready; a failed start is retried once
+per window and starts once the dependency is back; concurrent polls share
+one retry; a retry that outlasts the timeout is left running and is not
+ready until it settles, whether a poll or a request began it, and when it
+hangs on a later dependency than the one that failed; a failed start of an
+optional dependency is not ready either; a slow first start, and one after a
+stop, stay ready, though an earlier start failed; and a stopped runtime is
+not restarted, also when its last start had failed, or was failing while it
+stopped.
