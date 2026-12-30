@@ -172,15 +172,18 @@ function failedWith(failures: readonly Failure[], notes: readonly string[] = [])
   return { ok: false, failed, finding: gap(NAME, detail, fix) };
 }
 
+/** The instance names of `containers`, each once: the containers of a scaled service share one. */
+function namesOf(containers: readonly Seen[]): string {
+  return [...new Set(containers.map(({ instance }) => instance))].join(' and ');
+}
+
 function passedWith(seen: readonly Seen[], again: readonly Seen[], options: VerifyOptions): VerifyResult {
-  const healthy = ROLES.flatMap((role) => seen.filter((each) => each.role === role))
-    .map(({ instance }) => instance)
-    .join(' and ');
+  const healthy = namesOf(ROLES.flatMap((role) => seen.filter((each) => each.role === role)));
   const finding = again.length === 0
     ? ok(NAME, `${healthy} are healthy`)
     : warning(
       NAME,
-      `${healthy} are healthy, but only after ${again.map(({ instance }) => instance).join(' and ')} had ended ${MAX_RESTARTS} times or more and was removed and started again`,
+      `${healthy} are healthy, but only after ${namesOf(again)} had ended ${MAX_RESTARTS} times or more and was removed and started again`,
       `find out what the app misses when it starts: "docker logs" on the host shows the new container, and ${folderOf(options.input)}/.env and compose.override.yaml hold its settings`,
     );
   return { ok: true, failed: [], finding };
@@ -200,6 +203,9 @@ async function poll(run: Runner, options: VerifyOptions): Promise<VerifyResult> 
   const { sshHost } = input;
   /** The containers that were removed and started again. */
   const again: Seen[] = [];
+  /** The IDs seen so far, and those of the containers a removal made, which get no fresh start of their own. */
+  const known = new Set<string>();
+  const made = new Set<string>();
   let startFailed = false;
   /** The last answer of this round, and why the last poll had none. */
   let seen: readonly Seen[] | undefined;
@@ -221,6 +227,11 @@ async function poll(run: Runner, options: VerifyOptions): Promise<VerifyResult> 
 
       const now = answer.value;
       seen = now;
+      // A container first seen after a removal in its service is the one the removal made.
+      for (const { id, role } of now) {
+        if (!known.has(id) && again.some((each) => each.role === role)) made.add(id);
+        known.add(id);
+      }
       const others = foreign(now, options);
       if (others.length > 0) return failedWith(others);
 
@@ -231,7 +242,7 @@ async function poll(run: Runner, options: VerifyOptions): Promise<VerifyResult> 
       if (passed) return passedWith(now, again, options);
 
       worn = now.filter(({ role, restarts }) => ROLES.some((each) => each === role) && restarts >= MAX_RESTARTS);
-      const twice = worn.filter(({ role }) => again.some((each) => each.role === role));
+      const twice = worn.filter(({ id }) => made.has(id) || again.some((each) => each.id === id));
       if (twice.length > 0) {
         return failedWith(twice.map((each) => failure(each, 'keeps ending, also after it was removed and started again', logFix(options))));
       }

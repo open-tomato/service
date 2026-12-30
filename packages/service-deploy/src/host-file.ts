@@ -68,7 +68,7 @@ const NAME_KEY = /^name\s*:/;
 const NAME_LINE = /^name:[ \t]+(["']?)\$\{APP_ID\}-\$\{APP_SLOT\}\1(?:[ \t]+#.*)?[ \t]*$/;
 
 /** The labels a deploy finds its containers by. */
-const LABELS = ['app', 'role', 'slot', 'deploy'].map((name) => ({
+const LABELS = ['app', 'role', 'slot', 'instance', 'deploy'].map((name) => ({
   label: `open-tomato.${name}`,
   pattern: new RegExp(`(?<![\\w.=-])open-tomato\\.${name}["']?\\s*[:=]`),
 }));

@@ -42,9 +42,10 @@ template.
    Compose would fill it from the host's `.env`, or with the default, and the
    container could run under a wrong name or version.
 3. **A blank is missing.**
-4. **One of the labels `open-tomato.app`, `.role`, `.slot` and `.deploy` is
-   missing.** A deploy finds its containers by them. The labels `.repo`,
-   `.instance` and `.version` are not asked for.
+4. **One of the labels `open-tomato.app`, `.role`, `.slot`, `.instance` and
+   `.deploy` is missing.** A deploy finds its containers by them, and the
+   listing of containers reads all five. The labels `.repo` and `.version` are
+   not asked for.
 
 A line that holds only a comment counts for none of this. Its blanks are filled in
 all the same.

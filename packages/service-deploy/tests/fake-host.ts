@@ -239,6 +239,18 @@ function readCompose(text: string, variables: Readonly<Record<string, string>>) 
   return { project, services };
 }
 
+/** How many containers the override asks of each service, as in `serve:` with `scale: 2` under it. */
+function readScales(text: string): Readonly<Record<string, number>> {
+  const scales: Record<string, number> = {};
+  let service: string | undefined;
+  for (const line of text.split('\n')) {
+    service = /^ {2}([\w-]+):\s*$/.exec(line)?.[1] ?? service;
+    const scale = /^ {4}scale:\s*(\d+)\s*$/.exec(line)?.[1];
+    if (service && scale) scales[service] = Number(scale);
+  }
+  return scales;
+}
+
 /** A line of an sftp batch the host can carry out. */
 type BatchLine =
   | { readonly step: 'list'; readonly name: string }
@@ -404,16 +416,18 @@ export function createFakeHost(options: FakeHostOptions = {}): FakeHost {
       : error(`open ${FAKE_FOLDER}/${missing}: no such file or directory`);
   }
 
-  /** The container a service has already. One that was made from another file is removed, as Compose does to replace it. */
-  function keep(project: string, { name, labels }: Service): Held | undefined {
-    const at = held.findIndex((each) => each.project === project && each.labels['open-tomato.role'] === name);
-    const found = held[at];
-    if (!found || Object.entries(labels).every(([label, value]) => found.labels[label] === value)) return found;
-    held.splice(at, 1);
-    return undefined;
+  /** The containers a service has already, up to its scale. Those made from another file are removed, as Compose does to replace them. */
+  function keep(project: string, { name, labels }: Service, scale: number): readonly Held[] {
+    const own = held.filter((each) => each.project === project && each.labels['open-tomato.role'] === name);
+    const fits = (each: Held) => Object.entries(labels).every(([label, value]) => each.labels[label] === value);
+    for (const each of own.filter((one) => !fits(one))) held.splice(held.indexOf(each), 1);
+    return own.filter(fits).slice(0, scale);
   }
 
-  /** What `up -d` does: creates the services the project lacks or has from another file, and starts those that do not run. */
+  /**
+   * What `up -d` does: creates the containers the project lacks, up to each service's scale in the override, or
+   * has from another file, and starts those that do not run.
+   */
   function up(): Partial<CommandResult> {
     const problem = composeProblem();
     if (problem) return problem;
@@ -421,9 +435,13 @@ export function createFakeHost(options: FakeHostOptions = {}): FakeHost {
     const variables = { APP_ID: APP, ...variablesOf(files.get('.env') ?? '') };
     const { project, services } = readCompose(files.get('compose.next.yaml') ?? '', variables);
     if (services.length === 0) return error('no service selected');
-    const started = services.map((service) => {
+    const scales = readScales(files.get('compose.override.yaml') ?? '');
+    const started = services.flatMap((service) => {
       const { name, labels } = service;
-      return { name, container: keep(project, service) ?? create(project, labels, scriptedLife(nextBehaviour(name))) };
+      const scale = scales[name] ?? 1;
+      const kept = keep(project, service, scale);
+      const made = Array.from({ length: scale - kept.length }, () => create(project, labels, scriptedLife(nextBehaviour(name))));
+      return [...kept, ...made].map((container) => ({ name, container }));
     });
 
     const serve = started.find(({ name }) => name === 'serve');

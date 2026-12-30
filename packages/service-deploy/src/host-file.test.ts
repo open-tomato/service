@@ -175,7 +175,7 @@ describe('fillTemplate', () => {
     expect(detail).not.toContain('acme/x');
   });
 
-  it.each(['app', 'role', 'slot', 'deploy'])('refuses a template without the label %s', (label) => {
+  it.each(['app', 'role', 'slot', 'instance', 'deploy'])('refuses a template without the label %s', (label) => {
     const problem = refused(changed(`open-tomato.${label}:`, `example.${label}:`));
 
     expect(problem.detail).toContain(`open-tomato.${label}`);
@@ -190,7 +190,7 @@ describe('fillTemplate', () => {
     expect(refused(changed('open-tomato.role:', line)).detail).toContain('open-tomato.role');
   });
 
-  it.each(['repo', 'instance', 'version'])('asks for no label %s', (label) => {
+  it.each(['repo', 'version'])('asks for no label %s', (label) => {
     expect(filled(changed(`open-tomato.${label}:`, `example.${label}:`))).toContain(`example.${label}:`);
   });
 
