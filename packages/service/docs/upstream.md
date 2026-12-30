@@ -47,11 +47,9 @@ host app, whose own handler decides what its caller sees.
 
 ## One set for every copy of the core
 
-A bundler can load the core more than once in a process. Next.js does: it
-gives `instrumentation.ts` and the routes separate copies, so the client is
-made in one and its error is answered in another. A set held by the module
-would be empty in the second copy, so the set lives on `globalThis` under a
-`Symbol.for` key.
+Next.js loads one copy of the core for `instrumentation.ts` and another for
+the routes, so a client can be made in one and its error answered in the
+other. Both use one set, through `sharedWeakSet`.
 
 For the same reason the `AppError` rule is applied when the error is marked.
 A client and the error classes its methods throw are normally imported by

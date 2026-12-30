@@ -1,5 +1,11 @@
-/** The errors a service escalated, kept by identity and never on the error itself. */
-const escalated = new WeakSet<object>();
+import { sharedWeakSet } from './shared-set.js';
+
+/**
+ * The errors a service escalated, kept by identity and never on the error
+ * itself. The copy of the core that escalates an error and the copy a host
+ * reads it with share the set.
+ */
+const escalated = sharedWeakSet('open-tomato.service.escalated-errors');
 
 /**
  * Marks an error as escalated, so {@link isEscalated} reads `true` for it.

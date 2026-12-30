@@ -1,18 +1,12 @@
 import { AppError } from './errors.js';
+import { sharedWeakSet } from './shared-set.js';
 
 /**
- * The key the set lives under on `globalThis`. A bundler can load the core
- * more than once in a process, as Next.js does for `instrumentation.ts` and
- * the routes, so the copy that made a client and the copy that answers its
- * error find one set here. `Symbol.for` gives every copy the same key.
+ * The errors a client's calls threw, kept by identity and never on the error
+ * itself. The copy of the core that made a client and the copy that answers
+ * its error share the set.
  */
-const UPSTREAM_KEY = Symbol.for('open-tomato.service.upstream-errors');
-
-/** `globalThis`, as the holder of the set. */
-const shared = globalThis as { [UPSTREAM_KEY]?: WeakSet<object> };
-
-/** The errors a client's calls threw, kept by identity and never on the error itself. */
-const upstream = shared[UPSTREAM_KEY] ??= new WeakSet<object>();
+const upstream = sharedWeakSet('open-tomato.service.upstream-errors');
 
 /**
  * Marks an error as thrown by a call of a `createHttpClient` client, so

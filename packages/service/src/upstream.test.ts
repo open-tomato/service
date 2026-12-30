@@ -60,6 +60,15 @@ async function thrownThrough(copy: CoreCopy, thrown: unknown): Promise<unknown> 
 }
 
 describe('across two module copies of the core', () => {
+  it('keeps its set under the key 2.3.0 uses, so both versions share it', () => {
+    const error = new Error('refused');
+
+    markUpstream(error);
+
+    const sets = globalThis as Record<symbol, WeakSet<object> | undefined>;
+    expect(sets[Symbol.for('open-tomato.service.upstream-errors')]?.has(error)).toBe(true);
+  });
+
   it('answers a peer\'s 404 with 502 when another copy made the client', async () => {
     const maker = await loadCopy();
     const answerer = await loadCopy();

@@ -132,3 +132,98 @@ describe('CircuitBreaker', () => {
     });
   });
 });
+
+describe('instanceof CircuitOpenError', () => {
+  it('rejects anything that is not one, an error with its name and message included', () => {
+    const lookalike = Object.assign(new Error('Circuit is open — call rejected'), { name: 'CircuitOpenError' });
+
+    expect(lookalike instanceof CircuitOpenError).toBe(false);
+    expect((null as unknown) instanceof CircuitOpenError).toBe(false);
+    expect(('CircuitOpenError' as unknown) instanceof CircuitOpenError).toBe(false);
+  });
+
+  it('tells a subclass from the class it extends', () => {
+    class QuotesOpenError extends CircuitOpenError {}
+
+    expect(new QuotesOpenError() instanceof QuotesOpenError).toBe(true);
+    expect(new QuotesOpenError() instanceof CircuitOpenError).toBe(true);
+    expect(new CircuitOpenError() instanceof QuotesOpenError).toBe(false);
+  });
+
+  it('narrows to the subclass in the types, so its own fields can be read', () => {
+    class QuotesOpenError extends CircuitOpenError {
+      readonly retryAfter = 30;
+    }
+    const retryAfterOf = (error: unknown): number | undefined => error instanceof QuotesOpenError
+      ? error.retryAfter
+      : undefined;
+
+    expect(retryAfterOf(new QuotesOpenError())).toBe(30);
+    expect(retryAfterOf(new CircuitOpenError())).toBeUndefined();
+  });
+
+  it('adds no property of its own to the error', () => {
+    expect(Reflect.ownKeys(new CircuitOpenError()).sort()).toEqual(['message', 'name', 'stack']);
+  });
+});
+
+/** One loaded copy of the core, as a bundler such as Next.js makes one per entry. */
+interface CoreCopy {
+  readonly breaker: typeof import('./circuit-breaker.js')
+  readonly client: typeof import('./http-client.js')
+  readonly response: typeof import('./error-response.js')
+}
+
+/** Loads the core's modules afresh, sharing none with an earlier copy. */
+async function loadCopy(): Promise<CoreCopy> {
+  vi.resetModules();
+  return {
+    breaker: await import('./circuit-breaker.js'),
+    client: await import('./http-client.js'),
+    response: await import('./error-response.js'),
+  };
+}
+
+/** What a caller catches from a breaker of `copy` that is open. */
+async function rejectedByOpenBreaker(copy: CoreCopy): Promise<unknown> {
+  const breaker = new copy.breaker.CircuitBreaker({ threshold: 1 });
+  await breaker.call(() => Promise.reject(new Error('peer down'))).catch(() => undefined);
+  return breaker.call(async () => 'should not reach').catch((error: unknown) => error);
+}
+
+describe('across two module copies of the core', () => {
+  it('reads another copy\'s CircuitOpenError as an instance', async () => {
+    const maker = await loadCopy();
+    const reader = await loadCopy();
+
+    const caught = await rejectedByOpenBreaker(maker);
+
+    expect(maker.breaker.CircuitOpenError).not.toBe(reader.breaker.CircuitOpenError);
+    expect(caught instanceof reader.breaker.CircuitOpenError).toBe(true);
+  });
+
+  it('answers 503 for a breaker another copy opened', async () => {
+    const maker = await loadCopy();
+    const answerer = await loadCopy();
+
+    const caught = await rejectedByOpenBreaker(maker);
+
+    expect(answerer.response.toErrorResponse(caught))
+      .toStrictEqual({ status: 503, body: { code: 'SERVICE_UNAVAILABLE', message: 'Service unavailable' } });
+  });
+
+  it('answers 503 for the open breaker of a client another copy made', async () => {
+    const maker = await loadCopy();
+    const answerer = await loadCopy();
+    const client = maker.client.createHttpClient({
+      async random(): Promise<never> {
+        throw new Error('peer down');
+      },
+    }, { name: 'quotes', retry: { attempts: 1 }, circuitBreaker: { threshold: 1 } });
+    await client.random().catch(() => undefined);
+
+    const caught = await client.random().then(() => undefined, (error: unknown) => error);
+
+    expect(answerer.response.toErrorResponse(caught).status).toBe(503);
+  });
+});
