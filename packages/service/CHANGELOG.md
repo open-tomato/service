@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.1 — 2026-12-30, A client no longer shows its SDK's own check and required; An open breaker answers 503 in Next.js
+<!-- rafa:fragments rafa-134-spec-runtime-bug-sweep-service fix-137-open-breaker-answers-503 -->
+
+- service: `TypedClient<T>` leaves an SDK's own `check` and `required` out, as the client does at run time, so an unguarded `client.check(signal)` no longer compiles; only a client over an SDK with its own `check` or `required` changes, `clients.get` leaves the two names out for it as well, and the SDK's own method is called on the SDK itself (#112)
+- errors: `instanceof CircuitOpenError` holds for an error made by another copy of the core, so an open breaker answers 503 `SERVICE_UNAVAILABLE` in a Next.js app with an eager start, where it answered 500 (#137)
+- errors: `isEscalated` and `AppError.escalated` read a mark made by another copy of the core, so `onRequestError` in a Next.js `instrumentation.ts` can tell an error a route escalated (#137)
+
 ## 2.3.0 — 2026-12-29, A peer's 4xx no longer reaches the caller
 <!-- rafa:fragments fix-102-upstream-4xx-stays-inside -->
 

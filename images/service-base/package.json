@@ -1,6 +1,6 @@
 {
   "name": "@open-tomato/service-base",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "description": "The base image of every app on the @open-tomato/service stack: Bun and the instance monitor",
   "license": "Apache-2.0",
   "author": "Marcos Tomatti",

@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.1.0 — 2026-12-30, service-deploy checks a private app's tag with the token alone; service-deploy refuses a redirected tag lookup when the token is set; service-deploy switches an app to a new version beside the old one, and has a deploy rollback
+<!-- rafa:fragments rafa-135-spec-deploy-packing-sweep-service-deploy rafa-148-spec-tag-lookup-refuses-service-deploy rafa-40-spec-switch-four-phases-service-deploy -->
+
+- service-deploy: `check` looks the tag up with `GIT_AUTH_TOKEN` when it is set, so a private app repo needs no login stored in git on the operator's machine; stored logins are then not used, and a token the remote refuses is a `tag-on-remote` gap (#125)
+- service-deploy: an app whose `package.json` name ends in `-` is refused before any command runs, with a fix that says how the name must close; before, it failed at its build, since Docker takes no such image name (#125)
+- service-deploy: `build` and `build-base` name the full tag ref, `refs/tags/<tag>`, so a branch with the same name as the tag is no longer built in its place (#125)
+- service-deploy: a renamed repo whose old URL still redirects now stops at `check` until `package.json` names the new URL (#139)
+- service-deploy: `deploy` ends with a `switch` step: the new version starts in the slot that does not run, and the old one is stopped only once the new one is healthy and the files are renamed (#40)
+- service-deploy: `service-deploy switch <tag>` runs that step alone, for a tag whose image is in the registry (#40)
+- service-deploy: `service-deploy deploy:rollback` goes back to the version before the one that serves, by the same switch, with no build and no push, and takes no argument (#40)
+- service-deploy: a new version that does not get healthy is removed, and the logs of its containers are saved in `deploy-logs/` in the app's folder on the host, where they can hold secrets (#40)
+- service-deploy: each deploy writes `deploy-logs/<deploy id>.json` on the host, with its phases, instance names and actor (#40)
+- service-deploy: `check` names a leftover `compose.next.yaml`, a `compose.yaml` without a header, containers the folder does not account for, and a `deploy/compose.yaml` at the tag that cannot be filled in, each as a gap (#40)
+- service-deploy: `--help` names the five steps and `deploy:rollback`, and no longer says that no command starts a container (#40)
+
 ## 1.0.0 — 2026-12-28, First release: check, build-base, build and publish
 <!-- rafa:fragments rafa-39-spec-open-tomato-service-deploy -->
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.4.0 — 2026-12-30, service-mcp can check each HTTP caller with an authorize option
+<!-- rafa:fragments rafa-37-spec-authorize-service-mcp-service-mcp -->
+
+- service-mcp: `createMCP` takes an `authorize` check that decides which HTTP requests reach the server, and a refused caller gets `401` (#37)
+
 ## 2.3.0 — 2026-12-21, Readiness and liveness routes on the HTTP health server
 <!-- rafa:fragments rafa-87-spec-dependency-check-after-service-mcp -->
 

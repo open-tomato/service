@@ -1,9 +1,7 @@
----
-plan: rafa-38-spec-base-image-open
-title: The base image of every app, with its instance monitor
-level: major
-package: @open-tomato/service-base
----
+# Changelog
+
+## 1.0.0 — 2026-12-30, The base image of every app, with its instance monitor
+<!-- rafa:fragments rafa-38-spec-base-image-open-service-base -->
 
 - service-base: the base image on `oven/bun:1.3.14-slim`, with a non-root `bun` user, `/app` as the work folder and an empty `/app/data` (#38)
 - service-base: the instance monitor as the image's command: `serve` runs `db:migrate` and then `serve`, and `mcp` runs `mcp` and never migrates (#38)

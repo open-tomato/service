@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.2 — 2026-12-30, An uncaught exception during a shutdown exits 1
+<!-- rafa:fragments rafa-134-spec-runtime-bug-sweep-service-express -->
+
+- service-express: an uncaught exception while a `SIGTERM` or `SIGINT` shutdown is under way makes the process exit 1 once the shutdown is done, where it used to exit 0 (#114)
+
 ## 2.2.1 — 2026-12-29, Plain http responses leave out upgrade-insecure-requests
 <!-- rafa:fragments fix-csp-plain-http -->
 
