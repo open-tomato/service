@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.2 — 2026-12-30, Log filters stack across copies of the core; The core's error classes keep their names in a minified bundle
+<!-- rafa:fragments fix-log-filter-across-core-copies fix-error-names-in-bundles -->
+
+- log filter: a filter added to a logger that another copy of the core filtered runs after that logger's own rules, as in Next.js, where `instrumentation.ts` and the routes each load a copy. It ran before them, so a `scoped` or `inDomain` filter could rewrite the text a root rule redacts and leave a secret in the log. Both copies need this version or later
+- errors: `AppError`, its subclasses and `CircuitOpenError` write out their class name, so `err.name` and a log line's `err.type` keep it in a minified bundle, as `next build` makes. Both were empty there. A subclass of your own keeps its name when it writes out a `static name`; the `err.name` of one left without a name is that of the class it extends
+
 ## 2.3.1 — 2026-12-30, A client no longer shows its SDK's own check and required; An open breaker answers 503 in Next.js
 <!-- rafa:fragments rafa-134-spec-runtime-bug-sweep-service fix-137-open-breaker-answers-503 -->
 
