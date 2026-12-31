@@ -14,8 +14,8 @@ containers to touch is for the phases that call it.
 | `removeContainers` | `docker rm --force` | 30 s |
 | `stopContainers` | one `docker stop` for all IDs | 120 s |
 
-Each goes through `dockerCommand` with the host, so no shell on the host reads an
-argument. An empty list of IDs runs no command and succeeds.
+Each goes through `hostDockerCommand`, to the Docker of an alias or, without one, to
+that of the machine it runs on. No shell on the host reads an argument in either mode. An empty list of IDs runs no command and succeeds.
 
 `listContainers` takes an app or a deploy, and filters by `open-tomato.app` or
 `open-tomato.deploy`. It uses the value as given, so the caller checks it. Every
@@ -26,7 +26,8 @@ other function takes IDs, which come from a list.
 An answer is a value, or a reason with a kind:
 
 - `unreachable`: the host said nothing. The connection failed, the time ran out,
-  or `docker` could not be started on this machine.
+  or `docker` could not be started on this machine. Only with an alias is there a
+  connection that can fail; without one the same exit code or text is `failed`.
 - `failed`: Docker on the host was reached and ended with an error.
 - `unusable`: Docker answered, and the answer does not read as one.
 
@@ -93,10 +94,10 @@ into no finding and is not printed.
 
 ## Tests
 
-`src/switch/containers.test.ts` uses the fake runner. Each of the five calls gets
-the same answers: a failed connection, a timeout, a missing `docker` and a refusal
-whose text must not come back. The list is read with one bad value at a time beside
-a good container.
+`src/switch/containers.test.ts` uses the fake runner, in both modes. Each of the five
+calls gets the same answers: a failed connection, a timeout, a missing `docker` and a
+refusal whose text must not come back. The list is read with one bad value at a time
+beside a good container.
 
 The fake runner cannot tell whether Docker takes a format. A change to one has to
 be tried with the real client.

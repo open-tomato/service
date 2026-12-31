@@ -15,6 +15,9 @@ functions are pure: they return commands and start nothing.
 where there is none, so on the host such a module fails before it sends a command
 there.
 
+`typedOnHost` builds no command to run. It gives the text of one for a fix, such as
+`ssh deploy-host docker ps`, and without an alias `docker ps`.
+
 ## The two shapes
 
 `<folder>` is the app's folder.
@@ -63,7 +66,9 @@ there, so a failure is a real one, and nothing is copied after it.
 - **The slash** after a listed folder has `ls` list what a link to a folder holds,
   as for the folder itself, and fail for a file. `ls` prints bare names and a
   `total` line, where sftp prints each entry with its whole path. `LC_ALL=C` keeps
-  the output and the errors the same in every locale.
+  the output and the errors the same in every locale. `TIME_STYLE` and
+  `QUOTING_STYLE` are removed, since each changes what `ls` prints even then, and
+  `checks/app-folder` reads the date and the names.
 - **A missing folder** runs nothing, as the `cd` does over ssh. The runner then
   answers with exit code 1.
 - **A hook without a `#!` line** runs, as it does from a shell. That is Node's doing:

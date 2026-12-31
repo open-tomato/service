@@ -1,9 +1,10 @@
-import type { DockerCommandOptions } from '../commands.js';
+import type { HostAlias } from '../host-commands.js';
 import type { Slot } from '../host-file.js';
 import type { Runner } from '../runner.js';
 
 import { ask, unanswered } from '../checks/reply.js';
-import { dockerCommand, QUICK_TIMEOUT_MS } from '../commands.js';
+import { QUICK_TIMEOUT_MS } from '../commands.js';
+import { hostDockerCommand } from '../host-commands.js';
 import { APP_ID_PATTERN } from '../input.js';
 
 /** The time limit of {@link stopContainers}: 120 seconds. */
@@ -91,10 +92,11 @@ function oneOf<Known extends string>(known: readonly Known[], text: string): Kno
 /** Runs one `docker` command on the host, and gives both its outputs when it ends with 0. */
 async function askDocker(
   run: Runner,
+  sshHost: HostAlias,
   args: readonly string[],
-  options: Required<Pick<DockerCommandOptions, 'sshHost' | 'timeoutMs'>>,
+  timeoutMs: number,
 ): Promise<DockerAnswer<{ readonly stdout: string; readonly stderr: string }>> {
-  const reply = await ask(run, dockerCommand(args, options));
+  const reply = await ask(run, hostDockerCommand(sshHost, args, { timeoutMs }));
   const reason = unanswered(reply);
   if (reason) return { ok: false, kind: 'unreachable', reason };
 
@@ -141,21 +143,21 @@ function readCondition(fields: readonly string[]): ContainerCondition | undefine
  * Lists containers by their label, stopped ones included.
  *
  * @param run - Runs the command.
- * @param sshHost - The host's ssh alias.
+ * @param sshHost - The host's ssh alias, or `undefined` on the host.
  * @param owner - The app or the deploy they belong to.
  * @returns The containers, none being an answer too. One container that does not
  * read as a deploy's makes the whole answer `unusable`.
  */
 export async function listContainers(
   run: Runner,
-  sshHost: string,
+  sshHost: HostAlias,
   owner: ContainerOwner,
 ): Promise<DockerAnswer<readonly ListedContainer[]>> {
   const label = 'app' in owner
     ? `open-tomato.app=${owner.app}`
     : `open-tomato.deploy=${owner.deploy}`;
   const args = ['ps', '--all', '--no-trunc', '--filter', `label=${label}`, '--format', LIST_FORMAT];
-  const answer = await askDocker(run, args, { sshHost, timeoutMs: QUICK_TIMEOUT_MS });
+  const answer = await askDocker(run, sshHost, args, QUICK_TIMEOUT_MS);
   if (!answer.ok) return answer;
 
   const value = readLines(answer.value.stdout, readListed);
@@ -168,19 +170,19 @@ export async function listContainers(
  * Reads how containers are doing, all with one command.
  *
  * @param run - Runs the command. It is not called without an ID.
- * @param sshHost - The host's ssh alias.
+ * @param sshHost - The host's ssh alias, or `undefined` on the host.
  * @param ids - The IDs, from {@link listContainers}.
  * @returns One condition for each ID, in Docker's order. It is `failed` when one
  * of the containers is gone.
  */
 export async function inspectContainers(
   run: Runner,
-  sshHost: string,
+  sshHost: HostAlias,
   ids: readonly string[],
 ): Promise<DockerAnswer<readonly ContainerCondition[]>> {
   if (ids.length === 0) return { ok: true, value: [] };
   const args = ['inspect', '--type', 'container', '--format', INSPECT_FORMAT, ...ids];
-  const answer = await askDocker(run, args, { sshHost, timeoutMs: QUICK_TIMEOUT_MS });
+  const answer = await askDocker(run, sshHost, args, QUICK_TIMEOUT_MS);
   if (!answer.ok) return answer;
 
   const value = readLines(answer.value.stdout, readCondition);
@@ -228,13 +230,13 @@ function mergeLogs(stdout: string, stderr: string): string {
  * Reads what a container printed.
  *
  * @param run - Runs the command. Its result keeps the end of each output only.
- * @param sshHost - The host's ssh alias.
+ * @param sshHost - The host's ssh alias, or `undefined` on the host.
  * @param id - The container's ID, from {@link listContainers}.
  * @returns stdout and stderr as one text in the order of time, each line opening
  * with its time. It can hold a secret: put it in no finding, and print it nowhere.
  */
-export async function readContainerLog(run: Runner, sshHost: string, id: string): Promise<DockerAnswer<string>> {
-  const answer = await askDocker(run, ['logs', '--timestamps', id], { sshHost, timeoutMs: QUICK_TIMEOUT_MS });
+export async function readContainerLog(run: Runner, sshHost: HostAlias, id: string): Promise<DockerAnswer<string>> {
+  const answer = await askDocker(run, sshHost, ['logs', '--timestamps', id], QUICK_TIMEOUT_MS);
   return answer.ok
     ? { ok: true, value: mergeLogs(answer.value.stdout, answer.value.stderr) }
     : answer;
@@ -243,13 +245,13 @@ export async function readContainerLog(run: Runner, sshHost: string, id: string)
 /** Runs a command that changes the containers `ids`, or none when there are none. */
 async function change(
   run: Runner,
-  sshHost: string,
+  sshHost: HostAlias,
   args: readonly string[],
   ids: readonly string[],
   timeoutMs: number,
 ): Promise<DockerAnswer<undefined>> {
   if (ids.length === 0) return { ok: true, value: undefined };
-  const answer = await askDocker(run, [...args, ...ids], { sshHost, timeoutMs });
+  const answer = await askDocker(run, sshHost, [...args, ...ids], timeoutMs);
   return answer.ok
     ? { ok: true, value: undefined }
     : answer;
@@ -259,11 +261,11 @@ async function change(
  * Removes containers, running ones included, with no time to finish.
  *
  * @param run - Runs the command. It is not called without an ID.
- * @param sshHost - The host's ssh alias.
+ * @param sshHost - The host's ssh alias, or `undefined` on the host.
  * @param ids - The IDs, from {@link listContainers}.
  * @returns No value. After a failure some of them may be gone.
  */
-export function removeContainers(run: Runner, sshHost: string, ids: readonly string[]): Promise<DockerAnswer<undefined>> {
+export function removeContainers(run: Runner, sshHost: HostAlias, ids: readonly string[]): Promise<DockerAnswer<undefined>> {
   return change(run, sshHost, ['rm', '--force'], ids, QUICK_TIMEOUT_MS);
 }
 
@@ -272,10 +274,10 @@ export function removeContainers(run: Runner, sshHost: string, ids: readonly str
  * the `stop_grace_period` of its Compose file.
  *
  * @param run - Runs the command. It is not called without an ID.
- * @param sshHost - The host's ssh alias.
+ * @param sshHost - The host's ssh alias, or `undefined` on the host.
  * @param ids - The IDs, from {@link listContainers}.
  * @returns No value. After a failure some of them may have stopped.
  */
-export function stopContainers(run: Runner, sshHost: string, ids: readonly string[]): Promise<DockerAnswer<undefined>> {
+export function stopContainers(run: Runner, sshHost: HostAlias, ids: readonly string[]): Promise<DockerAnswer<undefined>> {
   return change(run, sshHost, ['stop'], ids, STOP_TIMEOUT_MS);
 }

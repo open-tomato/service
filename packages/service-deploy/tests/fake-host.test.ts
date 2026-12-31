@@ -34,7 +34,7 @@ import {
   stopContainers,
 } from '../src/switch/containers.js';
 
-import { LS_LINE, MODES, onThisDocker, parseLs } from './fake-host-modes.js';
+import { LS_LINE, MODES, parseLs } from './fake-host-modes.js';
 import { createFakeHost, FAKE_FOLDER, FAKE_SSH_HOST, healthySlots, LOG_SECRET } from './fake-host.js';
 import { createFakeRunner } from './fake-runner.js';
 
@@ -73,12 +73,7 @@ function localFile(text: string, name = 'upload'): string {
 
 /** The hosts of one mode, and the commands of `src/host-commands.ts` a test sends them. */
 function inMode(sshHost: HostAlias) {
-  function create(options: FakeHostOptions = {}): FakeHost {
-    const host = createFakeHost({ ...options, onHost: sshHost === undefined });
-    return sshHost === undefined
-      ? { ...host, run: (command, how) => host.run(onThisDocker(command), how) }
-      : host;
-  }
+  const create = (options: FakeHostOptions = {}): FakeHost => createFakeHost({ ...options, onHost: sshHost === undefined });
   const send = async (host: FakeHost, commands: CommandList) => (await askInOrder(host.run, commands)).result;
   const folderCommand = (host: FakeHost, name: FolderCommand) => host.run(hostFolderCommand(sshHost, FAKE_FOLDER, name));
   const upload = (host: FakeHost, text: string, name = NEXT) => send(host, uploadCommands(sshHost, FAKE_FOLDER, localFile(text), name));
@@ -255,7 +250,7 @@ describe.each(MODES)('starting a slot, %s', (_mode, sshHost) => {
 
     expect((await folderCommand(host, command)).exitCode).toBe(0);
 
-    const answer = await listContainers(host.run, FAKE_SSH_HOST, { deploy: DEPLOY });
+    const answer = await listContainers(host.run, sshHost, { deploy: DEPLOY });
     expect(answer).toMatchObject({ ok: true });
     expect(answer.ok && answer.value).toEqual(expect.arrayContaining([
       { id: one(host, 'serve').id, state: 'running', app: 'orders', role: 'serve', slot: 'b', instance: 'orders-serve-k3f9a2', deploy: DEPLOY },
@@ -276,15 +271,15 @@ describe.each(MODES)('starting a slot, %s', (_mode, sshHost) => {
     const host = await startedHost({ files: { '.env': 'APP_ID=other\n' } });
 
     expect(fresh(host).map(({ app }) => app)).toEqual(['other', 'other']);
-    expect(await listContainers(host.run, FAKE_SSH_HOST, { app: 'other' })).toMatchObject({ ok: true, value: [{}, {}] });
+    expect(await listContainers(host.run, sshHost, { app: 'other' })).toMatchObject({ ok: true, value: [{}, {}] });
   });
 
   it('keeps what runs, starts what is stopped and creates only what is missing when it runs again', async () => {
     const host = await startedHost();
     const [serve, mcp] = [one(host, 'serve').id, one(host, 'mcp').id];
 
-    await removeContainers(host.run, FAKE_SSH_HOST, [serve]);
-    await stopContainers(host.run, FAKE_SSH_HOST, [mcp]);
+    await removeContainers(host.run, sshHost, [serve]);
+    await stopContainers(host.run, sshHost, [mcp]);
     await folderCommand(host, 'up');
 
     expect(fresh(host)).toHaveLength(2);
@@ -316,7 +311,7 @@ describe.each(MODES)('starting a slot whose override scales a service, %s', (_mo
     const host = await startedHost({ files: { 'compose.override.yaml': SCALED } });
     const [first, second] = fresh(host).filter(({ role }) => role === 'serve');
 
-    await removeContainers(host.run, FAKE_SSH_HOST, [first?.id ?? '']);
+    await removeContainers(host.run, sshHost, [first?.id ?? '']);
     await folderCommand(host, 'up');
 
     const serves = ids(fresh(host).filter(({ role }) => role === 'serve'));
@@ -344,7 +339,7 @@ describe.each(MODES)('how a new container behaves over time, %s', (_mode, sshHos
   const { create, folderCommand, startedHost } = inMode(sshHost);
 
   async function inspected(host: FakeHost, role: string) {
-    const answer = await inspectContainers(host.run, FAKE_SSH_HOST, [one(host, role).id]);
+    const answer = await inspectContainers(host.run, sshHost, [one(host, role).id]);
     if (!answer.ok) throw new Error(answer.reason);
     return answer.value[0];
   }
@@ -387,7 +382,7 @@ describe.each(MODES)('how a new container behaves over time, %s', (_mode, sshHos
     for (let round = 0; round < 3; round += 1) {
       await folderCommand(host, 'up');
       health.push(one(host, 'serve').health);
-      await removeContainers(host.run, FAKE_SSH_HOST, [one(host, 'serve').id]);
+      await removeContainers(host.run, sshHost, [one(host, 'serve').id]);
     }
 
     expect(health).toEqual(['starting', 'healthy', 'healthy']);
@@ -400,7 +395,7 @@ describe.each(MODES)('how a new container behaves over time, %s', (_mode, sshHos
     await folderCommand(host, 'up');
 
     await host.wait(10_000);
-    await stopContainers(host.run, FAKE_SSH_HOST, [one(host, 'serve').id]);
+    await stopContainers(host.run, sshHost, [one(host, 'serve').id]);
     await host.wait(60_000);
 
     expect(one(host, 'serve')).toMatchObject({ state: 'exited', restarts: 1 });
@@ -428,7 +423,7 @@ describe.each(MODES)('up, where Compose waits for serve, %s', (_mode, sshHost) =
     await folderCommand(host, 'up');
     const mcp = one(host, 'mcp').id;
 
-    await removeContainers(host.run, FAKE_SSH_HOST, [one(host, 'serve').id]);
+    await removeContainers(host.run, sshHost, [one(host, 'serve').id]);
 
     expect((await folderCommand(host, 'up')).exitCode).toBe(0);
     expect(one(host, 'mcp')).toMatchObject({ id: mcp, state: 'running' });
@@ -457,14 +452,14 @@ describe.each(MODES)('the containers of the host, %s', (_mode, sshHost) => {
       { app: 'orders', role: 'serve', slot: 'a', state: 'running', health: 'healthy', restarts: 0 },
       { app: 'orders', role: 'mcp', slot: 'a', state: 'exited', health: 'unhealthy', restarts: 2 },
     ]);
-    const answer = await listContainers(host.run, FAKE_SSH_HOST, { app: 'orders' });
+    const answer = await listContainers(host.run, sshHost, { app: 'orders' });
     expect(answer).toMatchObject({ ok: true, value: [{}, {}] });
   });
 
   it('are listed by their label alone', async () => {
     const host = await startedHost();
     const owned = async (owner: Parameters<typeof listContainers>[2]) => {
-      const answer = await listContainers(host.run, FAKE_SSH_HOST, owner);
+      const answer = await listContainers(host.run, sshHost, owner);
       return answer.ok
         ? ids(answer.value).sort()
         : [];
@@ -478,19 +473,19 @@ describe.each(MODES)('the containers of the host, %s', (_mode, sshHost) => {
   it('cannot be inspected once one of them is gone', async () => {
     const host = await startedHost();
     const [serve, mcp] = [one(host, 'serve').id, one(host, 'mcp').id];
-    await removeContainers(host.run, FAKE_SSH_HOST, [serve]);
+    await removeContainers(host.run, sshHost, [serve]);
 
-    expect(await inspectContainers(host.run, FAKE_SSH_HOST, [serve, mcp])).toMatchObject({ ok: false, kind: 'failed' });
-    expect(await inspectContainers(host.run, FAKE_SSH_HOST, [mcp])).toMatchObject({ ok: true });
+    expect(await inspectContainers(host.run, sshHost, [serve, mcp])).toMatchObject({ ok: false, kind: 'failed' });
+    expect(await inspectContainers(host.run, sshHost, [mcp])).toMatchObject({ ok: true });
   });
 
   it('are removed, those that are gone included, and stopped, which tells of a gone one', async () => {
     const host = await startedHost();
     const [serve, mcp] = [one(host, 'serve').id, one(host, 'mcp').id];
 
-    expect(await removeContainers(host.run, FAKE_SSH_HOST, [serve])).toMatchObject({ ok: true });
-    expect(await removeContainers(host.run, FAKE_SSH_HOST, [serve])).toMatchObject({ ok: true });
-    expect(await stopContainers(host.run, FAKE_SSH_HOST, [serve, mcp])).toMatchObject({ ok: false, kind: 'failed' });
+    expect(await removeContainers(host.run, sshHost, [serve])).toMatchObject({ ok: true });
+    expect(await removeContainers(host.run, sshHost, [serve])).toMatchObject({ ok: true });
+    expect(await stopContainers(host.run, sshHost, [serve, mcp])).toMatchObject({ ok: false, kind: 'failed' });
 
     expect(fresh(host)).toMatchObject([{ id: mcp, state: 'exited' }]);
   });
@@ -501,7 +496,7 @@ describe.each(MODES)('the containers of the host, %s', (_mode, sshHost) => {
     await folderCommand(host, 'up');
     await host.wait(25_000);
 
-    const answer = await readContainerLog(host.run, FAKE_SSH_HOST, one(host, 'serve').id);
+    const answer = await readContainerLog(host.run, sshHost, one(host, 'serve').id);
 
     expect(answer.ok && answer.value).toBe([
       `2026-11-16T14:35:00.000000000Z orders-serve-k3f9a2 starts with password ${LOG_SECRET}\n`,
@@ -513,9 +508,9 @@ describe.each(MODES)('the containers of the host, %s', (_mode, sshHost) => {
   it('have no log once they are gone', async () => {
     const host = await startedHost();
     const { id } = one(host, 'serve');
-    await removeContainers(host.run, FAKE_SSH_HOST, [id]);
+    await removeContainers(host.run, sshHost, [id]);
 
-    expect(await readContainerLog(host.run, FAKE_SSH_HOST, id)).toMatchObject({ ok: false, kind: 'failed' });
+    expect(await readContainerLog(host.run, sshHost, id)).toMatchObject({ ok: false, kind: 'failed' });
   });
 });
 
@@ -560,7 +555,7 @@ describe.each(MODES)('a step that a test makes fail, %s', (_mode, sshHost) => {
     const host = create();
     host.fail({ step: 'ps', answer: { exitCode: 255, stderr: 'ssh: connect to host failed\n' } });
 
-    expect(await listContainers(host.run, FAKE_SSH_HOST, { app: 'orders' })).toMatchObject({ ok: false, kind: 'unreachable' });
+    expect(await listContainers(host.run, sshHost, { app: 'orders' })).toMatchObject({ ok: false, kind: 'unreachable' });
   });
 
   it('fails only as often as asked', async () => {
@@ -601,7 +596,7 @@ describe.each(MODES)('the running containers at every command, %s', (_mode, sshH
     await folderCommand(host, 'pull');
     await host.wait(2000);
     await folderCommand(host, 'up');
-    await stopContainers(host.run, FAKE_SSH_HOST, ids(host.containers().filter(({ slot }) => slot === 'a')));
+    await stopContainers(host.run, sshHost, ids(host.containers().filter(({ slot }) => slot === 'a')));
 
     expect(host.moments.map(({ command }) => command)).toEqual(host.calls);
     expect(host.moments.map(({ at, running }) => [at, running.map(({ slot }) => slot).join('')]))
@@ -610,7 +605,7 @@ describe.each(MODES)('the running containers at every command, %s', (_mode, sshH
 
   it('show whether a whole healthy slot ran', async () => {
     const host = await startedHost();
-    await stopContainers(host.run, FAKE_SSH_HOST, ids(host.containers().filter(({ slot }) => slot === 'a')));
+    await stopContainers(host.run, sshHost, ids(host.containers().filter(({ slot }) => slot === 'a')));
 
     expect(host.moments.map(({ running }) => healthySlots(running))).toEqual([['a'], ['a'], []]);
     await host.wait(5000);

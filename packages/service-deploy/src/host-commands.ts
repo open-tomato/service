@@ -34,6 +34,19 @@ export function aliasOf(sshHost: HostAlias): string {
   return sshHost;
 }
 
+/**
+ * Writes a command as a fix names it, for a reader who types it.
+ *
+ * @param sshHost - The host's ssh alias, or `undefined` on the host.
+ * @param command - The command, as a shell on the host reads it.
+ * @returns The command, through ssh when there is an alias.
+ */
+export function typedOnHost(sshHost: HostAlias, command: string): string {
+  return sshHost === undefined
+    ? command
+    : `ssh ${sshHost} ${command}`;
+}
+
 /** Options for {@link hostDockerCommand}. */
 export type HostDockerOptions = Omit<DockerCommandOptions, 'sshHost'>;
 
@@ -45,9 +58,12 @@ function fileCommand(program: string, args: readonly string[]): Command {
   return { program, args, env: NO_TOKEN, timeoutMs: QUICK_TIMEOUT_MS };
 }
 
+/** Has `ls` print dates, names and errors in one form, whatever the deploy's own environment asks of it. */
+const PLAIN_LS = { LC_ALL: 'C', TIME_STYLE: undefined, QUOTING_STYLE: undefined } as const;
+
 /** Lists a folder of this machine. The slash has `ls` read a link to a folder as that folder, and refuse a file. */
 function lsCommand(folder: string): Command {
-  return { ...fileCommand('ls', ['-lan', `${folder}/`]), env: { ...NO_TOKEN, LC_ALL: 'C' } };
+  return { ...fileCommand('ls', ['-lan', `${folder}/`]), env: { ...NO_TOKEN, ...PLAIN_LS } };
 }
 
 /** Copies a file. With `-T` the target is never taken for a folder to copy into. */

@@ -4,8 +4,8 @@ import type { CommandResult, Runner } from '../runner.js';
 import type { Listing } from './app-folder.js';
 import type { Reply } from './reply.js';
 
-import { dockerCommand, QUICK_TIMEOUT_MS, sshCommand } from '../commands.js';
-import { aliasOf } from '../host-commands.js';
+import { QUICK_TIMEOUT_MS } from '../commands.js';
+import { hostCommand, hostDockerCommand, typedOnHost } from '../host-commands.js';
 import { readFolder } from '../switch/folder.js';
 
 import { isFolder } from './app-folder.js';
@@ -26,19 +26,19 @@ const GC_RULE_SIZES = ['keepStorage', 'reservedSpace', 'maxUsedSpace'] as const;
 
 function checkDocker(reply: Reply, input: RemoteInput): Finding {
   const reason = unanswered(reply);
-  if (reason) return unreachable('docker', 'Docker on the host', reason, aliasOf(input.sshHost));
+  if (reason) return unreachable('docker', 'Docker on the host', reason, input.sshHost, 'docker version');
   return reply.result.exitCode === 0
     ? ok('docker', 'Docker on the host answers')
     : gap(
       'docker',
       'Docker on the host did not answer',
-      `install and start Docker on the host and let the login use it, until "ssh ${input.sshHost} docker version" prints a server version`,
+      `install and start Docker on the host and let the login use it, until "${typedOnHost(input.sshHost, 'docker version')}" prints a server version`,
     );
 }
 
 function checkCompose(reply: Reply, input: RemoteInput): Finding {
   const reason = unanswered(reply);
-  if (reason) return unreachable('compose', 'Docker Compose on the host', reason, aliasOf(input.sshHost));
+  if (reason) return unreachable('compose', 'Docker Compose on the host', reason, input.sshHost, 'docker compose version');
   return reply.result.exitCode === 0
     ? ok('compose', 'the host has Docker Compose')
     : gap(
@@ -50,9 +50,9 @@ function checkCompose(reply: Reply, input: RemoteInput): Finding {
 
 function checkProxyNetwork(reply: Reply, input: RemoteInput): Finding {
   const name = 'proxy-network';
-  const { proxyNetwork } = input;
+  const { proxyNetwork, sshHost } = input;
   const reason = unanswered(reply);
-  if (reason) return unreachable(name, 'the proxy network', reason, aliasOf(input.sshHost));
+  if (reason) return unreachable(name, 'the proxy network', reason, sshHost, `docker network inspect ${proxyNetwork}`);
 
   const { exitCode, stdout, stderr } = reply.result;
   // Docker also finds a network by the start of its ID, so the name it answers with is compared.
@@ -67,7 +67,10 @@ function checkProxyNetwork(reply: Reply, input: RemoteInput): Finding {
   return gap(
     name,
     'the proxy network could not be checked: Docker on the host did not answer',
-    'close the docker gap first, then run the check again',
+    // There is no check to run on the host itself: a deploy opens with one.
+    `close the docker gap first, then ${sshHost === undefined
+      ? 'start the deploy again'
+      : 'run the check again'}`,
   );
 }
 
@@ -122,13 +125,13 @@ function checkData(folder: string, listing: Listing, account: Reply | undefined)
     : gap(name, `the data folder does not belong to uid ${APP_UID}, which the app runs as`, chown);
 }
 
-/** Checks the app's folder with at most two connections at once, and with none after a listing that gave no answer. */
+/** Checks the app's folder with at most two commands at once, and with none after a listing that gave no answer. */
 async function checkFolder(run: Runner, { appId, sshHost, root }: RemoteInput): Promise<readonly Finding[]> {
   const { findings, listing } = await readFolder(run, { appId, sshHost, root });
   if (!listing) return findings;
 
   const account = listing.has('data')
-    ? await ask(run, sshCommand(aliasOf(sshHost), 'appAccount'))
+    ? await ask(run, hostCommand(sshHost, 'appAccount'))
     : undefined;
   return [...findings, checkData(`${root}/${appId}`, listing, account)];
 }
@@ -152,7 +155,7 @@ function checkBuildCache(reply: Reply, input: RemoteInput): Finding {
   const name = 'build-cache';
   const fix = 'set "builder": { "gc": { "enabled": true, "defaultKeepStorage": "20GB" } } in /etc/docker/daemon.json on the host, with a size that fits its disk, and restart Docker';
   const reason = unanswered(reply);
-  if (reason) return unreachable(name, 'the build cache\'s size limit', reason, aliasOf(input.sshHost));
+  if (reason) return unreachable(name, 'the build cache\'s size limit', reason, input.sshHost, 'cat /etc/docker/daemon.json');
   if (reply.result.exitCode !== 0) {
     return warning(name, 'the host\'s /etc/docker/daemon.json is missing or could not be read, so no build cache size is known', fix);
   }
@@ -174,24 +177,23 @@ function checkBuildCache(reply: Reply, input: RemoteInput): Finding {
 }
 
 /**
- * Checks the host a deploy goes to, over Docker, ssh and sftp. Writes nothing.
+ * Checks the host a deploy goes to, over ssh or on the host itself. Writes nothing.
  *
  * @param run - Runs the commands, at most six at once.
- * @param input - The checked input. Only the app's folder reaches a shell on the host.
+ * @param input - The checked input. Over ssh, only the app's folder reaches a shell on the host.
  * @returns The findings, always in the same order. When the host cannot be
  * reached each check is a gap that says so; the app's folder is then one gap,
  * with none for the files in it.
  */
 export async function checkRemote(run: Runner, input: RemoteInput): Promise<readonly Finding[]> {
-  const { proxyNetwork } = input;
-  const sshHost = aliasOf(input.sshHost);
-  const onHost = { sshHost, timeoutMs: QUICK_TIMEOUT_MS };
+  const { proxyNetwork, sshHost } = input;
+  const quick = { timeoutMs: QUICK_TIMEOUT_MS };
 
   const [docker, network, compose, daemon, folder] = await Promise.all([
-    ask(run, dockerCommand(['version', '--format', '{{.Server.Version}}'], onHost)),
-    ask(run, dockerCommand(['network', 'inspect', '--format', '{{.Name}}', proxyNetwork], onHost)),
-    ask(run, sshCommand(sshHost, 'composeVersion')),
-    ask(run, sshCommand(sshHost, 'daemonConfig')),
+    ask(run, hostDockerCommand(sshHost, ['version', '--format', '{{.Server.Version}}'], quick)),
+    ask(run, hostDockerCommand(sshHost, ['network', 'inspect', '--format', '{{.Name}}', proxyNetwork], quick)),
+    ask(run, hostCommand(sshHost, 'composeVersion')),
+    ask(run, hostCommand(sshHost, 'daemonConfig')),
     checkFolder(run, input),
   ]);
 

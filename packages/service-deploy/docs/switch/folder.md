@@ -2,19 +2,20 @@
 
 Reads where an app stands on the host before a switch: which slot runs, which hooks
 the host has, and every reason a switch cannot start. It writes nothing, and runs
-before anything of the new version is on the host.
+before anything of the new version is on the host. It works over ssh, and on the host
+itself when there is no alias.
 
 ## What it asks
 
-| Read | With | When |
-|---|---|---|
-| the app's folder | an sftp listing | always |
-| the app's containers | `docker ps --all`, by the label `open-tomato.app` | always |
-| the hooks | an sftp listing of `hooks` | when the folder holds `hooks` |
-| the header of `compose.yaml` | `cat compose.yaml` over ssh | when the folder holds it |
+| Read | Over ssh | On the host | When |
+|---|---|---|---|
+| the app's folder | an sftp listing | `ls -lan` | always |
+| the app's containers | `docker ps --all`, by the label `open-tomato.app` | the same | always |
+| the hooks | an sftp listing of `hooks` | `ls -lan` | when the folder holds `hooks` |
+| the header of `compose.yaml` | `cat compose.yaml` over ssh | `cat compose.yaml` in the folder | when the folder holds it |
 
 The first two run at once, then the last two, each under a limit of 30 seconds. So
-there are never more than two connections, and a host that does not answer is asked
+there are never more than two commands at once, and a host that does not answer is asked
 nothing more after the first two.
 
 ## The answer
@@ -56,6 +57,11 @@ They come in this order.
 The `check` step reports the same gaps in the same words. When the folder cannot be listed, nothing is said about the files in it.
 
 No gap quotes what the host printed.
+
+The gaps are the same in both modes, and so are most fixes. On the host itself a fix
+names the command to run there, such as `docker ps`, where the other one goes through
+ssh. It also says to start the deploy again in place of "check again": nothing else
+checks there, and a deploy stops before it changes anything while a gap is left.
 
 A hook that is there and cannot run, such as one without the execute permission, is
 no gap here. It fails when the switch runs it.
@@ -107,8 +113,9 @@ whole list unusable, which is a gap too.
 
 ## Tests
 
-`src/switch/folder.test.ts` runs over the fake host and seeds its files, hooks and
-containers. Each case expects its gap to be the only one, and the clean cases expect
-none, so a gap too many fails as one too few does. Every reading is searched for a
-fake credential that stands in the files and in the errors, and its commands for one
-that would change the host.
+`src/switch/folder.test.ts` runs over the fake host in both its modes and seeds its
+files, hooks and containers. Each case expects its gap to be the only one, and the
+clean cases expect none, so a gap too many fails as one too few does. Every reading is
+searched for a fake credential that stands in the files and in the errors, and its
+commands for one that would change the host. On the host itself, only `ls`, `cat` and `docker` may run,
+and no reading may name ssh, sftp or `package.json`.

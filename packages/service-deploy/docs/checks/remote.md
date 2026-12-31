@@ -4,7 +4,14 @@ Checks the host a deploy goes to: its Docker, its Compose, the proxy's network,
 the app's folder, where the app stands in it, and the build cache. `checkRemote`
 answers with findings and writes nothing.
 
+It works in both modes: over ssh, and on the host itself when there is no alias.
+`host-commands` picks the shape of each command, and the findings and their order are
+the same.
+
 ## What it asks
+
+The table names what goes over ssh. On the host the same programs run without it, and
+`ls -lan` takes the place of sftp.
 
 | Finding | Asked with |
 |---|---|
@@ -41,6 +48,12 @@ each one is reported with its own fix.
 ssh and sftp end with 255 when the connection fails. Docker's client ends with 1
 for that and for a missing network alike, so only its text tells the two apart.
 
+On the host there is no connection to lose, so a 255 is a failure like any other. A
+check still gets no answer when the time runs out or a program is missing. Its fix
+then names the command to run on the host, such as `docker version`, where over ssh it
+names the login. No fix names ssh there, and none says to run the check again, since
+only a deploy can: it says to start the deploy again, which opens with this check.
+
 ## Where the app stands
 
 `switch/folder` reads that, for this check and for the switch itself, so a reason
@@ -53,8 +66,9 @@ wrong has no line for them.
 
 ## Who can write `data`
 
-The app runs as uid 1000. The owner is shown by name when the host has an account
-for it, even though the listing asks for numbers, and by number when it has none.
+The app runs as uid 1000. sftp shows the owner by name when the host has an account for
+it, even though the listing asks for numbers, and by number when it has none. `ls` on
+the host always shows the number.
 A number is compared with `1000`, and a name with the account `getent` gives for
 that uid. On a host without such an account, no name is uid 1000.
 
@@ -73,7 +87,7 @@ passes whoever owns it.
 - `.env` and `compose.override.yaml` only have to exist. A dangling link passes,
   and what they hold is not read.
 - With a relative `DEPLOY_ROOT`, the paths in a fix start at the login's home
-  folder.
+  folder, and on the host at the folder the deploy was started in.
 - `build-cache` reads one file. A Docker started with another file or other
   options is not seen, and neither is a change made since Docker last started.
 
@@ -88,7 +102,8 @@ the size counts. A minimum of free space alone is not a size, so it still warns.
 ## Tests
 
 `src/checks/remote.test.ts` drives every check with a fake runner that answers as
-a host without a gap, and changes one answer per case. The cases of an unfinished
+a host without a gap, and changes one answer per case. Every case runs in both modes,
+but for those that only one mode has. The cases of an unfinished
 deploy are few here, since `src/switch/folder.test.ts` has them all. The listings copy what the
-OpenSSH 10.2 client prints. A last case plants a fake credential in every answer
+OpenSSH 10.2 client prints, and those on the host what `ls` does. A last case plants a fake credential in every answer
 and expects it in no finding.

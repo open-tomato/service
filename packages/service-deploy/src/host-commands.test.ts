@@ -29,6 +29,7 @@ import {
   listHooksCommands,
   removeNextCommands,
   renameCommands,
+  typedOnHost,
   uploadCommands,
   uploadLogCommands,
 } from './host-commands.js';
@@ -70,6 +71,13 @@ describe('the alias', () => {
   it('is given as it is, and refused on the host', () => {
     expect(aliasOf(HOST)).toBe(HOST);
     expect(() => aliasOf(undefined)).toThrow('this machine is the host');
+  });
+});
+
+describe('the text of a command in a fix', () => {
+  it('goes through ssh only with an alias', () => {
+    expect(typedOnHost(HOST, 'docker ps')).toBe('ssh deploy-host docker ps');
+    expect(typedOnHost(undefined, 'docker ps')).toBe('docker ps');
   });
 });
 
@@ -137,7 +145,7 @@ describe('without an alias', () => {
   });
 
   it('lists the folder and its hooks, in words that no locale changes', () => {
-    const env = { ...NO_TOKEN, LC_ALL: 'C' };
+    const env = { ...NO_TOKEN, LC_ALL: 'C', TIME_STYLE: undefined, QUOTING_STYLE: undefined };
 
     expect(listFolderCommands(undefined, FOLDER)).toStrictEqual([{ ...onFile('ls', '-lan', '/srv/apps/orders/'), env }]);
     expect(listHooksCommands(undefined, FOLDER)).toStrictEqual([{ ...onFile('ls', '-lan', '/srv/apps/orders/hooks/'), env }]);
