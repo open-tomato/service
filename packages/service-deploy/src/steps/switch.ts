@@ -101,12 +101,16 @@ async function prepare(run: Runner, input: DeployInput, context: StepContext): P
 }
 
 /** Notes an unexpected error. It is not quoted: its message can hold an argument or an output. */
-function unexpected({ appId, tag }: DeployInput, { others }: Progress): Outcome {
+function unexpected({ appId, sshHost, tag }: DeployInput, { others }: Progress): Outcome {
   const reason = 'the step ended in an unexpected error';
+  // There is no check to run on the host itself: a deploy opens with one.
+  const look = sshHost === undefined
+    ? 'start the deploy again, which first names what a deploy left on the host'
+    : `run "service-deploy check ${tag}", which names what a deploy left on the host`;
   others.push(gap(
     'switch',
     reason,
-    `run "service-deploy check ${tag}", which names what a deploy left on the host, and report it at https://github.com/open-tomato/service/issues when it stays`,
+    `${look}, and report it at https://github.com/open-tomato/service/issues when it stays`,
   ));
   return failed(`${appId} could not be switched to ${tag}: ${reason}`);
 }

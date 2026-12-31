@@ -1,7 +1,8 @@
 # switch/drain
 
 The last phase of the switch: it stops the old slot. The new version is healthy by then,
-and its file is `compose.yaml`.
+and its file is `compose.yaml`. It works over ssh, and on the host itself when there is no
+alias.
 
 ## What it does
 
@@ -75,9 +76,9 @@ It never rejects. No finding quotes what a program printed.
 
 ## When it fails
 
-The gap says that the new version serves, names the old slot that may still run, and gives
-the command that lists what to stop. There is no way back to take: the deploy did its work,
-and only the old containers are left.
+The gap is the same in both modes. It says that the new version serves, names the old slot
+that may still run, and gives the command that lists what to stop. There is no way back to
+take: the deploy did its work, and only the old containers are left.
 
 They have to be stopped before the next deploy. Its `check` finds containers that run in a
 slot `compose.yaml` does not name, and stops.
@@ -92,10 +93,11 @@ slot `compose.yaml` does not name, and stops.
 
 ## Tests
 
-`src/switch/drain.test.ts` runs over the fake host, whose clock only the given `wait`
-moves. A journal of waits and commands shows the 5 seconds before the one stop. The old
-slot also holds a container that keeps restarting, which has to be stopped, and one that
-ended long ago, which has not.
+`src/switch/drain.test.ts` runs over the fake host in both its modes. Only the given `wait`
+moves its clock. A journal of waits and commands shows the 5 seconds before the one stop.
+The old slot also holds a container that keeps restarting, which has to be stopped, and one
+that ended long ago, which has not. On the host itself no result may name ssh, sftp or
+`package.json`.
 
 The last cases run the cut-over and this phase one after the other. The stop comes 5
 seconds after the renames, both slots serve until then, and a failed rename sends no stop.

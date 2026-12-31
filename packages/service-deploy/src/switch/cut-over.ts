@@ -5,9 +5,8 @@ import type { Runner } from '../runner.js';
 import type { FolderInput, FolderReading } from './folder.js';
 
 import { checkAppFolder } from '../checks/app-folder.js';
-import { ask, gap, ok, unanswered } from '../checks/reply.js';
-import { sftpListCommand, sftpRenameCommand } from '../commands.js';
-import { aliasOf } from '../host-commands.js';
+import { askInOrder, gap, ok, unanswered } from '../checks/reply.js';
+import { listFolderCommands, renameCommands } from '../host-commands.js';
 
 import { stopByHand } from './drain.js';
 
@@ -41,7 +40,7 @@ function folderOf({ root, appId }: FolderInput): string {
 /** Renames the files, and gives the reason when that did not end with 0. */
 async function rename(run: Runner, { input, folder: { slot: old } }: CutOverOptions): Promise<string | undefined> {
   try {
-    const reply = await ask(run, sftpRenameCommand(aliasOf(input.sshHost), folderOf(input), { keepCurrent: old !== undefined }));
+    const reply = await askInOrder(run, renameCommands(input.sshHost, folderOf(input), { keepCurrent: old !== undefined }));
     return reply.result.exitCode === 0
       ? undefined
       : unanswered(reply) ?? 'the host refused a rename';
@@ -53,10 +52,10 @@ async function rename(run: Runner, { input, folder: { slot: old } }: CutOverOpti
 
 /** Lists the app's folder, or gives `undefined` when what it holds is not known. */
 async function list(run: Runner, input: FolderInput): Promise<Listing | undefined> {
+  const { sshHost } = input;
   const folder = folderOf(input);
   try {
-    const sshHost = aliasOf(input.sshHost);
-    return checkAppFolder(await ask(run, sftpListCommand(sshHost, folder)), sshHost, folder).listing;
+    return checkAppFolder(await askInOrder(run, listFolderCommands(sshHost, folder)), sshHost, folder).listing;
   } catch {
     return undefined;
   }
@@ -87,7 +86,9 @@ function byHand({ input, slot, folder: { slot: old, running } }: CutOverOptions,
 
   if (!listing) {
     return [
-      `run "ssh ${sshHost}" on this machine and repair what it reports`,
+      sshHost === undefined
+        ? `run "ls -lan ${folder}/" on the host, as the user that deploys, and repair what keeps it from listing the files`
+        : `run "ssh ${sshHost}" on this machine and repair what it reports`,
       ...(old
         ? [`if ${NEXT} is there and ${COMPOSE} is too, ${move(COMPOSE, PREVIOUS)}`]
         : []),
