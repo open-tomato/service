@@ -15,6 +15,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { SettingsError } from '../monitor/settings.js';
 import { supervise } from '../monitor/supervisor.js';
 
+import { freePort } from './free-port.js';
+
 /** Longer than any wait on a real process takes, and shorter than a test may. */
 const WAIT_MS = 8000;
 const TEST_TIMEOUT_MS = 20_000;
@@ -75,17 +77,6 @@ class Collector extends Writable {
     this.text += chunk.toString();
     done();
   }
-}
-
-/** A port nothing listens on. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  server.listen(0);
-  await once(server, 'listening');
-  const { port } = server.address() as AddressInfo;
-  server.close();
-  await once(server, 'close');
-  return port;
 }
 
 /** A folder with a `package.json` whose scripts run `code`, removed with the test. */

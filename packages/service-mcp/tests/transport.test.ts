@@ -10,7 +10,7 @@
  *   table sees it, and answers a refusal and a failed check itself
  */
 import type { HttpTransportConfig, HttpTransportHandle } from '../src/transport.js';
-import type { AddressInfo, Server } from 'node:net';
+import type { Server } from 'node:net';
 
 import { EventEmitter, once } from 'node:events';
 import { createServer as createNetServer } from 'node:net';
@@ -22,6 +22,8 @@ import { createConsoleLogger, PortInUseError } from '@open-tomato/service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveTransport, wireHttpTransport } from '../src/transport.js';
+
+import { freePort } from './free-port.js';
 
 describe('resolveTransport', () => {
   const original = process.env['MCP_TRANSPORT'];
@@ -60,12 +62,13 @@ function callsOf(spy: { mock: { calls: unknown } }): unknown[][] {
   return spy.mock.calls as unknown[][];
 }
 
-/** Holds a port the system chose with a real server, resolving with the server and its port. */
+/** Holds a free port with a real server, resolving with the server and its port. */
 async function holdPort(): Promise<{ held: Server; port: number }> {
+  const port = await freePort();
   const held = createNetServer();
-  await new Promise<void>((resolve) => held.listen(0, resolve));
-  const address = held.address() as AddressInfo;
-  return { held, port: address.port };
+  held.listen(port);
+  await once(held, 'listening');
+  return { held, port };
 }
 
 /** Closes `server`, resolving once it has stopped listening. */

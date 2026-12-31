@@ -73,6 +73,13 @@ SERVICE_BASE_E2E=1 bunx vitest run tests/image.e2e.test.ts
   with `stubEnv` from `tests/stub-env.ts` and calls `restoreEnv` from its own
   `afterEach` or `afterAll`. `service`, `service-express`, `service-mcp` and
   `examples/next-hello` each hold their own copy of that helper.
+- A test that needs a port's number before anything listens there takes it
+  from `freePort` in `tests/free-port.ts`, and so does one that holds a port
+  to see a fallback to the next. Never listen on `0` and close it for that:
+  the suites run side by side, and the system may give the same port, or the
+  one after it, to another test. `freePort` picks below the ports a system
+  hands out by itself. `service-express`, `service-mcp` and
+  `images/service-base` each hold their own copy.
 
 ## Why check-node exists
 

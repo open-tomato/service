@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createService } from '../src/create-service.js';
 
+import { freePort } from './free-port.js';
+
 process.env.NODE_ENV = 'test';
 
 interface HeldPort {
@@ -16,22 +18,16 @@ interface HeldPort {
   release: () => Promise<void>
 }
 
-/** Holds a port the system chose with a real `node:net` server. */
-function holdPort(): Promise<HeldPort> {
+/** Holds a free port with a real `node:net` server. */
+async function holdPort(): Promise<HeldPort> {
+  const port = await freePort();
   return new Promise((resolve, reject) => {
     const server = createServer();
     server.once('error', reject);
-    server.listen(0, () => {
-      const address = server.address();
-      if (address === null || typeof address !== 'object') {
-        reject(new Error('held server has no TCP address'));
-        return;
-      }
-      resolve({
-        port: address.port,
-        release: () => new Promise<void>((done) => server.close(() => done())),
-      });
-    });
+    server.listen(port, () => resolve({
+      port,
+      release: () => new Promise<void>((done) => server.close(() => done())),
+    }));
   });
 }
 

@@ -10,6 +10,8 @@ import { Health } from '../monitor/health.js';
 import { openReadSide } from '../monitor/read-side.js';
 import { SettingsError } from '../monitor/settings.js';
 
+import { freePort } from './free-port.js';
+
 const PASSED = { status: 200, error: null } as const;
 const FAILED = { status: 503, error: null } as const;
 const REFUSED = { status: null, error: 'ECONNREFUSED' } as const;
@@ -19,17 +21,6 @@ const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-
-/** A port nothing listens on. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  server.listen(0);
-  await once(server, 'listening');
-  const { port } = server.address() as AddressInfo;
-  server.close();
-  await once(server, 'close');
-  return port;
-}
 
 /** A read side on a free port, closed with the test. */
 async function open(identity: Partial<Settings> = {}) {

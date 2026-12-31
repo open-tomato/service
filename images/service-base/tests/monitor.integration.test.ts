@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { freePort } from './free-port.js';
+
 /** Longer than any wait on a real process takes, and shorter than a test may. */
 const WAIT_MS = 8000;
 const TEST_TIMEOUT_MS = 30_000;
@@ -42,17 +44,6 @@ async function until(check: () => unknown): Promise<void> {
     }
     await sleep(10);
   }
-}
-
-/** A port nothing listens on. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  server.listen(0);
-  await once(server, 'listening');
-  const { port } = server.address() as AddressInfo;
-  server.close();
-  await once(server, 'close');
-  return port;
 }
 
 /** An app whose `db:migrate` and `serve` run this code, removed with the test. */

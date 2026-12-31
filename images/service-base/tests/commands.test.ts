@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { freePort } from './free-port.js';
+
 /** Longer than any wait on a real process takes, and shorter than a test may. */
 const WAIT_MS = 8000;
 const TEST_TIMEOUT_MS = 20_000;
@@ -77,13 +79,6 @@ async function listen(answer: RequestListener) {
   };
   cleanups.push(close);
   return { port: (server.address() as AddressInfo).port, requests, close };
-}
-
-/** A port nothing listens on. */
-async function freePort(): Promise<number> {
-  const { port, close } = await listen(() => undefined);
-  await close();
-  return port;
 }
 
 interface Place {
