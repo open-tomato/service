@@ -1,14 +1,15 @@
 import type { HealthServerConfig, HealthServerHandle } from '../src/health.js';
 import type { ServiceIdentity, TypedClient } from '@open-tomato/service';
-import type { AddressInfo } from 'node:net';
 
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { createServer as createNetServer, Server } from 'node:net';
 
 import { createConsoleLogger, PortInUseError } from '@open-tomato/service';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildHealthResponse, startHealthServer } from '../src/health.js';
+
+import { freePort } from './free-port.js';
 
 function makeClient(name: string, status: string): TypedClient<unknown> {
   return { name, status } as unknown as TypedClient<unknown>;
@@ -76,12 +77,13 @@ function callsOf(spy: { mock: { calls: unknown } }): unknown[][] {
   return spy.mock.calls as unknown[][];
 }
 
-/** Holds a port the system chose with a real server, resolving with the server and its port. */
+/** Holds a free port with a real server, resolving with the server and its port. */
 async function holdPort(): Promise<{ held: Server; port: number }> {
+  const port = await freePort();
   const held = createNetServer();
-  await new Promise<void>((resolve) => held.listen(0, resolve));
-  const address = held.address() as AddressInfo;
-  return { held, port: address.port };
+  held.listen(port);
+  await once(held, 'listening');
+  return { held, port };
 }
 
 /** Closes `server`, resolving once it has stopped listening. */

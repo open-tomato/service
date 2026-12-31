@@ -16,6 +16,8 @@ import { join, relative, sep } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
+import { freePort } from '../packages/service-express/tests/free-port.js';
+
 /** What the file prints, and passes on, when the run is not asked for. */
 const SKIPPED_NOTICE = 'next-hello e2e: skipped (NEXT_HELLO_E2E unset)';
 
@@ -165,18 +167,9 @@ function startQuotesStub(): QuotesStub {
   };
 }
 
-/** A port nothing listens on: the OS hands one out, and it is released at once. */
-function freePort(): number {
-  const probe = Bun.serve({ hostname: LOOPBACK, port: 0, fetch: () => new Response('') });
-  const { port } = probe;
-  void probe.stop(true);
-  if (port === undefined) throw new Error('the OS gave no free port');
-  return port;
-}
-
 /** Starts `bun run serve` in the example, with stdout on a pipe, and waits for its ready line. */
 async function startApp(env: Readonly<Record<string, string>>): Promise<App> {
-  const port = freePort();
+  const port = await freePort();
   const proc = Bun.spawn(['bun', 'run', 'serve'], {
     cwd: EXAMPLE_DIR,
     env: { ...process.env, NODE_ENV: 'production', ...env, PORT: String(port) },

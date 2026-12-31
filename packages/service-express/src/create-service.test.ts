@@ -8,6 +8,8 @@ import { createDependency, NotFoundError, PortInUseError, STARTED_MESSAGE } from
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { freePort } from '../tests/free-port.js';
+
 import { passthroughMiddleware } from './auth.js';
 import * as version from './control/version.js';
 import { createService } from './create-service.js';
@@ -359,30 +361,17 @@ interface HeldPort {
   release: () => Promise<void>
 }
 
-/** Holds a port the system chose with a real `node:net` server. */
-function holdPort(): Promise<HeldPort> {
+/** Holds a free port with a real `node:net` server. */
+async function holdPort(): Promise<HeldPort> {
+  const port = await freePort();
   return new Promise((resolve, reject) => {
     const server = createServer();
     server.once('error', reject);
-    server.listen(0, () => {
-      const address = server.address();
-      if (address === null || typeof address !== 'object') {
-        reject(new Error('held server has no TCP address'));
-        return;
-      }
-      resolve({
-        port: address.port,
-        release: () => new Promise<void>((done) => server.close(() => done())),
-      });
-    });
+    server.listen(port, () => resolve({
+      port,
+      release: () => new Promise<void>((done) => server.close(() => done())),
+    }));
   });
-}
-
-/** A port the system chose and released again, so it is free for now. */
-async function freePort(): Promise<number> {
-  const held = await holdPort();
-  await held.release();
-  return held.port;
 }
 
 interface LogSpies {

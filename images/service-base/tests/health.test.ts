@@ -12,6 +12,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { Health, startChecks } from '../monitor/health.js';
 
+import { freePort } from './free-port.js';
+
 const PASSED = { status: 200, error: null } as const;
 const FAILED = { status: 503, error: null } as const;
 
@@ -50,17 +52,6 @@ async function serveStatus(next: () => number) {
     response.writeHead(next()).end('{}');
   });
   return { port, requests };
-}
-
-/** A port nothing listens on. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  server.listen(0);
-  await once(server, 'listening');
-  const { port } = server.address() as AddressInfo;
-  server.close();
-  await once(server, 'close');
-  return port;
 }
 
 interface Overrides {

@@ -6,6 +6,8 @@ import { createServer } from 'node:net';
 import { PORT_FALLBACK_RANGE, PortInUseError } from '@open-tomato/service';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { freePort } from '../tests/free-port.js';
+
 import { DEFAULT_PORT, isPortFree, listenOnPickedPort, resolvePortConfig } from './listen.js';
 
 /** Every server a test opened, closed after it. */
@@ -17,19 +19,13 @@ function track(server: Server): Server {
   return server;
 }
 
-/** Listens a real `node:net` server on `port` (`0` for any) and answers the port it holds. */
-function hold(port = 0): Promise<number> {
+/** Listens a real `node:net` server on `port`, a free one by default, and answers the port it holds. */
+async function hold(port?: number): Promise<number> {
+  const held = port ?? await freePort();
   const server = track(createServer());
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, () => {
-      const address = server.address();
-      if (typeof address === 'object' && address !== null) {
-        resolve(address.port);
-        return;
-      }
-      reject(new Error('the held server has no TCP address'));
-    });
+    server.listen(held, () => resolve(held));
   });
 }
 
