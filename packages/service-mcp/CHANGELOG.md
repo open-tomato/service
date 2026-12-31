@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.4.1 — 2026-12-31, Require the Model Context Protocol SDK 1.32.3
+<!-- rafa:fragments dependabot-108 -->
+
+- service-mcp: requires @modelcontextprotocol/sdk ^1.32.3 (was ^1.32.2); the adapter's own code is unchanged
+
 ## 2.4.0 — 2026-12-30, service-mcp can check each HTTP caller with an authorize option
 <!-- rafa:fragments rafa-37-spec-authorize-service-mcp-service-mcp -->
 
