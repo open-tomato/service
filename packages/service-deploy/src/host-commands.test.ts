@@ -21,6 +21,7 @@ import {
   sshFolderCommand,
 } from './commands.js';
 import {
+  aliasOf,
   hostCommand,
   hostDockerCommand,
   hostFolderCommand,
@@ -64,6 +65,13 @@ const FOLDER_WORDS: readonly (readonly [FolderCommand, string, readonly string[]
 function onFile(program: string, ...args: readonly string[]): Command {
   return { program, args, env: NO_TOKEN, timeoutMs: QUICK_TIMEOUT_MS };
 }
+
+describe('the alias', () => {
+  it('is given as it is, and refused on the host', () => {
+    expect(aliasOf(HOST)).toBe(HOST);
+    expect(() => aliasOf(undefined)).toThrow('this machine is the host');
+  });
+});
 
 describe('with an alias', () => {
   it('is the command that goes there today', () => {

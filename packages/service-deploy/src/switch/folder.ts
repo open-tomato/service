@@ -8,6 +8,7 @@ import type { ContainerState, DockerAnswer, ListedContainer } from './containers
 import { checkAppFolder, checkHostFiles, parseListing } from '../checks/app-folder.js';
 import { ask, gap, ok, unanswered, unreachable } from '../checks/reply.js';
 import { QUICK_TIMEOUT_MS, sftpListCommand, sftpListHooksCommand, sshFolderCommand } from '../commands.js';
+import { aliasOf } from '../host-commands.js';
 import { otherSlot, readHeader } from '../host-file.js';
 
 import { listContainers } from './containers.js';
@@ -208,7 +209,8 @@ function outOfPlace({ appId, folder }: Place, listing: Listing, slot: Slot | und
  * the same order. No gap quotes what the host printed.
  */
 export async function readFolder(run: Runner, input: FolderInput): Promise<FolderReading> {
-  const { appId, sshHost, root } = input;
+  const { appId, root } = input;
+  const sshHost = aliasOf(input.sshHost);
   const place: Place = { appId, sshHost, folder: `${root}/${appId}` };
 
   const [reply, answer] = await Promise.all([

@@ -11,6 +11,7 @@ import { join } from 'node:path';
 
 import { ask, gap, ok, unanswered, warning } from '../checks/reply.js';
 import { sftpRemoveNextCommand, sftpUploadCommand, sshFolderCommand } from '../commands.js';
+import { aliasOf } from '../host-commands.js';
 import { appRepo, fillTemplate, instanceSuffix, otherSlot } from '../host-file.js';
 import { appImage } from '../input.js';
 
@@ -84,7 +85,7 @@ export function startSlot(run: Runner, input: FolderInput, hooks: readonly Hook[
   const name = hooks.includes('start')
     ? 'startHook'
     : 'up';
-  return ask(run, sshFolderCommand(input.sshHost, folderOf(input), name, { timeoutMs: START_TIMEOUT_MS }));
+  return ask(run, sshFolderCommand(aliasOf(input.sshHost), folderOf(input), name, { timeoutMs: START_TIMEOUT_MS }));
 }
 
 /** Uploads `text` as `compose.next.yaml`, or gives `undefined` when this machine could not hold it in a file for sftp. */
@@ -96,7 +97,7 @@ async function upload(run: Runner, input: FolderInput, text: string): Promise<Re
       local = await mkdtemp(join(tmpdir(), 'service-deploy-'));
       const path = join(local, NEXT);
       await writeFile(path, text);
-      command = sftpUploadCommand(input.sshHost, folderOf(input), path, NEXT);
+      command = sftpUploadCommand(aliasOf(input.sshHost), folderOf(input), path, NEXT);
     } catch {
       return undefined;
     }
@@ -110,7 +111,7 @@ async function upload(run: Runner, input: FolderInput, text: string): Promise<Re
 /** Removes `compose.next.yaml` again, and gives the gap of what went wrong before. */
 async function takeBack(run: Runner, input: FolderInput, detail: string, fix: string): Promise<Finding> {
   const folder = folderOf(input);
-  const { exitCode } = await run(sftpRemoveNextCommand(input.sshHost, folder));
+  const { exitCode } = await run(sftpRemoveNextCommand(aliasOf(input.sshHost), folder));
   return exitCode === 0
     ? gap(NAME, `${detail}; ${NEXT} was removed again`, fix)
     : gap(
@@ -124,7 +125,7 @@ async function takeBack(run: Runner, input: FolderInput, detail: string, fix: st
 async function afterFailedStart(run: Runner, { input, deploy, folder: { hooks } }: StageOptions, reply: Reply): Promise<Finding> {
   const starter = starterOf(hooks);
   const detail = `${starter} failed: ${whyFailed(reply)}`;
-  const answer = await listContainers(run, input.sshHost, { deploy });
+  const answer = await listContainers(run, aliasOf(input.sshHost), { deploy });
 
   // An answer that cannot be read has a line in it, so there is a container.
   const exists = answer.ok
@@ -154,7 +155,8 @@ async function afterFailedStart(run: Runner, { input, deploy, folder: { hooks } 
 
 async function stageSlot(run: Runner, options: StageOptions, slot: Slot, suffix: string): Promise<Finding> {
   const { input, template, deploy, folder: { slot: running, hooks } } = options;
-  const { appId, tag, sshHost } = input;
+  const { appId, tag } = input;
+  const sshHost = aliasOf(input.sshHost);
   const folder = folderOf(input);
 
   if (hooks.includes('pre-switch')) {

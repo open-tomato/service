@@ -9,6 +9,7 @@ import { join } from 'node:path';
 
 import { ask, unanswered, warning } from '../checks/reply.js';
 import { sftpUploadLogCommand } from '../commands.js';
+import { aliasOf } from '../host-commands.js';
 
 /** What the host keeps of one deploy. */
 export interface DeployLog {
@@ -44,7 +45,7 @@ async function upload(run: Runner, { root, appId, sshHost }: FolderInput, log: D
       local = await mkdtemp(join(tmpdir(), 'service-deploy-'));
       const path = join(local, 'deploy.json');
       await writeFile(path, textOf(log));
-      command = sftpUploadLogCommand(sshHost, folder, path, `${log.deploy}.json`);
+      command = sftpUploadLogCommand(aliasOf(sshHost), folder, path, `${log.deploy}.json`);
     } catch {
       return warning(
         NAME,

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 
 import { ask, gap, ok, unanswered, warning } from '../checks/reply.js';
 import { sftpRemoveNextCommand, sftpUploadLogCommand } from '../commands.js';
+import { aliasOf } from '../host-commands.js';
 
 import { listContainers, readContainerLog, removeContainers } from './containers.js';
 
@@ -53,7 +54,7 @@ function instancesOf(containers: readonly ListedContainer[]): readonly string[] 
 
 /** Uploads `text` as the log of `instance`. It is on this machine only while sftp reads it. */
 async function upload(run: Runner, { input, deploy }: DiscardOptions, instance: string, text: string): Promise<readonly Problem[]> {
-  const { sshHost } = input;
+  const sshHost = aliasOf(input.sshHost);
   const folder = folderOf(input);
   const detail = `the log of ${instance} could not be saved`;
   const problems: Problem[] = [];
@@ -100,7 +101,7 @@ async function saveLog(run: Runner, options: DiscardOptions, instance: string, c
   const logs: string[] = [];
   try {
     for (const { id } of containers) {
-      const answer = await readContainerLog(run, options.input.sshHost, id);
+      const answer = await readContainerLog(run, aliasOf(options.input.sshHost), id);
       if (answer.ok) logs.push(answer.value);
       else {
         problems.push({
@@ -136,7 +137,7 @@ function unlisted({ kind, reason }: Extract<DockerAnswer<never>, { readonly ok: 
 async function leftBehind(run: Runner, { input, deploy }: DiscardOptions, wanted: readonly ListedContainer[], reason: string): Promise<Problem> {
   const detail = `the containers of this deploy could not be removed: ${reason}`;
   const file = `${folderOf(input)}/${NEXT}`;
-  const answer = await listContainers(run, input.sshHost, { deploy });
+  const answer = await listContainers(run, aliasOf(input.sshHost), { deploy });
   if (answer.ok && answer.value.length === 0) {
     return {
       detail: `${detail}; they are gone all the same, and only ${NEXT} is left on the host`,
@@ -161,7 +162,7 @@ function gapOf(problems: readonly Problem[]): Finding {
 
 async function clear(run: Runner, options: DiscardOptions): Promise<Finding> {
   const { input, deploy } = options;
-  const { sshHost } = input;
+  const sshHost = aliasOf(input.sshHost);
   const folder = folderOf(input);
 
   const listed = await listContainers(run, sshHost, { deploy });

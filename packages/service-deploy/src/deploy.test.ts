@@ -1,4 +1,4 @@
-import type { CommandResult, DeployOptions, DeployStep, InputSource, RandomSource, StepContext, StepName, StepRecord } from './index.js';
+import type { CommandResult, DeployOptions, DeployStep, InputSource, RandomSource, StepContext, StepName, StepRecord, TagClone } from './index.js';
 import type { FakeHost } from '../tests/fake-host.js';
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -264,6 +264,25 @@ describe('the step list', () => {
     expect(extra.run.mock.calls).toEqual([[fake.run, source, { id: ID, ...context }]]);
     expect(record.steps).toHaveLength(6);
     expect(record).toMatchObject({ status: 'failed', failedStep: 'switch' });
+  });
+});
+
+describe('a deploy on the host', () => {
+  it.each<[string, TagClone]>([
+    ['the folder of the clone', { folder: '/tmp/clone-of-the-tag' }],
+    ['the reason there is none', { reason: 'the tag could not be fetched' }],
+  ])('gives every step %s', async (_case, onHost) => {
+    const steps = ALL.map((name) => stub(name));
+    await runSteps(steps, { onHost });
+
+    expect(steps.map((step) => step.run.mock.calls.map((call) => call[1]))).toEqual(ALL.map(() => [{ ...sourceOf(), onHost }]));
+  });
+
+  it('is not what a deploy without the option is', async () => {
+    const step = stub('check');
+    await runSteps([step]);
+
+    expect(step.run.mock.calls[0]?.[1].onHost).toBeUndefined();
   });
 });
 

@@ -4,6 +4,7 @@ import type { ContainerCondition, ContainerHealth, ContainerState, DockerAnswer,
 import type { FolderInput, Hook } from './folder.js';
 
 import { gap, ok, warning } from '../checks/reply.js';
+import { aliasOf } from '../host-commands.js';
 
 import { inspectContainers, listContainers, removeContainers } from './containers.js';
 import { startSlot } from './stage.js';
@@ -200,7 +201,7 @@ function foreign(seen: readonly Seen[], { input }: VerifyOptions): readonly Fail
 
 async function poll(run: Runner, options: VerifyOptions): Promise<VerifyResult> {
   const { input, deploy, hooks, wait } = options;
-  const { sshHost } = input;
+  const sshHost = aliasOf(input.sshHost);
   /** The containers that were removed and started again. */
   const again: Seen[] = [];
   /** The IDs seen so far, and those of the containers a removal made, which get no fresh start of their own. */

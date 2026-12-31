@@ -6,13 +6,14 @@ import type { Runner } from './runner.js';
 import { ask, gap, unanswered, unreachable } from './checks/reply.js';
 import { QUICK_TIMEOUT_MS, sshFolderCommand } from './commands.js';
 import { deploy } from './deploy.js';
+import { aliasOf } from './host-commands.js';
 import { readHeader } from './host-file.js';
 import { validateInputWithoutTag } from './input.js';
 import { refusedInput } from './steps/refused-input.js';
 import { switchVersion } from './steps/switch.js';
 
 /** What {@link rollback} runs on: a deploy's options without a tag, which it reads from the host. */
-export interface RollbackOptions extends Omit<DeployOptions, 'tag' | 'steps'> {
+export interface RollbackOptions extends Omit<DeployOptions, 'tag' | 'steps' | 'onHost'> {
   /** Is told the tag it goes back to, before anything is started. A throw fails the rollback. */
   readonly onTag?: (tag: string) => void;
 }
@@ -24,7 +25,9 @@ const PREVIOUS = 'compose.previous.yaml';
 const NAME = 'previous-version';
 
 /** Reads which version ran before the one that serves. */
-async function readTarget(run: Runner, { appId, sshHost, root }: TaglessInput): Promise<Target> {
+async function readTarget(run: Runner, input: TaglessInput): Promise<Target> {
+  const { appId, root } = input;
+  const sshHost = aliasOf(input.sshHost);
   const folder = `${root}/${appId}`;
   const reply = await ask(run, sshFolderCommand(sshHost, folder, 'previousComposeFile', { timeoutMs: QUICK_TIMEOUT_MS }));
   const reason = unanswered(reply);

@@ -7,6 +7,7 @@ import type { FolderInput, FolderReading } from './folder.js';
 import { checkAppFolder } from '../checks/app-folder.js';
 import { ask, gap, ok, unanswered } from '../checks/reply.js';
 import { sftpListCommand, sftpRenameCommand } from '../commands.js';
+import { aliasOf } from '../host-commands.js';
 
 import { stopByHand } from './drain.js';
 
@@ -40,7 +41,7 @@ function folderOf({ root, appId }: FolderInput): string {
 /** Renames the files, and gives the reason when that did not end with 0. */
 async function rename(run: Runner, { input, folder: { slot: old } }: CutOverOptions): Promise<string | undefined> {
   try {
-    const reply = await ask(run, sftpRenameCommand(input.sshHost, folderOf(input), { keepCurrent: old !== undefined }));
+    const reply = await ask(run, sftpRenameCommand(aliasOf(input.sshHost), folderOf(input), { keepCurrent: old !== undefined }));
     return reply.result.exitCode === 0
       ? undefined
       : unanswered(reply) ?? 'the host refused a rename';
@@ -54,7 +55,8 @@ async function rename(run: Runner, { input, folder: { slot: old } }: CutOverOpti
 async function list(run: Runner, input: FolderInput): Promise<Listing | undefined> {
   const folder = folderOf(input);
   try {
-    return checkAppFolder(await ask(run, sftpListCommand(input.sshHost, folder)), input.sshHost, folder).listing;
+    const sshHost = aliasOf(input.sshHost);
+    return checkAppFolder(await ask(run, sftpListCommand(sshHost, folder)), sshHost, folder).listing;
   } catch {
     return undefined;
   }

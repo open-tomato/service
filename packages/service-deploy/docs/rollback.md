@@ -7,6 +7,10 @@ deploy:rollback` is the command for it, and takes no argument.
 steps. It answers with a `DeployRecord` as well, since a rollback is a deploy: it has an ID
 of its own, its own containers and its own log in `deploy-logs`.
 
+Its options also leave out `onHost`. A rollback runs from a clone of the app and reaches
+the host over ssh, so it always needs `DEPLOY_SSH_HOST`. A caller that passes `onHost` past
+the types gets a failed `switch`, and no command runs.
+
 ## What it does
 
 1. **It checks the input** by the rules of `build-base`, so all but the tag.

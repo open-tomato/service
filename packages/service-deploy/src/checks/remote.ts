@@ -5,6 +5,7 @@ import type { Listing } from './app-folder.js';
 import type { Reply } from './reply.js';
 
 import { dockerCommand, QUICK_TIMEOUT_MS, sshCommand } from '../commands.js';
+import { aliasOf } from '../host-commands.js';
 import { readFolder } from '../switch/folder.js';
 
 import { isFolder } from './app-folder.js';
@@ -25,7 +26,7 @@ const GC_RULE_SIZES = ['keepStorage', 'reservedSpace', 'maxUsedSpace'] as const;
 
 function checkDocker(reply: Reply, input: RemoteInput): Finding {
   const reason = unanswered(reply);
-  if (reason) return unreachable('docker', 'Docker on the host', reason, input.sshHost);
+  if (reason) return unreachable('docker', 'Docker on the host', reason, aliasOf(input.sshHost));
   return reply.result.exitCode === 0
     ? ok('docker', 'Docker on the host answers')
     : gap(
@@ -37,7 +38,7 @@ function checkDocker(reply: Reply, input: RemoteInput): Finding {
 
 function checkCompose(reply: Reply, input: RemoteInput): Finding {
   const reason = unanswered(reply);
-  if (reason) return unreachable('compose', 'Docker Compose on the host', reason, input.sshHost);
+  if (reason) return unreachable('compose', 'Docker Compose on the host', reason, aliasOf(input.sshHost));
   return reply.result.exitCode === 0
     ? ok('compose', 'the host has Docker Compose')
     : gap(
@@ -51,7 +52,7 @@ function checkProxyNetwork(reply: Reply, input: RemoteInput): Finding {
   const name = 'proxy-network';
   const { proxyNetwork } = input;
   const reason = unanswered(reply);
-  if (reason) return unreachable(name, 'the proxy network', reason, input.sshHost);
+  if (reason) return unreachable(name, 'the proxy network', reason, aliasOf(input.sshHost));
 
   const { exitCode, stdout, stderr } = reply.result;
   // Docker also finds a network by the start of its ID, so the name it answers with is compared.
@@ -127,7 +128,7 @@ async function checkFolder(run: Runner, { appId, sshHost, root }: RemoteInput): 
   if (!listing) return findings;
 
   const account = listing.has('data')
-    ? await ask(run, sshCommand(sshHost, 'appAccount'))
+    ? await ask(run, sshCommand(aliasOf(sshHost), 'appAccount'))
     : undefined;
   return [...findings, checkData(`${root}/${appId}`, listing, account)];
 }
@@ -151,7 +152,7 @@ function checkBuildCache(reply: Reply, input: RemoteInput): Finding {
   const name = 'build-cache';
   const fix = 'set "builder": { "gc": { "enabled": true, "defaultKeepStorage": "20GB" } } in /etc/docker/daemon.json on the host, with a size that fits its disk, and restart Docker';
   const reason = unanswered(reply);
-  if (reason) return unreachable(name, 'the build cache\'s size limit', reason, input.sshHost);
+  if (reason) return unreachable(name, 'the build cache\'s size limit', reason, aliasOf(input.sshHost));
   if (reply.result.exitCode !== 0) {
     return warning(name, 'the host\'s /etc/docker/daemon.json is missing or could not be read, so no build cache size is known', fix);
   }
@@ -182,7 +183,8 @@ function checkBuildCache(reply: Reply, input: RemoteInput): Finding {
  * with none for the files in it.
  */
 export async function checkRemote(run: Runner, input: RemoteInput): Promise<readonly Finding[]> {
-  const { sshHost, proxyNetwork } = input;
+  const { proxyNetwork } = input;
+  const sshHost = aliasOf(input.sshHost);
   const onHost = { sshHost, timeoutMs: QUICK_TIMEOUT_MS };
 
   const [docker, network, compose, daemon, folder] = await Promise.all([

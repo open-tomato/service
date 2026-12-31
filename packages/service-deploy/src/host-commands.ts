@@ -21,6 +21,19 @@ import {
 /** The host's ssh alias, or `undefined` when this machine is the host. */
 export type HostAlias = string | undefined;
 
+/**
+ * Gives the alias to a caller that only reaches a host over ssh, so that no
+ * command of it runs against the wrong machine.
+ *
+ * @param sshHost - The host's ssh alias, or `undefined` on the host.
+ * @returns The alias.
+ * @throws {Error} On the host, where there is no alias.
+ */
+export function aliasOf(sshHost: HostAlias): string {
+  if (sshHost === undefined) throw new Error('this machine is the host, so there is no ssh alias to reach it by');
+  return sshHost;
+}
+
 /** Options for {@link hostDockerCommand}. */
 export type HostDockerOptions = Omit<DockerCommandOptions, 'sshHost'>;
 

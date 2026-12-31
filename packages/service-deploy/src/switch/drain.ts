@@ -4,6 +4,7 @@ import type { Runner } from '../runner.js';
 import type { FolderInput, FolderReading } from './folder.js';
 
 import { gap, ok } from '../checks/reply.js';
+import { aliasOf } from '../host-commands.js';
 
 import { stopContainers } from './containers.js';
 import { POLL_INTERVAL_MS } from './verify.js';
@@ -58,7 +59,7 @@ export async function drain(run: Runner, options: DrainOptions): Promise<DrainRe
   let reason: string;
   try {
     await wait(POLL_INTERVAL_MS);
-    const stopped = await stopContainers(run, sshHost, running);
+    const stopped = await stopContainers(run, aliasOf(sshHost), running);
     if (stopped.ok) return { ok: true, finding: ok(NAME, `slot ${old} was stopped, and slot ${slot} serves alone`) };
     reason = stopped.reason;
   } catch {

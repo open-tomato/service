@@ -11,6 +11,10 @@ one place that picks the shape of a host command, and it picks by `sshHost`:
 A step passes `sshHost` on as it got it and does not ask which mode it is in. The
 functions are pure: they return commands and start nothing.
 
+`aliasOf` is for a module that only knows remote mode. It gives the alias, and throws
+where there is none, so on the host such a module fails before it sends a command
+there.
+
 ## The two shapes
 
 `<folder>` is the app's folder.

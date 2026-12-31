@@ -104,7 +104,7 @@ async function settle(
  * fails. A `skipped` step does not stop it.
  *
  * @param options - The tag, the app's parsed `package.json`, the operator's
- * whole environment and the runner. Each step also gets the deploy's ID, who
+ * whole environment, the runner, and `onHost` when this machine is the host. Each step also gets the deploy's ID, who
  * deploys and how to wait, as its {@link StepContext}.
  * @returns The deploy's record, with the ID made as it started, the steps that
  * ran and the name of the one that failed. A step that throws counts as failed.
@@ -127,8 +127,9 @@ export async function deploy(options: DeployOptions): Promise<DeployRecord> {
     tag,
     manifest,
     env,
+    onHost,
   } = options;
-  const source: InputSource = { tag, manifest, env };
+  const source: InputSource = { tag, manifest, env, onHost };
 
   const names = readNames(source);
   const id = deployId(names.appId ?? UNKNOWN_APP, now());

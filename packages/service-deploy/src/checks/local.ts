@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { dockerCommand, gitCommand, QUICK_TIMEOUT_MS, sshCommand, sshConfigCommand } from '../commands.js';
+import { aliasOf } from '../host-commands.js';
 import { baseImage } from '../input.js';
 
 import { askRegistry, readRegistry } from './registry.js';
@@ -176,7 +177,7 @@ async function checkLogin(registry: string, env: Env): Promise<Finding> {
 function checkHostLogin(reply: Reply, { registry, sshHost }: LocalInput): Finding {
   const name = 'host-registry-login';
   const reason = unanswered(reply);
-  if (reason) return unreachable(name, 'the host\'s stored login for the registry', reason, sshHost);
+  if (reason) return unreachable(name, 'the host\'s stored login for the registry', reason, aliasOf(sshHost));
 
   const stored = reply.result.stdout.split('\n').some((line) => {
     const [, key] = KEY_NAME.exec(line) ?? [];
@@ -202,7 +203,7 @@ function literally(text: string): string {
 
 async function checkTrackedFiles(run: Runner, { registry, sshHost }: LocalInput): Promise<Finding> {
   const name = 'tracked-files';
-  const { result: { exitCode, stdout } } = await ask(run, sshConfigCommand(sshHost));
+  const { result: { exitCode, stdout } } = await ask(run, sshConfigCommand(aliasOf(sshHost)));
   const hostName = exitCode === 0
     ? /^hostname (\S+)$/m.exec(stdout)?.[1]
     : undefined;
@@ -269,7 +270,8 @@ function withoutLogin(repoUrl: string): readonly string[] {
  * @returns The findings, always the same nine in the same order.
  */
 export async function checkLocal(run: Runner, input: LocalInput, env: Env): Promise<readonly Finding[]> {
-  const { tag, repoUrl, sshHost, registry } = input;
+  const { tag, repoUrl, registry } = input;
+  const sshHost = aliasOf(input.sshHost);
   const ref = `refs/tags/${tag}`;
   const lookup = ['ls-remote', '--exit-code', '--tags', '--', repoUrl, ref];
   const quick = { timeoutMs: QUICK_TIMEOUT_MS };

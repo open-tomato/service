@@ -7,6 +7,10 @@ the tag, the app's parsed `package.json` and the operator's whole environment.
 It checks none of it itself. Each step checks its own input, and `check` is
 first, so a value that cannot be used ends the deploy before any command.
 
+`onHost` says that this machine is the deploy host, and holds the clone of the tag
+or the reason there is none. `deploy` hands it to every step as part of the input
+and does not act on it. `docs/input.md` has what it changes there.
+
 ## Order and stopping
 
 | Step | A `failed` record means |
@@ -86,6 +90,9 @@ answers for this machine and the registry, with the fake host behind it, and let
 each step fail in turn. It compares the builds, the pushes and the start of the
 containers that ran, so a later step that started would show even if its record
 were dropped. The throwing cases use stub steps, since the real ones never throw.
+
+Stub steps also show that each step gets `onHost` as it was given, and none when it was
+not.
 
 The ID, the actor and the instance names are read back from the containers and the
 log on the fake host. A stub step shows the defaults of the context, and a fake

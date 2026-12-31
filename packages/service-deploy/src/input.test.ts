@@ -1,4 +1,4 @@
-import type { DeployInput, InputProblem, InputSource } from './input.js';
+import type { DeployInput, InputProblem, InputSource, TagClone } from './input.js';
 
 import { describe, expect, it } from 'vitest';
 
@@ -339,6 +339,78 @@ describe('DEPLOY_SSH_HOST', () => {
   });
 });
 
+describe('on the host', () => {
+  const clones: ReadonlyArray<readonly [string, TagClone]> = [
+    ['a clone', { folder: '/tmp/clone-of-the-tag' }],
+    ['a reason in place of a clone', { reason: 'the tag could not be fetched' }],
+  ];
+  const [[, clone]] = clones as [readonly [string, TagClone]];
+
+  /** What names the app or its repo, each in a form that cannot be used. */
+  const unusable: ReadonlyArray<readonly [string, Partial<Record<Field, unknown>>]> = [
+    ['no app ID', { name: undefined }],
+    ['an app ID outside the pattern', { name: 'Orders_API' }],
+    ['no repo URL', { repository: undefined }],
+    ['a repo URL that is not https', { repository: 'ssh://git.example.com/acme/orders.git' }],
+    ['a repo URL with a password', { repository: 'https://deploy:fake-token-abcd@example.com/acme/orders.git' }],
+    ['a repo URL with a query', { repository: 'https://git.example.com/acme/orders?ref=main' }],
+  ];
+
+  describe.each(clones)('with %s', (_label, onHost) => {
+    it.each([
+      ['absent', undefined],
+      ['empty', ''],
+      ['usable', 'deploy-host'],
+      ['unusable', '-oProxyCommand=id'],
+    ])('does not read a DEPLOY_SSH_HOST that is %s', (_state, sshHost) => {
+      const result = validateInput({ ...source({ sshHost }), onHost });
+
+      expect(result).toStrictEqual({ ok: true, input: { ...accepted(), sshHost: undefined } });
+      expect(Object.isFrozen(result.ok && result.input)).toBe(true);
+    });
+
+    it('checks the same without a tag', () => {
+      const remote = validateInputWithoutTag(source());
+
+      expect(validateInputWithoutTag({ ...source({ sshHost: ';' }), onHost }))
+        .toStrictEqual({ ok: true, input: { ...(remote.ok && remote.input), sshHost: undefined } });
+    });
+
+    it('names every other problem, in the same order', () => {
+      const problems = refused({ tag: undefined, manifest: {}, env: {}, onHost });
+
+      expect(problems.map(({ name }) => name)).toEqual(FIELDS.filter((field) => field !== 'sshHost').map((field) => PROBLEM_NAMES[field]));
+      expect(JSON.stringify(problems)).not.toMatch(/package\.json|ssh|sftp/i);
+    });
+  });
+
+  it.each(unusable)('names the apps file for %s, and package.json in remote mode', (_label, changes) => {
+    const [here, ...more] = refused({ ...source(changes), onHost: clone });
+    const remote = onlyProblem(changes);
+
+    expect(more).toEqual([]);
+    expect(here?.name).toBe(remote.name);
+    expect(here?.detail).toContain('the apps file');
+    expect(JSON.stringify(here)).not.toContain('package.json');
+    expect(remote.detail).toContain('package.json');
+    expect(JSON.stringify(remote)).not.toContain('apps file');
+    for (const value of Object.values(changes)) if (value) expect(JSON.stringify(here)).not.toContain(value);
+    expect(JSON.stringify(here)).not.toContain('fake-token-abcd');
+  });
+
+  it.each(['name', 'repository'] as const)('says to repair %s in the apps file', (field) => {
+    expect(refused({ ...source({ [field]: undefined }), onHost: clone })[0]?.fix).toContain('in the apps file');
+  });
+
+  it.each(['tag', 'registry', 'root', 'network'] as const)('has the problem of remote mode for %s', (field) => {
+    expect(refused({ ...source({ [field]: ';' }), onHost: clone })).toEqual([onlyProblem({ [field]: ';' })]);
+  });
+
+  it.each([undefined, '', '-oProxyCommand=id'])('is not meant by an onHost that is undefined, so a DEPLOY_SSH_HOST of %j is refused', (sshHost) => {
+    expect(refused({ ...source({ sshHost }), onHost: undefined })).toEqual([onlyProblem({ sshHost })]);
+  });
+});
+
 describe('DEPLOY_REGISTRY', () => {
   it.each([
     'registry.example.com', 'registry.example.com:5000', 'registry:5000', 'localhost', 'localhost:5000',
@@ -416,10 +488,16 @@ describe('the image names', () => {
 });
 
 describe('the input types', () => {
-  it('refuse a write and a problem name outside the set', () => {
+  it('refuse a write, an alias taken for granted, an empty clone and a problem name outside the set', () => {
     const input = accepted();
     // @ts-expect-error -- the validated input is read-only
     expect(() => { input.tag = 'v2'; }).toThrow(TypeError);
+    // @ts-expect-error -- there is no alias on the host
+    const alias: string = input.sshHost;
+    expect(alias).toBe('deploy-host');
+    // @ts-expect-error -- a clone is a folder or a reason, and never neither
+    const clone: TagClone = {};
+    expect(clone).toEqual({});
     // @ts-expect-error -- not a field this module reads
     const name: InputProblem['name'] = 'unknown';
     expect(name).toBe('unknown');
