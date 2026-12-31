@@ -1,8 +1,10 @@
 # commands
 
-Builds the commands a deploy runs. It is the one place that names `docker`,
-`ssh`, `sftp` and `git`, so what holds for every call of a program is set once.
-The functions are pure: they return a `Command` and start nothing.
+Builds the commands a deploy runs from another machine than the host. It is the
+one place that builds a call of `docker`, `ssh`, `sftp` or `git`, so what holds
+for every call of a program is set once. `host-commands` picks between these and
+what runs on the host itself. The functions are pure: they return a `Command` and
+start nothing.
 
 They do not check their values, but for one. The alias, the folders and the
 image names come from the checked input, and a file's name on the host is one the
@@ -25,7 +27,16 @@ free text:
   runs a command on this machine, and a newline starts another command. A step
   passes a path or a name, never a line.
 
-A new command for the host is a new constant or a new function here.
+A new command for the host is a new constant or a new function here, with its
+on-host shape in `host-commands`.
+
+**Each constant is made from a list of words.** `REMOTE_WORDS` and `FOLDER_WORDS`
+hold a program and its arguments for each command, and the text for ssh is those
+words with a space between them. On the host the same words run as they are, so
+the two modes cannot drift apart. A word is therefore plain: letters, digits, `_`,
+`.`, `/`, `=` and `-`, which a shell reads as one word and leaves alone.
+`dockerConfigKeys` is the one text without words, since its quotes and its `~` are
+there for a shell. It has no on-host shape.
 
 | Remote command | What it is for |
 |---|---|
@@ -162,6 +173,9 @@ number. Without a token, or with an empty one, the command is the plain one.
 and git's login with and without settings of the operator's own, one that
 follows redirects among them. What git does with these settings is tried in
 `src/checks/local.test.ts`.
+It compares the texts for ssh with ones written out in the test, and holds every
+word to the plain characters.
+
 It runs one constant, `dockerConfigKeys`, in `/bin/sh` over a scratch home, and
 expects the key names and none of the values, some of which hold quotes and
 colons made to look like a key.

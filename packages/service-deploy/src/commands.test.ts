@@ -11,9 +11,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   dockerCommand,
   FOLDER_COMMANDS,
+  FOLDER_WORDS,
   gitCommand,
   QUICK_TIMEOUT_MS,
   REMOTE_COMMANDS,
+  REMOTE_WORDS,
   sftpListCommand,
   sftpListHooksCommand,
   sftpRemoveNextCommand,
@@ -57,6 +59,31 @@ describe('dockerCommand', () => {
 
     expect(command.env?.['GIT_AUTH_TOKEN']).toBe(TOKEN);
     expect(JSON.stringify({ ...command, env: {} })).not.toContain(TOKEN);
+  });
+});
+
+/** Each remote command as the host's shell gets it, written out rather than read from the source. */
+const REMOTE_TEXTS: Readonly<Record<RemoteCommand, string>> = {
+  composeVersion: 'docker compose version',
+  appAccount: 'getent passwd 1000',
+  daemonConfig: 'cat /etc/docker/daemon.json',
+  dockerConfigKeys: 'grep -o \'"[^"\\\\]*"[[:space:]]*:\' ~/.docker/config.json',
+};
+
+describe('the words of a command', () => {
+  it('make the text that the host\'s shell gets', () => {
+    expect(REMOTE_COMMANDS).toStrictEqual(REMOTE_TEXTS);
+    expect(Object.entries(FOLDER_COMMANDS).map(([name, text]) => [name, `cd ${FOLDER} && ${text}`])).toEqual(FOLDER_TEXTS);
+  });
+
+  it.each(Object.entries({ ...REMOTE_WORDS, ...FOLDER_WORDS }))('of %s are plain to a shell, so that it splits the text into them again', (_name, words) => {
+    expect(words.filter((word) => !/^[\w./=-]+$/.test(word))).toEqual([]);
+  });
+
+  it('cannot be changed', () => {
+    const lists = [REMOTE_WORDS, FOLDER_WORDS];
+
+    expect([...lists, ...lists.flatMap((list) => Object.values<readonly string[]>(list))].filter((each) => !Object.isFrozen(each))).toEqual([]);
   });
 });
 

@@ -7,6 +7,9 @@ export interface Reply {
   readonly result: CommandResult;
 }
 
+/** Commands that make one step of work together, in the order they run. */
+export type CommandList = readonly [Command, ...Command[]];
+
 const NOT_STARTED = /: could not be started \([^)]*\)\n$/;
 const STOPPED = /: stopped by \w+\n$/;
 const TIMED_OUT = 124;
@@ -32,6 +35,24 @@ export function warning(name: string, detail: string, fix: string): Finding {
 /** Runs a command and keeps it beside its result. */
 export async function ask(run: Runner, command: Command): Promise<Reply> {
   return { command, result: await run(command) };
+}
+
+/**
+ * Runs commands one after the other, and stops at the first that does not end
+ * with 0.
+ *
+ * @param run - Runs each command.
+ * @param commands - The commands, at least one.
+ * @returns The last command that ran, beside its result: the one that failed, or
+ * the last of the list.
+ */
+export async function askInOrder(run: Runner, [first, ...rest]: CommandList): Promise<Reply> {
+  let reply = await ask(run, first);
+  for (const command of rest) {
+    if (reply.result.exitCode !== 0) break;
+    reply = await ask(run, command);
+  }
+  return reply;
 }
 
 /**
