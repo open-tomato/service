@@ -3,6 +3,8 @@ import type { ErrorRequestHandler } from 'express';
 
 import { reportError } from '@open-tomato/service';
 
+import { withoutRequestBody } from './body-error.js';
+
 /**
  * The request's own logger, `req.log`, when it is one: an object with an
  * `error` function. pino-http sets it under `createService`, carrying the
@@ -37,6 +39,10 @@ export interface ErrorHandlerOptions {
  * is a logger (pino-http's, under `createService`), and through `logger`
  * otherwise.
  *
+ * An error a body parser raised is first replaced by {@link withoutRequestBody},
+ * so neither the line, `errors.onError`, the formatter nor the host app is
+ * handed the request's raw body. Every other error is passed on as thrown.
+ *
  * An absorbed error is answered with the formatted status and body. An
  * escalated one (`errors.throwOnError: true`) goes to `next` as the same
  * object, for the host app's own error middleware. Once the response has
@@ -55,7 +61,8 @@ export function createErrorHandler(
     ? { formatError: formatOrOptions }
     : formatOrOptions ?? {};
   const { errors, formatError, identity } = options;
-  return (err, req, res, next) => {
+  return (thrown, req, res, next) => {
+    const err = withoutRequestBody(thrown);
     // `req.id` is pino-http's, set by `createService`; a bare app may not have it.
     const traceId: unknown = (req as { id?: unknown }).id;
     const outcome = reportError(err, {
