@@ -1,10 +1,10 @@
-/** Whole deploys on the fake host in on-host mode, from `check` to `switch`. */
+/** Whole deploys on the fake host in on-host mode, from `check` to `switch`, by `deploy` and by the command. */
 
 import type { FakeContainer, Moment } from './fake-host.js';
 import type { DeployRecord } from '../src/records.js';
 import type { Command, Runner } from '../src/runner.js';
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { deploy } from '../src/deploy.js';
 import { BASE_VERSION } from '../src/input.js';
+import { main } from '../src/main.js';
 
 import { createFakeHost, FAKE_FOLDER, healthySlots, LOG_SECRET } from './fake-host.js';
 import { createFakeRunner } from './fake-runner.js';
@@ -21,9 +22,15 @@ const REGISTRY = 'registry.example.com:5000';
 const REPO = 'https://git.example.com/acme/orders-app.git';
 const NETWORK = 'proxy-net';
 const TOKEN = 'fake-token-abcd';
+/** The token as git sends it, in the header of a login. */
+const TOKEN_HEADER = Buffer.from(`x-access-token:${TOKEN}`).toString('base64');
 const BASE = `${REGISTRY}/open-tomato/service-base:${BASE_VERSION}`;
 /** The clone of the tag on the host. No command here reaches a disk, so it need not be there. */
 const CLONE = '/srv/clones/orders';
+/** The tags on the app's remote. */
+const REMOTE_TAGS: ReadonlySet<string> = new Set(['v1.0.0', 'v1.1.0', 'v1.4.0', 'v1.5.0', 'v1.6.0']);
+/** A tag that was never pushed. */
+const UNPUSHED = 'v9.9.9';
 
 /** The files that belong to the operator, with what they hold before the first deploy. */
 const GUARDED: Readonly<Record<string, string>> = {
@@ -55,15 +62,60 @@ interface Run {
   readonly after: Snapshot;
 }
 
+/** What one run of the command did. */
+interface Invocation {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+  /** The commands of this run alone, and what the host had run after each it carried out. */
+  readonly calls: readonly Command[];
+  readonly moments: readonly Moment[];
+  readonly before: Snapshot;
+  readonly after: Snapshot;
+  /** The folders `git fetch` ran in, and whether each was there as it ran. */
+  readonly fetches: readonly { readonly folder: string; readonly wasThere: boolean }[];
+  /** The folder this machine's temporary files went to, and what was still in it after the run. */
+  readonly temporary: string;
+  readonly left: readonly string[];
+}
+
+let scratch: string;
 let dockerConfig: string;
 
 beforeAll(() => {
+  scratch = mkdtempSync(join(tmpdir(), 'service-deploy-'));
   // Without a folder of its own a deploy would read the Docker login of the machine it runs on.
-  dockerConfig = mkdtempSync(join(tmpdir(), 'service-deploy-'));
+  dockerConfig = mkdtempSync(join(scratch, 'docker-'));
   writeFileSync(join(dockerConfig, 'config.json'), JSON.stringify({ auths: { [REGISTRY]: { auth: 'fake-login-abcd' } } }));
 });
 
-afterAll(() => rmSync(dockerConfig, { recursive: true }));
+afterAll(() => rmSync(scratch, { recursive: true }));
+
+/** The settings of the host, as the environment of a deploy holds them. */
+function settings() {
+  return {
+    // Not an alias: a deploy that read it would refuse it.
+    DEPLOY_SSH_HOST: 'not an alias;',
+    DEPLOY_REGISTRY: REGISTRY,
+    DEPLOY_ROOT: '/srv/apps',
+    DEPLOY_PROXY_NETWORK: NETWORK,
+    DOCKER_CONFIG: dockerConfig,
+    GIT_AUTH_TOKEN: TOKEN,
+  };
+}
+
+/** Keeps what it is given as one text. */
+function createSink() {
+  let text = '';
+  return {
+    write(chunk: string | Uint8Array): void {
+      text += typeof chunk === 'string'
+        ? chunk
+        : Buffer.from(chunk).toString('utf8');
+    },
+    read: () => text,
+  };
+}
 
 /** The last argument of a command: the image, the ref or the network. */
 function last({ args }: Command): string {
@@ -72,13 +124,24 @@ function last({ args }: Command): string {
 
 /**
  * The host as the machine that runs the deploy, with its registry and the app's
- * git remote, and `deploy` run on it. Each deploy sees what the ones before it
- * left.
+ * git remote, and `deploy` or the command run on it. Each deploy sees what the
+ * ones before it left.
  */
 function createStack() {
   const host = createFakeHost({ onHost: true, files: GUARDED, hooks: ['pre-switch'] });
   /** The images the registry holds. */
   const registry = new Set<string>();
+  const fetches: Invocation['fetches'][number][] = [];
+
+  /** Fetches a tag of the remote. A refusal quotes the login, which no line of a deploy may repeat. */
+  function fetchTag(command: Command) {
+    const { cwd = '' } = command;
+    fetches.push({ folder: cwd, wasThere: existsSync(cwd) });
+    const [ref = ''] = last(command).split(':');
+    return REMOTE_TAGS.has(ref.replace('refs/tags/', ''))
+      ? {}
+      : { exitCode: 128, stderr: `fatal: couldn't find remote ref ${ref} with ${TOKEN}, ${TOKEN_HEADER}\n` };
+  }
 
   const fake = createFakeRunner([
     { when: 'docker buildx version' },
@@ -100,9 +163,16 @@ function createStack() {
       },
     },
     { when: 'git --version' },
+    { when: 'git init' },
+    { when: 'git fetch', answer: fetchTag },
     { when: 'git rev-parse' },
     { when: 'git show', answer: { stdout: TEMPLATE } },
-    { when: /^git .*ls-remote /, answer: (command) => ({ stdout: `${'a'.repeat(40)}\t${last(command)}\n` }) },
+    {
+      when: /^git .*ls-remote /,
+      answer: (command) => REMOTE_TAGS.has(last(command).replace('refs/tags/', ''))
+        ? { stdout: `${'a'.repeat(40)}\t${last(command)}\n` }
+        : { exitCode: 2 },
+    },
     { when: 'getent passwd 1000' },
     { when: 'cat /etc/docker/daemon.json', answer: { stdout: '{"builder":{"gc":{"defaultKeepStorage":"20GB"}}}' } },
     ...host.script,
@@ -122,36 +192,84 @@ function createStack() {
   const snapshot = (): Snapshot => ({ files: Object.fromEntries(host.files), containers: host.containers() });
 
   let runs = 0;
-  async function deployTag(tag: string): Promise<Run> {
+  /** What the next deploy starts with, and what the host held before it. */
+  function begin() {
     const [calls, moments, before] = [fake.calls.length, host.moments.length, snapshot()];
     const started = new Date(Date.UTC(2026, 10, 16, 14, 35 + runs, 52, 900));
     // Each deploy gets instance names of its own: `aaaaaa`, then `bbbbbb`.
     const letter = runs;
     runs += 1;
+    return { calls, moments, before, now: () => started, random: () => letter };
+  }
+
+  /** What the deploy that began at `from` did to the host. */
+  function since(from: ReturnType<typeof begin>) {
+    expect([...fake.unscripted, ...host.unscripted]).toEqual([]);
+    return { calls: fake.calls.slice(from.calls), moments: host.moments.slice(from.moments), before: from.before, after: snapshot() };
+  }
+
+  async function deployTag(tag: string): Promise<Run> {
+    const from = begin();
     const record = await deploy({
       run,
       tag,
       manifest: { name: 'orders', repository: REPO },
-      env: {
-        // Not an alias: a deploy that read it would refuse it.
-        DEPLOY_SSH_HOST: 'not an alias;',
-        DEPLOY_REGISTRY: REGISTRY,
-        DEPLOY_ROOT: '/srv/apps',
-        DEPLOY_PROXY_NETWORK: NETWORK,
-        DOCKER_CONFIG: dockerConfig,
-        GIT_AUTH_TOKEN: TOKEN,
-      },
+      env: settings(),
       onHost: { folder: CLONE },
-      now: () => started,
+      now: from.now,
       wait: host.wait,
-      random: () => letter,
+      random: from.random,
       actor: 'casey',
     });
-    expect([...fake.unscripted, ...host.unscripted]).toEqual([]);
-    return { record, calls: fake.calls.slice(calls), moments: host.moments.slice(moments), before, after: snapshot() };
+    return { record, ...since(from) };
   }
 
-  return { host, calls: fake.calls, writers, deploy: deployTag };
+  /**
+   * Runs `deploy orders <tag>` with an apps file and `--actor=octo`, from a folder
+   * with nothing in it, and so without a `package.json`.
+   */
+  async function command(tag: string): Promise<Invocation> {
+    const folder = mkdtempSync(join(scratch, 'run-'));
+    const [temporary, elsewhere] = [join(folder, 'tmp'), join(folder, 'elsewhere')];
+    mkdirSync(temporary);
+    mkdirSync(elsewhere);
+    const appsFile = join(folder, 'apps.json');
+    writeFileSync(appsFile, JSON.stringify({ orders: { repository: REPO } }), { mode: 0o644 });
+
+    const from = begin();
+    const fetched = fetches.length;
+    const [stdout, stderr] = [createSink(), createSink()];
+    const { TMPDIR } = process.env;
+    process.env['TMPDIR'] = temporary;
+    try {
+      const exitCode = await main(['deploy', 'orders', tag, `--apps-file=${appsFile}`, '--actor=octo'], {
+        run,
+        cwd: elsewhere,
+        env: settings(),
+        stdout,
+        stderr,
+        now: from.now,
+        wait: host.wait,
+        random: from.random,
+        // Not who asked for the deploy: the line says that.
+        actor: 'casey',
+      });
+      return {
+        exitCode,
+        stdout: stdout.read(),
+        stderr: stderr.read(),
+        ...since(from),
+        fetches: fetches.slice(fetched),
+        temporary,
+        left: readdirSync(temporary),
+      };
+    } finally {
+      if (TMPDIR === undefined) delete process.env['TMPDIR'];
+      else process.env['TMPDIR'] = TMPDIR;
+    }
+  }
+
+  return { host, calls: fake.calls, writers, deploy: deployTag, command };
 }
 
 /** The status of each finding of a step, by its name. */
@@ -172,6 +290,152 @@ function changedBy({ program, args }: Command): readonly string[] {
     ? args.slice(-1)
     : [];
 }
+
+/**
+ * The arguments of the commands that reach this host's Docker without removing
+ * the caller's `DOCKER_HOST`: a variable that is not named is inherited from the
+ * process.
+ */
+function inheritingDockerHost(calls: readonly Command[]): readonly string[] {
+  const inheriting = calls.filter(({ program, cwd, env = {} }) => (program === 'docker' || cwd === FAKE_FOLDER)
+    && !('DOCKER_HOST' in env));
+  return [...new Set(inheriting.map(({ args }) => args.join(' ')))].sort();
+}
+
+/** The two that ask Docker's client and the registry, and no daemon. */
+const ASKS_NO_DAEMON: readonly string[] = [`--debug manifest inspect ${BASE}`, 'buildx version'];
+
+/** The lines that open a record or name the deploy, each up to its colon. */
+function headings(stdout: string): readonly string[] {
+  return stdout.split('\n')
+    .filter((line) => /^\S/.test(line))
+    .map((line) => line.split(': ')[0] ?? '');
+}
+
+/** What holds for every run of the command on the host, however it ends. */
+function itKeepsToTheHost(invocation: () => Invocation): void {
+  it('sends no ssh and no sftp', () => {
+    const { calls } = invocation();
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter(({ program }) => program === 'ssh' || program === 'sftp')).toEqual([]);
+  });
+
+  it('gives no command a DOCKER_HOST', () => {
+    const { calls } = invocation();
+    for (const { env = {} } of calls) expect(env['DOCKER_HOST']).toBeUndefined();
+    for (const args of inheritingDockerHost(calls)) expect(ASKS_NO_DAEMON).toContain(args);
+  });
+
+  it('has the token in no argument and in no printed line', () => {
+    const { calls, stdout, stderr } = invocation();
+    // The token was in play: the fetch logged in with it.
+    const fetch = calls.find(({ program, args }) => program === 'git' && args[0] === 'fetch');
+    expect(Object.values(fetch?.env ?? {})).toContain(`Authorization: Basic ${TOKEN_HEADER}`);
+
+    for (const form of [TOKEN, TOKEN_HEADER]) {
+      for (const { program, args, stdin = '', cwd = '' } of calls) {
+        expect([program, ...args, stdin, cwd].join(' ')).not.toContain(form);
+      }
+      expect(`${stdout}${stderr}`).not.toContain(form);
+    }
+  });
+
+  it('removes the temporary folder that the fetch ran in', () => {
+    const { fetches, temporary, left } = invocation();
+    expect(fetches).toEqual([{ folder: expect.stringContaining(join(temporary, 'service-deploy-')), wasThere: true }]);
+    expect(fetches.filter(({ folder }) => existsSync(folder))).toEqual([]);
+    expect(left).toEqual([]);
+  });
+}
+
+describe('the deploy command on the host', () => {
+  describe('with a tag that is not on the remote', () => {
+    let missing: Invocation;
+
+    beforeAll(async () => {
+      missing = await createStack().command(UNPUSHED);
+    });
+
+    it('fails in check, with tag-on-remote and compose-template as the gaps, and exits 1', () => {
+      expect(headings(missing.stdout)).toEqual(['check failed', `deploy ${FIRST_ID}`]);
+      const gaps = Array.from(missing.stdout.matchAll(/^ {2}gap {6}([a-z-]+): /gm), ([, name]) => name);
+      expect(gaps).toEqual(['tag-on-remote', 'compose-template']);
+      expect(missing.stderr).toBe(`service-deploy: check failed: 2 gaps to close before orders can be deployed at ${UNPUSHED}\n`);
+      expect(missing.exitCode).toBe(1);
+    });
+
+    it('starts no build and changes nothing on the host', () => {
+      expect(missing.calls.filter(({ program, args }) => program === 'docker'
+        && ['build', 'push'].some((word) => args.includes(word)))).toEqual([]);
+      expect(missing.calls.flatMap(changedBy)).toEqual([]);
+      expect(missing.after).toEqual(missing.before);
+      expect(missing.after.containers).toEqual([]);
+    });
+
+    itKeepsToTheHost(() => missing);
+  });
+
+  describe('with a new version that does not get healthy', () => {
+    let serving: Invocation;
+    let unhealthy: Invocation;
+
+    beforeAll(async () => {
+      const stack = createStack();
+      serving = await stack.command('v1.0.0');
+      stack.host.behave('serve', { unhealthyAfter: 5 });
+      unhealthy = await stack.command('v1.1.0');
+    });
+
+    it('fails in switch and exits 1', () => {
+      // The control: there is an old version to keep.
+      expect(serving.exitCode).toBe(0);
+      expect(headings(unhealthy.stdout))
+        .toEqual(['check done', 'build-base skipped', 'build done', 'publish done', 'switch failed', `deploy ${SECOND_ID}`]);
+      expect(unhealthy.stderr).toMatch(/^service-deploy: switch failed: orders could not be switched to v1\.1\.0: [^\n]+\n$/);
+      expect(unhealthy.exitCode).toBe(1);
+    });
+
+    it('leaves the old slot running, with its containers untouched', () => {
+      const old = slotOf(unhealthy.before, 'a');
+      expect(healthySlots(old)).toEqual(['a']);
+      expect(slotOf(unhealthy.after, 'a')).toEqual(old);
+      expect(slotOf(unhealthy.after, 'b')).toEqual([]);
+      expect(unhealthy.moments.length).toBeGreaterThan(0);
+      for (const { running } of unhealthy.moments) {
+        expect(running.map(({ id }) => id)).toEqual(expect.arrayContaining(old.map(({ id }) => id)));
+      }
+      expect(unhealthy.after.files['compose.yaml']).toBe(unhealthy.before.files['compose.yaml']);
+    });
+
+    itKeepsToTheHost(() => unhealthy);
+  });
+
+  describe('with a good line, from a folder without a package.json', () => {
+    let stack: ReturnType<typeof createStack>;
+    let done: Invocation;
+
+    beforeAll(async () => {
+      stack = createStack();
+      done = await stack.command('v1.0.0');
+    });
+
+    it('runs all five steps and exits 0', () => {
+      expect(headings(done.stdout))
+        .toEqual(['check done', 'build-base done', 'build done', 'publish done', 'switch done', `deploy ${FIRST_ID}`]);
+      expect(done.stdout.endsWith(`\ndeploy ${FIRST_ID}: done\n`)).toBe(true);
+      expect(done.stderr).toBe('');
+      expect(done.exitCode).toBe(0);
+      expect(healthySlots(done.after.containers)).toEqual(['a']);
+    });
+
+    it('writes octo as the actor of the deploy\'s log', () => {
+      const log = stack.host.files.get(`deploy-logs/${FIRST_ID}.json`) ?? 'null';
+      expect(JSON.parse(log)).toMatchObject({ deploy: FIRST_ID, actor: 'octo' });
+    });
+
+    itKeepsToTheHost(() => done);
+  });
+});
 
 describe('a deploy on the host', () => {
   /** One history of one host: two good deploys, then two that fail. */
@@ -288,12 +552,7 @@ describe('a deploy on the host', () => {
 
     it('gives no command a DOCKER_HOST, and removes the caller\'s from each that reaches the host\'s Docker', () => {
       for (const { env = {} } of stack.calls) expect(env['DOCKER_HOST']).toBeUndefined();
-      // A variable that is not named is inherited from the process, so it has to be named to be removed.
-      const inheriting = stack.calls.filter(({ program, cwd, env = {} }) => (program === 'docker' || cwd === FAKE_FOLDER)
-        && !('DOCKER_HOST' in env));
-      // These two ask Docker's client and the registry, and no daemon.
-      expect([...new Set(inheriting.map(({ args }) => args.join(' ')))].sort())
-        .toEqual([`--debug manifest inspect ${BASE}`, 'buildx version']);
+      expect(inheritingDockerHost(stack.calls)).toEqual(ASKS_NO_DAEMON);
     });
 
     it('changes neither .env nor compose.override.yaml', () => {
