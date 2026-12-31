@@ -42,6 +42,9 @@ written for it.
   with the revision.
 - The logger the line goes through: `req.log` when it is a logger, an object
   with an `error` function, and the service logger otherwise.
+- The error, as it was thrown, with one exception: an error a body parser
+  raised is replaced by one without the request's raw body. `body-error.md`
+  has the rule and the reasons.
 
 ## Which logger writes the line
 
@@ -63,7 +66,9 @@ anything lower; the line carries `err`, `status` and `code`.
 An escalated error, with `errors.throwOnError: true`, is written as one `warn`
 line, `escalating as configured`, with the same fields. The handler writes no
 response. It calls `next` with the error, which is the same object that was
-thrown, so the host app's error middleware receives it unchanged.
+thrown, so the host app's error middleware receives it unchanged. For a body
+parser's error it is the replacement from `body-error.md`, which is also the
+object `isEscalated` reads `true` for.
 
 ## Once the response has started
 

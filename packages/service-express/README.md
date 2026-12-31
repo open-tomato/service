@@ -358,6 +358,14 @@ pino-http), with the error under `err` and the `status` and `code` it
 answered with: a warning for a `4xx`, and an error for
 a `5xx`, whose hidden name, message and stack stay in `err`.
 
+A request body that cannot be read is reported without its text. The body
+parsers put the raw body on the error they raise, so the handler reports a
+replacement without it, and the log line, `errors.onError`, `errors.format`
+and a host app all get that one. A body that does not parse answers `400` with
+the message `The request body could not be parsed`, since the parser's own
+message can quote the body. The replacement is still a `SyntaxError` with the
+parser's `type`, `entity.parse.failed`, and its `status`.
+
 The `errors` option sets what the service does with an error. `errors.format`
 sends a body of your own; `formatError` is its alias until the next major, and
 `errors.format` wins when both are set. A formatter that throws gives the
