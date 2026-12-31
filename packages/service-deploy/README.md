@@ -21,8 +21,10 @@ bun add -d @open-tomato/service-deploy
 
 ## The app's package.json
 
-An app deploys from its own folder, so the command reads three fields from the
-app's `package.json`:
+A deploy from a clone runs in the app's own folder, so the command reads three
+fields from the app's `package.json`. A deploy on the host reads its app from
+the host's apps file instead, as
+[Deploying on the host](#deploying-on-the-host) says.
 
 ```json
 {
@@ -52,11 +54,97 @@ setting that is missing or unusable stops `check` before any command runs.
 
 | Variable | Set it to | Required |
 |---|---|---|
-| `DEPLOY_SSH_HOST` | the ssh alias of the deploy host, with its user and port in the ssh config | yes |
+| `DEPLOY_SSH_HOST` | the ssh alias of the deploy host, with its user and port in the ssh config | yes, except on the host, which does not read it |
 | `DEPLOY_REGISTRY` | the registry's lowercase `host[:port]`, with no scheme and no path, such as `registry.example.com:5000`. A bare name is refused | yes |
 | `DEPLOY_ROOT` | the host directory that holds one folder per app, such as `/srv/apps`. The app's folder is `<DEPLOY_ROOT>/<APP_ID>` | yes |
 | `DEPLOY_PROXY_NETWORK` | the name of the proxy's Docker network on the host | yes |
-| `GIT_AUTH_TOKEN` | a token that reads a private app repo. It is passed to the build as a secret, and `check` looks the tag up with it, which refuses a redirect: a moved or renamed repo needs its new URL as `repository` in `package.json` | no |
+| `GIT_AUTH_TOKEN` | a token that reads a private app repo. It is passed to the build as a secret, and `check` looks the tag up with it, which refuses a redirect: a moved or renamed repo needs its new URL as `repository` in `package.json`, or in the apps file on the host | no |
+
+## Deploying on the host
+
+A deploy on the host itself is for a locked command on the host that names the
+app, the tag and who asks for the deploy. The host's locked deploy command runs:
+
+```sh
+service-deploy deploy orders v1.4.0 --apps-file=/etc/deploy/apps.json --actor=octo
+```
+
+and the deploy record in `deploy-logs/` says `octo` started it. This machine is
+the deploy host, so nothing goes through ssh or sftp, and no `package.json` is
+read. The apps file takes its place: it holds each app under its ID, where the
+app's ID meets its repo. The smallest one is:
+
+```json
+{
+  "orders": {
+    "repository": "https://git.example.com/acme/orders.git"
+  }
+}
+```
+
+The command reads only the `repository` of the app's entry, with the same rules
+as the `repository` in `package.json`, and takes the app's ID from its key.
+
+The four values have these rules:
+
+- `<app>` is the app's ID, the key in the apps file: at most 63 lowercase
+  letters, digits and `-`, opening and closing with a letter or a digit.
+- `<tag>` is the git tag: at most 128 letters, digits, `_`, `.` and `-`, and it
+  does not open with `.` or `-`.
+- `--apps-file=<path>` is an absolute path to the apps file. A link is followed.
+  The file has to be a regular file that the user who runs the deploy can read.
+- `--actor=<name>` is who asked for the deploy: at most 40 letters, digits, `_`,
+  `.` and `-`, opening with a letter or a digit. It goes into the deploy record.
+
+Both flags are needed, each given once, and `deploy` takes no other flag.
+
+Only the owner of the apps file may write it. The file decides which repo each
+app is built from, and the host builds and runs what that repo holds, so
+whoever can write the file can choose the code that runs on the host. The
+command refuses a file that its group or others can write, and the owner clears
+that with `chmod go-w`.
+
+`DEPLOY_REGISTRY`, `DEPLOY_ROOT` and `DEPLOY_PROXY_NETWORK` apply as in
+[Environment settings](#environment-settings), and so does `GIT_AUTH_TOKEN` for
+a private repo. `DEPLOY_SSH_HOST` is not read at all: the host is this machine,
+so the variable is not needed, and setting it changes nothing.
+
+`check` leaves out two findings, which are about the operator's machine and not
+the host. `host-registry-login` would read the same Docker login as
+`registry-login`, and `tracked-files` keeps private names out of the operator's
+clone. The clone on the host holds one tag for one deploy, so there is nothing
+for that scan to read.
+
+The tag is fetched first, into a new folder under the system's temporary
+folder (`TMPDIR`, or `/tmp`). The folder is named `service-deploy-` and made
+with mode 700. The fetch is shallow, with `--depth 1`, asks for that one tag
+only and has 3 minutes. A fetch that fails does not stop the command: `check`
+reports it as the `compose-template` gap. The folder is removed when the deploy
+ends, whether it is done or failed. When it cannot be removed, one line on
+stderr gives its path, to remove by hand.
+
+A crash can leave the folder behind. It then holds the shallow fetch of the tag
+and no secret: `GIT_AUTH_TOKEN` reaches only the fetch, as git settings in its
+environment, and is written nowhere in the folder.
+
+Every variable of the process reaches `hooks/pre-switch`, `hooks/start` and the
+Compose commands. Compose fills each `${NAME}` it reads from the app's `.env`
+with the process's own variable of that name when there is one, so a variable
+in the environment that starts the deploy wins over the host's `.env`. The
+locked command therefore starts with a clean environment, such as
+`env -i PATH=<path> HOME=<home> <the settings it needs>`, and sets nothing else.
+
+The Docker commands on the host drop `DOCKER_HOST`, `DOCKER_CONTEXT` and
+`BUILDX_BUILDER`, so no variable picks the daemon. Docker takes it from the
+`config.json` of the user who runs the deploy, in `DOCKER_CONFIG` or
+`~/.docker`, and from the current context in that file. With no context set,
+that is the default daemon. A rootless Docker is chosen by making its context
+the current one for that user, with `docker context use <name>`, and not by a
+`DOCKER_HOST` in the locked command, which is removed.
+
+`deploy:rollback` takes no apps file and no actor. It still runs from a clone of
+the app, in its folder, and reaches the host over ssh with `DEPLOY_SSH_HOST`, as
+[Restarting and rolling back](#restarting-and-rolling-back) says.
 
 ## The steps
 
@@ -149,9 +237,10 @@ ID. A stopped container is listed too, with `--all`. Instance names look like
 
 ## What deploy/compose.yaml has to hold
 
-The template is the app's `deploy/compose.yaml` at the tag, read from the
-operator's clone with `git show`. `check` fills it in as a test, and names what
-keeps it from being filled. It has to hold:
+The template is the app's `deploy/compose.yaml` at the tag, read with `git show`
+from the operator's clone, or on the host from the temporary clone of the tag.
+`check` fills it in as a test, and names what keeps it from being filled. It has
+to hold:
 
 - a top-level `name: ${APP_ID}-${APP_SLOT}`, written once, at the start of a
   line. The two slots are two projects only when the name is that line;
@@ -187,9 +276,10 @@ and the package never touches, the app's folder holds these, in
 - `compose.previous.yaml` is the file the last cut-over replaced.
   `deploy:rollback` reads its tag.
 - `deploy-logs/` holds two kinds of file. `<deploy id>.json` has the deploy, the
-  app, the tag, the slot, the instances and each phase's result, and the login
-  name of the operator's machine as the actor. It is written once the stage
-  phase has begun, so also when a `hooks/pre-switch` fails.
+  app, the tag, the slot, the instances, each phase's result and the actor. The
+  actor is the `--actor` of a deploy on the host, and otherwise the login name
+  of the operator's machine, or `unknown` when it has none. The file is written
+  once the stage phase has begun, so also when a `hooks/pre-switch` fails.
   `<deploy id>-<instance>.log` is the log of each container that a failed verify
   left, and it is saved before the container is removed. The log of a container
   that verify removed and started again is not saved. **A container log can hold
@@ -315,7 +405,7 @@ work: a stored login can have expired, and the files are only checked to exist.
 |---|---|
 | `0` | the command is done, or `--help` printed the usage |
 | `1` | a step failed, or a rollback could not start. Its record is printed, and its outcome is named on stderr. A failed drain is one of these, though the new version serves |
-| `2` | no step could start: no command or an unknown one, a missing or extra tag, an argument to `deploy:rollback`, or no readable `package.json` in the folder, one that is not valid JSON or not an object included |
+| `2` | no step could start: no command or an unknown one, a missing or extra tag, an argument to `deploy:rollback`, or no readable `package.json` in the folder, one that is not valid JSON or not an object included. On the host it is also a flag or value of the line that does not fit its rule, and an apps file that cannot be used or has no entry for the app |
 
 ## Without a registry
 
@@ -338,14 +428,15 @@ it has no part in it either.
 
 - Node.js 22 or later, or Bun, to run the command.
 - git, and read access to the app's remote, where the tag has been pushed.
-- A clone of the app's repo that holds the tag, to run the command in. `check`
-  reads `deploy/compose.yaml` at the tag from it, and so do `switch` and
-  `deploy:rollback`, so the old tag of a rollback has to be fetched there too.
-- Docker with buildx. The command reaches the host's Docker over ssh by setting
-  `DOCKER_HOST=ssh://<alias>` in the child's environment, and drops
-  `DOCKER_CONTEXT` and `BUILDX_BUILDER` from it.
-- ssh, with the alias in its config. Logins must not need a password, since the
-  command asks for none.
+- In remote mode, a clone of the app's repo that holds the tag, to run the
+  command in. `check` reads `deploy/compose.yaml` at the tag from it, and so do
+  `switch` and `deploy:rollback`, so the old tag of a rollback has to be fetched
+  there too. A deploy on the host fetches its own temporary clone.
+- Docker with buildx. In remote mode the command reaches the host's Docker over
+  ssh by setting `DOCKER_HOST=ssh://<alias>` in the child's environment, and
+  drops `DOCKER_CONTEXT` and `BUILDX_BUILDER` from it.
+- In remote mode, ssh, with the alias in its config. Logins must not need a
+  password, since the command asks for none.
 - A stored Docker login for the registry. `publish` pushes with this machine's
   login, and `check` reads it from Docker's config.
 - For a private app repo, `GIT_AUTH_TOKEN` in the environment. The tag lookup
@@ -353,8 +444,8 @@ it has no part in it either.
   machine, but has to be 2.31 or later. When the variable is set, the lookup
   uses no stored login, so a token the remote refuses is a gap. The lookup also
   refuses a redirect, so a moved or renamed repo needs its new URL as
-  `repository` in `package.json`. BuildKit takes no setting against redirects,
-  so the build can follow one.
+  `repository` in `package.json`, or in the apps file on the host. BuildKit takes
+  no setting against redirects, so the build can follow one.
 
 ## What the host needs
 
