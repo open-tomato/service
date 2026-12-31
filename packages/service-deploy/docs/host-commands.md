@@ -87,6 +87,12 @@ removed from the Docker commands, and also from the fixed and the folder ones:
 Compose and the hooks then use the same Docker as the build and the checks. Any
 other variable the deploy was started with does reach the hooks and Compose.
 
+Which daemon that is comes from the `config.json` of the user who runs the deploy,
+in `DOCKER_CONFIG` or `~/.docker`: its current context, and the default daemon
+when none is set. So a rootless Docker on the host is chosen by making its context
+the current one for that user, with `docker context use <name>`, and not by a
+variable in the locked command.
+
 `COMPOSE_PROJECT_NAME` is emptied for Compose and `hooks/start` by the words
 themselves, in both modes. `hooks/pre-switch` gets it as it is.
 
