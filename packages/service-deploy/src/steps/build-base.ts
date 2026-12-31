@@ -4,9 +4,10 @@ import type { Runner } from '../runner.js';
 
 import { askRegistry, readRegistry, whyUnasked } from '../checks/registry.js';
 import { gap, ok, unanswered, warning } from '../checks/reply.js';
-import { dockerCommand } from '../commands.js';
+import { hostDockerCommand } from '../host-commands.js';
 import { BASE_VERSION, baseImage, validateInputWithoutTag } from '../input.js';
 
+import { buildxAnswers, runAgain } from './fixes.js';
 import { refusedInput } from './refused-input.js';
 
 /** What the step reads: the app's parsed `package.json` and the operator's environment, but no tag. */
@@ -46,7 +47,7 @@ async function buildUnlessHeld(run: Runner, input: TaglessInput): Promise<StepRe
     );
 
   // No token goes in: the repo is public.
-  const build = dockerCommand([
+  const build = hostDockerCommand(input.sshHost, [
     'buildx',
     'build',
     '--builder',
@@ -55,7 +56,7 @@ async function buildUnlessHeld(run: Runner, input: TaglessInput): Promise<StepRe
     image,
     // The full ref: BuildKit takes a bare name for a branch first.
     `${BASE_REPO}#refs/tags/${RELEASE_TAG}:${BASE_FOLDER}`,
-  ], { sshHost: input.sshHost });
+  ]);
   const result = await run(build, { stream: true });
   if (result.exitCode === 0) {
     return record('done', `built service-base ${BASE_VERSION} on the host, since ${because}`, [lookup], [image]);
@@ -70,7 +71,7 @@ async function buildUnlessHeld(run: Runner, input: TaglessInput): Promise<StepRe
       gap(
         'base-build',
         `the base image was to be built, since ${because}, but ${reason}`,
-        `read the build's output, and make sure that "git ls-remote ${BASE_REPO} refs/tags/${RELEASE_TAG}" lists the tag, that "docker buildx version" answers on this machine and that "ssh ${input.sshHost}" logs in without a prompt`,
+        `read the build's output, and make sure that "git ls-remote ${BASE_REPO} refs/tags/${RELEASE_TAG}" lists the tag${buildxAnswers(input.sshHost)}`,
       ),
     ],
   );
@@ -100,7 +101,7 @@ export async function buildBase(run: Runner, source: BuildBaseSource): Promise<S
     return record('failed', `service-base could not be built from its release tag ${RELEASE_TAG}: ${reason}`, [gap(
       'base-build',
       reason,
-      'run the step again, and report it at https://github.com/open-tomato/service/issues when it stays',
+      runAgain(checked.input.sshHost),
     )]);
   }
 }

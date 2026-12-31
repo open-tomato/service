@@ -3,9 +3,10 @@ import type { Finding, StepRecord } from '../records.js';
 import type { CommandResult, Runner } from '../runner.js';
 
 import { gap, ok, unanswered } from '../checks/reply.js';
-import { dockerCommand } from '../commands.js';
+import { hostDockerCommand } from '../host-commands.js';
 import { appImage, baseImage, validateInput } from '../input.js';
 
+import { buildxAnswers, runAgain } from './fixes.js';
 import { refusedInput } from './refused-input.js';
 
 const FINDING = 'app-build';
@@ -57,7 +58,7 @@ async function buildApp(run: Runner, input: DeployInput, token: string | undefin
   const secret = token
     ? ['--secret', 'id=GIT_AUTH_TOKEN']
     : [];
-  const command = dockerCommand([
+  const command = hostDockerCommand(sshHost, [
     'buildx',
     'build',
     '--builder',
@@ -71,7 +72,7 @@ async function buildApp(run: Runner, input: DeployInput, token: string | undefin
     image,
     // The full ref: BuildKit takes a bare name for a branch first.
     `${repoUrl}#refs/tags/${tag}`,
-  ], { sshHost, ...(token && { gitAuthToken: token }) });
+  ], { ...(token && { gitAuthToken: token }) });
 
   const result = await run(command, { stream: true });
   if (result.exitCode === 0) {
@@ -85,7 +86,7 @@ async function buildApp(run: Runner, input: DeployInput, token: string | undefin
   return record('failed', `${appId} could not be built at ${tag}: ${reason}`, [gap(
     FINDING,
     `the app image was not built: ${reason}, and ${quoteEnd(result, token)}`,
-    `repair what the output names; if it names nothing in the app, make sure that "git ls-remote ${repoUrl} refs/tags/${tag}" lists the tag, ${access}, that the host or the registry holds ${base}, that "docker buildx version" answers on this machine and that "ssh ${sshHost}" logs in without a prompt`,
+    `repair what the output names; if it names nothing in the app, make sure that "git ls-remote ${repoUrl} refs/tags/${tag}" lists the tag, ${access}, that the host or the registry holds ${base}${buildxAnswers(sshHost)}`,
   )]);
 }
 
@@ -114,7 +115,7 @@ export async function build(run: Runner, source: InputSource): Promise<StepRecor
     return record('failed', `${input.appId} could not be built at ${input.tag}: ${reason}`, [gap(
       FINDING,
       reason,
-      'run the step again, and report it at https://github.com/open-tomato/service/issues when it stays',
+      runAgain(input.sshHost),
     )]);
   }
 }
