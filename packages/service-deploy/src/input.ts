@@ -55,10 +55,10 @@ export type InputResult<Input = DeployInput> =
   | { readonly ok: false; readonly problems: readonly InputProblem[] };
 
 /** One field's checked value, or its problem. */
-type Reading<Value = string> = { readonly value: Value } | { readonly problem: InputProblem };
+export type Reading<Value = string> = { readonly value: Value } | { readonly problem: InputProblem };
 
 /** The file that the operator repairs when the app's ID or its repo URL cannot be used. */
-type ManifestFile = 'package.json' | 'the apps file';
+export type ManifestFile = 'package.json' | 'the apps file';
 
 /** What a tag has to match as a whole: Docker's tag grammar. */
 export const TAG_PATTERN: RegExp = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
@@ -138,7 +138,15 @@ function readAppId(name: unknown, file: ManifestFile): Reading {
     : refuse('app-id', unusable, fix);
 }
 
-function readRepoUrl(repository: unknown, file: ManifestFile): Reading {
+/**
+ * Checks the `repository` of a manifest, by the one set of rules for it.
+ *
+ * @param repository - The field as it was parsed: a URL, or an object with a `url`.
+ * @param file - The file it stands in, which a problem names.
+ * @returns The `https:` URL that ends in `.git`, or the problem, which never
+ * repeats the value.
+ */
+export function readRepoUrl(repository: unknown, file: ManifestFile): Reading {
   const fix = `set "repository" in ${file} to the repo's plain https URL, such as https://git.example.com/acme/orders.git`;
   const given = typeof repository === 'string'
     ? repository

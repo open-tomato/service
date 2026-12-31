@@ -43,6 +43,13 @@ into one on the host.
 `undefined` for one that cannot be used. A deploy that fails on another value
 is still recorded under its app and its tag.
 
+## The repository alone
+
+`readRepoUrl` checks one `repository` value and names the file it is told it came
+from. `validateInput` uses it for both files, and so does the module that reads the
+host's apps file, which refuses an entry before the environment is looked at. A URL
+that it gave passes it again unchanged.
+
 ## What is accepted
 
 The manifest is the app's `package.json`, or on the host what the apps file says of
