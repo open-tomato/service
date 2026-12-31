@@ -45,12 +45,16 @@ describe.each(MODES)('the switch step %s', (_mode, sshHost) => {
   const ENV = onHost
     ? HOST_ENV
     : { ...HOST_ENV, DEPLOY_SSH_HOST: FAKE_SSH_HOST };
-  /** What a deploy is asked with. On the host itself it comes with the tag's clone. */
+  /** The tag's clone, which only a deploy on the host itself comes with. */
+  const CLONE = onHost
+    ? { folder: '/srv/clones/orders' }
+    : undefined;
+  /** What a deploy is asked with. */
   const SOURCE: InputSource = {
     tag: TAG,
     manifest: MANIFEST,
     env: ENV,
-    ...(onHost && { onHost: { folder: '/srv/clones/orders' } }),
+    ...(CLONE && { onHost: CLONE }),
   };
 
   /** What a good second deploy sends, from the first reading to the log. */
@@ -329,6 +333,34 @@ describe.each(MODES)('the switch step %s', (_mode, sshHost) => {
       expect(namesIn(record)).toEqual(['app-folder gap', 'containers gap']);
       expect(host.files.has(LOG)).toBe(false);
     });
+  });
+
+  describe('switchVersion, reading the template', () => {
+    const readsOf = (calls: readonly Command[]) => calls.filter(({ program }) => program === 'git');
+
+    it('runs both git commands in the clone it was given, and in no folder of their own over ssh', async () => {
+      const { calls } = await runSwitch(runningHost());
+
+      expect(readsOf(calls).map(({ args, cwd }) => [cwd, ...args])).toEqual([
+        [CLONE?.folder, 'rev-parse', '--verify', '--quiet', `refs/tags/${TAG}`],
+        [CLONE?.folder, 'show', `refs/tags/${TAG}:./deploy/compose.yaml`],
+      ]);
+    });
+
+    if (onHost) {
+      it('runs no git without a clone, and names the reason there is none', async () => {
+        const host = runningHost({ hooks: ['pre-switch'] });
+        const reason = 'the tag could not be fetched';
+
+        const { record, names, calls } = await runSwitch(host, { source: { onHost: { reason } } });
+
+        expect(readsOf(calls)).toEqual([]);
+        expect(namesIn(record)).toEqual(['compose-template gap']);
+        expect(record.findings[0]?.detail).toContain(reason);
+        expect(names).not.toContain('preSwitchHook');
+        expect(host.files.has(LOG)).toBe(false);
+      });
+    }
   });
 
   describe('switchVersion, when a phase fails', () => {

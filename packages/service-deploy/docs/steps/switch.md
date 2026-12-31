@@ -9,7 +9,8 @@ runs it alone, for a tag whose image is in the registry.
 step can be run alone.
 
 The host is reached over ssh. When `source` has `onHost`, this machine is the host, and the
-same phases run there with no ssh or sftp. The record is the same in both modes.
+same phases run there with no ssh or sftp, and the template is read in the clone that
+`onHost` holds. The record is the same in both modes.
 
 ## The context
 
@@ -83,8 +84,8 @@ streamed to the terminal.
   second.
 - **A process that is killed writes no log** and clears nothing. The next `check` finds the
   `compose.next.yaml` it left.
-- The template is the one of this clone. A tag that was moved on the remote and not fetched
-  again gives the older file.
+- Over ssh the template is the one of the operator's clone. A tag that was moved on the
+  remote and not fetched again gives the older file.
 
 ## The live run
 

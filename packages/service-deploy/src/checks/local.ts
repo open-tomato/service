@@ -1,4 +1,4 @@
-import type { DeployInput, InputSource } from '../input.js';
+import type { DeployInput, InputSource, TagClone } from '../input.js';
 import type { Finding } from '../records.js';
 import type { Runner } from '../runner.js';
 import type { Reply } from './reply.js';
@@ -58,28 +58,36 @@ function checkGit(reply: Reply): Finding {
     );
 }
 
-function checkTag(reply: Reply, { tag, repoUrl }: LocalInput, env: Env): Finding {
+function checkTag(reply: Reply, { tag, repoUrl, sshHost }: LocalInput, env: Env): Finding {
   const name = 'tag-on-remote';
+  const onHost = sshHost === undefined;
   const { exitCode, stdout } = reply.result;
   // The pattern matches the end of a ref, so a ref that only ends like the tag is listed too.
   if (exitCode === 0 && stdout.split('\n').some((line) => line.endsWith(`\trefs/tags/${tag}`))) {
     return ok(name, `the tag ${tag} is on the app's remote`);
   }
   if (exitCode === 0 || exitCode === NO_SUCH_REF) {
-    return gap(name, `the tag ${tag} is not on the app's remote`, `run "git push origin ${tag}", or deploy a tag that is there`);
+    const push = `run "git push origin ${tag}"`;
+    return gap(name, `the tag ${tag} is not on the app's remote`, `${onHost
+      ? `${push} from a clone of the app's repo`
+      : push}, or deploy a tag that is there`);
   }
   const reason = cutShort(reply, 'the app\'s remote');
   if (env['GIT_AUTH_TOKEN']) {
     return gap(
       name,
       `the tag ${tag} could not be checked: ${reason ?? 'the app\'s remote gave no answer, or refused GIT_AUTH_TOKEN'}`,
-      `set GIT_AUTH_TOKEN in the environment to a token that can read ${repoUrl}, or unset it for a public repo, and make sure this machine can reach the remote; if the repo moved or was renamed, set "repository" in package.json to its new URL`,
+      `set GIT_AUTH_TOKEN in the environment to a token that can read ${repoUrl}, or unset it for a public repo, and make sure this machine can reach the remote; if the repo moved or was renamed, set "repository" in ${onHost
+        ? 'the apps file'
+        : 'package.json'} to its new URL`,
     );
   }
   return gap(
     name,
     `the tag ${tag} could not be checked: ${reason ?? 'the app\'s remote gave no answer, or asks for a login git has not stored'}`,
-    `run "git ls-remote ${repoUrl}" on this machine and repair what it reports: it has to answer without a prompt`,
+    `run "git ls-remote ${repoUrl}" on this machine and repair what it reports: it has to answer without a prompt${onHost
+      ? '; if the URL is not the app\'s, correct "repository" in the apps file'
+      : ''}`,
   );
 }
 
@@ -174,10 +182,10 @@ async function checkLogin(registry: string, env: Env): Promise<Finding> {
     : gap(name, 'this machine holds no stored login for the registry', login);
 }
 
-function checkHostLogin(reply: Reply, { registry, sshHost }: LocalInput): Finding {
+function checkHostLogin(reply: Reply, registry: string, sshHost: string): Finding {
   const name = 'host-registry-login';
   const reason = unanswered(reply);
-  if (reason) return unreachable(name, 'the host\'s stored login for the registry', reason, aliasOf(sshHost));
+  if (reason) return unreachable(name, 'the host\'s stored login for the registry', reason, sshHost);
 
   const stored = reply.result.stdout.split('\n').some((line) => {
     const [, key] = KEY_NAME.exec(line) ?? [];
@@ -201,9 +209,9 @@ function literally(text: string): string {
   return text.replace(/[.[\]{}()*+?^$|\\]/g, '\\$&');
 }
 
-async function checkTrackedFiles(run: Runner, { registry, sshHost }: LocalInput): Promise<Finding> {
+async function checkTrackedFiles(run: Runner, registry: string, sshHost: string): Promise<Finding> {
   const name = 'tracked-files';
-  const { result: { exitCode, stdout } } = await ask(run, sshConfigCommand(aliasOf(sshHost)));
+  const { result: { exitCode, stdout } } = await ask(run, sshConfigCommand(sshHost));
   const hostName = exitCode === 0
     ? /^hostname (\S+)$/m.exec(stdout)?.[1]
     : undefined;
@@ -252,40 +260,61 @@ async function checkTrackedFiles(run: Runner, { registry, sshHost }: LocalInput)
     : ok(name, 'no tracked file names the registry, the host or a private address');
 }
 
+/**
+ * The checks of a deploy that reaches its host over ssh. On the host itself its
+ * stored login is this machine's own, and no clone's tracked files are at hand.
+ */
+async function checkFromAfar(run: Runner, { registry }: LocalInput, sshHost: string): Promise<readonly Finding[]> {
+  const [hostKeys, trackedFiles] = await Promise.all([
+    ask(run, sshCommand(sshHost, 'dockerConfigKeys')),
+    checkTrackedFiles(run, registry, sshHost),
+  ]);
+  return [checkHostLogin(hostKeys, registry, sshHost), trackedFiles];
+}
+
 /** What keeps git's own settings from logging in, or from sending the URL elsewhere. */
 function withoutLogin(repoUrl: string): readonly string[] {
   return ['-c', 'credential.helper=', '-c', `http.${repoUrl}.extraHeader=`, '-c', `url.${repoUrl}.insteadOf=${repoUrl}`];
 }
 
 /**
- * Checks what a deploy needs from the operator's machine, and what that machine
+ * Checks what a deploy needs from the machine that runs it, and what that machine
  * can ask the app's remote, the registry and the host. Writes nothing.
  *
- * @param run - Runs the commands, in the app's folder. They run at once, but for
- * the search of the tracked files, which waits for the host's name.
+ * @param run - Runs the commands, in the app's folder unless this machine is the
+ * host. They run at once, but for the search of the tracked files, which waits for
+ * the host's name.
  * @param input - The checked input. Its values reach no shell on the host.
  * @param env - The operator's environment. Read for `GIT_AUTH_TOKEN`, which
  * the tag's lookup logs in with, for `GIT_CONFIG_COUNT` and for where Docker's
  * config is.
- * @returns The findings, always the same nine in the same order.
+ * @param clone - On the host, the clone of the tag, which the template is read
+ * from.
+ * @returns The findings, always in the same order: nine, or on the host the first
+ * seven of them.
+ * @throws {Error} If the input has no alias and there is no clone, before any
+ * command.
  */
-export async function checkLocal(run: Runner, input: LocalInput, env: Env): Promise<readonly Finding[]> {
+export async function checkLocal(run: Runner, input: LocalInput, env: Env, clone?: TagClone): Promise<readonly Finding[]> {
   const { tag, repoUrl, registry } = input;
-  const sshHost = aliasOf(input.sshHost);
+  const sshHost = clone
+    ? undefined
+    : aliasOf(input.sshHost);
   const ref = `refs/tags/${tag}`;
   const lookup = ['ls-remote', '--exit-code', '--tags', '--', repoUrl, ref];
   const quick = { timeoutMs: QUICK_TIMEOUT_MS };
 
-  const [buildx, git, onRemote, anonymous, template, manifest, hostKeys, trackedFiles, login] = await Promise.all([
+  const [buildx, git, onRemote, anonymous, template, manifest, login, fromAfar] = await Promise.all([
     ask(run, dockerCommand(['buildx', 'version'], quick)),
     ask(run, gitCommand(['--version'])),
     ask(run, gitCommand(lookup, { login: { repoUrl, env } })),
     ask(run, gitCommand([...withoutLogin(repoUrl), ...lookup])),
-    readTemplate(run, input),
+    readTemplate(run, input, clone),
     askRegistry(run, baseImage(input)),
-    ask(run, sshCommand(sshHost, 'dockerConfigKeys')),
-    checkTrackedFiles(run, input),
     checkLogin(registry, env),
+    sshHost === undefined
+      ? []
+      : checkFromAfar(run, input, sshHost),
   ]);
 
   return [
@@ -296,7 +325,6 @@ export async function checkLocal(run: Runner, input: LocalInput, env: Env): Prom
     checkRepoAccess(anonymous, env),
     checkRegistryAccess(manifest, input),
     login,
-    checkHostLogin(hostKeys, input),
-    trackedFiles,
+    ...fromAfar,
   ];
 }

@@ -18,10 +18,11 @@ export function buildxAnswers(sshHost: HostAlias): string {
  * command of its own, so the whole deploy is started again.
  *
  * @param sshHost - The host's ssh alias, or `undefined` on the host.
+ * @param what - What the operator runs again over ssh.
  */
-export function runAgain(sshHost: HostAlias): string {
+export function runAgain(sshHost: HostAlias, what = 'step'): string {
   const again = sshHost === undefined
     ? 'start the deploy again'
-    : 'run the step again';
+    : `run the ${what} again`;
   return `${again}, and report it at https://github.com/open-tomato/service/issues when it stays`;
 }

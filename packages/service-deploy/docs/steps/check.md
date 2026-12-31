@@ -9,6 +9,10 @@ the app's parsed `package.json` and the operator's whole environment. The
 environment is also read for `GIT_AUTH_TOKEN`, which the tag's lookup logs in
 with, for `GIT_CONFIG_COUNT`, and for where Docker's config is.
 
+When `source` has `onHost`, this machine is the host and there is one set of checks:
+nothing goes over ssh, and `host-registry-login` and `tracked-files` are left out. The
+other findings keep their names and their order.
+
 ## The record
 
 | Status | When | Summary |
@@ -26,7 +30,7 @@ A value that cannot be used stops the step before any command runs, this
 machine's own included. A tag like `v1.4.0; rm -rf /` therefore never gets near
 ssh. The findings are then the input's problems only, under the names `tag`,
 `app-id`, `repo-url`, `ssh-host`, `registry`, `deploy-root` and `proxy-network`.
-None repeats the value.
+None repeats the value. On the host there is no `ssh-host`, since the alias is not read.
 
 `proxy-network` is also the name of a check. The two never share a record: with
 bad input it is about the setting, otherwise about the network on the host.
@@ -41,12 +45,12 @@ this order.
 | `buildx` | this machine's Docker cannot run the build |
 | `git` | this machine has no working git |
 | `tag-on-remote` | the tag was not pushed, or the app's remote did not answer or refused `GIT_AUTH_TOKEN`, or, with the token set, redirected the lookup |
-| `compose-template` | the tag is not in this clone, holds no `deploy/compose.yaml`, or holds one that cannot be filled in |
+| `compose-template` | the tag is not in this clone, holds no `deploy/compose.yaml`, or holds one that cannot be filled in; on the host also when the tag could not be fetched |
 | `repo-access` | the build would need a login for the app's repo, and `GIT_AUTH_TOKEN` is not set |
 | `registry-access` | the registry refused this machine or gave no usable answer |
 | `registry-login` | this machine has no stored login for the registry |
-| `host-registry-login` | the host has no stored login for the registry |
-| `tracked-files` | a warning: a tracked file names the registry, the host or a private address |
+| `host-registry-login` | over ssh only: the host has no stored login for the registry |
+| `tracked-files` | over ssh only, a warning: a tracked file names the registry, the host or a private address |
 | `docker` | Docker on the host does not answer |
 | `compose` | the host has no Docker Compose |
 | `proxy-network` | the network in `DEPLOY_PROXY_NETWORK` is not on the host |
@@ -67,7 +71,8 @@ then left.
 `local-checks` and `host-checks` appear only when a group of checks throws, which
 a runner that keeps its contract does not cause. The group's findings are lost,
 the other group's are kept, and the error is not quoted, since its message can
-hold an argument.
+hold an argument. The fix is to run the check again, or on the host to start the deploy
+again: a deploy there opens with the check, which has no command of its own.
 
 ## Weaker than they look
 
@@ -83,12 +88,12 @@ hold an argument.
   in front of it.
 - **`repo-access` does not try the token.** A `GIT_AUTH_TOKEN` that is set but
   wrong passes there, and is a gap of `tag-on-remote`. That one tries it from
-  this machine, while the build uses it from the host.
+  this machine, while the build uses it from the host's Docker.
 - **A redirect is a gap when the token is set.** The tag's lookup logs in with
   `GIT_AUTH_TOKEN` and refuses every redirect, even one within the same server,
   so a redirected lookup is a gap of `tag-on-remote`. That gap's fix names
-  `repository` in `package.json`: a repo that moved or was renamed needs its
-  new URL there. Without the token the lookup follows the redirect.
+  `repository` in `package.json`, or on the host in the apps file: a repo that
+  moved or was renamed needs its new URL there. Without the token the lookup follows the redirect.
 - **The files only have to exist.** What `.env` and `compose.override.yaml` hold
   is not read.
 - **`data-folder` reads the folder itself.** A file inside it can belong to
@@ -101,17 +106,17 @@ hold an argument.
 
 ## What it runs
 
-Nineteen commands at most, each of which only reads. Three of them wait for the
+Nineteen commands at most over ssh, and sixteen on the host, each of which only reads. Three of them wait for the
 listing of the app's folder and are left out when it does not hold what they read:
 the account of uid 1000, the hooks and `compose.yaml`.
 
-The only value from the input in a command that a shell on the host runs is the
+Over ssh, the only value from the input in a command that a shell on the host runs is the
 app's folder, which `validateInput` holds to plain characters: `compose.yaml` is
 read there. Otherwise ssh gets the alias as its destination and a constant. The
 folder also goes to sftp on stdin, and the network's name and the app's ID to the
-host's Docker.
+host's Docker. On the host no shell reads any of them.
 
-Both groups run at once. That opens at most seven connections to the host, one for
+Both groups run at once. Over ssh that opens at most seven connections to the host, one for
 this machine's group and six for the host's, below the ten logins at a time from
 which sshd by default starts to drop some.
 
@@ -120,8 +125,9 @@ default adds further keys that a trusted host announces.
 
 ## Tests
 
-`src/steps/check.test.ts` drives the step with one fake runner that answers for
-this machine, the remotes and the host. Docker's config is a real file in a
+`src/steps/check.test.ts` runs over both modes. It drives the step with one fake runner
+that answers for this machine, the remotes and the host, and knows the commands of one
+mode only. Docker's config is a real file in a
 scratch folder. Each shell character is tried in the tag and in the app ID, with
 no command recorded.
 
@@ -130,5 +136,5 @@ recorded command has to match exactly one, so a new command fails the test until
 it is added there. Commands that write, such as a login or an upload, are held
 against the same table to show that it refuses them.
 
-Two cases hold every connection to the host open and end one at a time, the oldest
+Over ssh, two cases hold every connection to the host open and end one at a time, the oldest
 or the newest first. Both count seven at the most.

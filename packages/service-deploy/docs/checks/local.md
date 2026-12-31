@@ -1,9 +1,10 @@
 # checks/local
 
-Checks what a deploy needs from the operator's machine, and what that machine
+Checks what a deploy needs from the machine that runs it, and what that machine
 can ask: the app's remote, its clone here, the registry, and the host's stored
 login. `checkLocal` answers with nine findings, always in the same order, and writes
-nothing. The host itself is checked in `checks/remote`.
+nothing. On the host itself it leaves out the last two. The host is checked in
+`checks/remote`.
 
 ## What it asks
 
@@ -22,13 +23,36 @@ nothing. The host itself is checked in `checks/remote`.
 Only `tracked-files` can be a warning. The rest are a gap or `ok`.
 
 The commands run in the app's folder and at once, but for `git grep`, which
-waits for `ssh -G`. No finding quotes what a command printed, except the file
+waits for `ssh -G`. On the host only the template's two commands need a folder, and
+theirs is the clone's. No finding quotes what a command printed, except the file
 names of the search. The token is in the environment of the tag's lookup and
 in no other command, and no argument holds it.
 
+## On the host
+
+With a `TagClone` as its last argument, `checkLocal` takes this machine for the host.
+The first seven findings keep their names and their order, and none of the commands
+for the other two is sent:
+
+- `host-registry-login` would read the login of the same Docker as `registry-login`.
+- `tracked-files` keeps private names out of the operator's clone of an app. The host
+  has none: the clone it is given holds one tag for one deploy.
+
+`compose-template` is read in the clone, and is a gap with the clone's own reason when
+there is none. `docs/checks/template.md` has the rest.
+
+The fixes fit a reader on the host. The URL of the app's repo is corrected in the apps
+file, and a tag is pushed from a clone of the app's repo, wherever that is. None of them
+names ssh or `package.json`.
+
+An input without an alias that comes without a clone is an error, thrown before any
+command. The template would otherwise be read in whatever folder the deploy was
+started in.
+
 ## Why the remote is asked twice
 
-The build runs on the host, which has none of this machine's git logins. A
+The build runs in the host's Docker, which has none of this machine's git logins, also
+when this machine is the host. A
 private repo that opens here through a credential helper still needs
 `GIT_AUTH_TOKEN` there, and one lookup cannot show both.
 
@@ -43,7 +67,8 @@ one, git logs in with what this machine has stored.
 With the token, the first lookup refuses every redirect, one within the same
 server included, since git would send the token on to the server it leads to. So
 the old URL of a repo that moved or was renamed is a `tag-on-remote` gap, and the
-fix asks for the new one as `repository` in `package.json`. git's exit code is the
+fix asks for the new one as `repository` in `package.json`, or on the host in the apps
+file. git's exit code is the
 one of any other failure, so the detail does not say that it was a redirect. A
 lookup without the token, the first one when none is set and the second one
 always, leaves redirects to git's own settings, which follow them by default.
@@ -114,6 +139,11 @@ the line it is printed on.
   way, and nothing in earlier commits.
 
 ## Tests
+
+`src/checks/local-on-host.test.ts` has the checks on the host. Its fake runner knows no
+`ssh` and no `git grep`, so one that was sent would fail the case, and every case holds
+all findings against a pattern of what has no place there. The rest of this section is
+about the checks over ssh.
 
 `src/checks/local.test.ts` drives every check with a fake runner that answers as
 a machine without a gap, and changes one answer per case. The registry's answers
