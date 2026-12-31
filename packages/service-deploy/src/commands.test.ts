@@ -368,6 +368,14 @@ describe('gitCommand', () => {
     });
   });
 
+  it('runs in the folder it is given, under a time limit of its own', () => {
+    const plain = gitCommand(['init']);
+
+    expect(gitCommand(['init'], { cwd: '/tmp/fake-clone' })).toStrictEqual({ ...plain, cwd: '/tmp/fake-clone' });
+    expect(gitCommand(['init'], { timeoutMs: 180_000 })).toStrictEqual({ ...plain, timeoutMs: 180_000 });
+    expect(gitCommand(['init'], { cwd: undefined, timeoutMs: undefined })).toStrictEqual(plain);
+  });
+
   const REPO = 'https://git.example.com/acme/orders.git';
   const LOOKUP = ['ls-remote', '--exit-code', '--tags', '--', REPO, 'refs/tags/v1.4.0'];
   const TOKEN_HEADER = Buffer.from(`x-access-token:${TOKEN}`).toString('base64');

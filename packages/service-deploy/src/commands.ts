@@ -305,6 +305,10 @@ export interface GitLogin {
 export interface GitCommandOptions {
   /** Logs in with `GIT_AUTH_TOKEN` instead of what git has stored, and refuses redirects. Changes nothing when the token is unset or empty. */
   readonly login?: GitLogin;
+  /** The folder git runs in. Without it that is this process's own. */
+  readonly cwd?: string | undefined;
+  /** Milliseconds before it is stopped. Defaults to {@link QUICK_TIMEOUT_MS}. */
+  readonly timeoutMs?: number | undefined;
 }
 
 /** The settings that log git in to one repo with the token, as variables, or none without a token. */
@@ -340,14 +344,18 @@ function loginSettings({ repoUrl, env }: GitLogin): Readonly<Record<string, stri
  * Builds a `git` command that never asks for a user name or a password.
  *
  * @param args - The arguments after `git`. Never put the token in them.
- * @param options - The login, if any.
+ * @param options - The login, the folder and the time limit, if any.
  * @returns The command. A login is in its environment only, as git settings.
  */
-export function gitCommand(args: readonly string[], { login }: GitCommandOptions = {}): Command {
+export function gitCommand(
+  args: readonly string[],
+  { login, cwd, timeoutMs = QUICK_TIMEOUT_MS }: GitCommandOptions = {},
+): Command {
   return {
     program: 'git',
     args,
+    ...(cwd !== undefined && { cwd }),
     env: { ...NO_TOKEN, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', ...(login && loginSettings(login)) },
-    timeoutMs: QUICK_TIMEOUT_MS,
+    timeoutMs,
   };
 }

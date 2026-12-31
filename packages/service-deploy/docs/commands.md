@@ -121,6 +121,9 @@ folder command. That one and a Docker command have no limit unless given one,
 since a build, a push, a pull or a hook can take long. A folder command that only
 prints a file should get `QUICK_TIMEOUT_MS`.
 
+`gitCommand` takes another limit as `timeoutMs`, for a fetch, which can take longer
+than a question. It always has one.
+
 A folder command without a limit could wait forever on a connection that died, so
 these get `ServerAliveInterval=15`: ssh asks a silent host every 15 seconds
 whether it is there. It gives up after 3 questions without an answer, unless the
@@ -137,6 +140,12 @@ not apply to the deploy. Without a host, this machine's Docker settings hold.
 never in an argument: a `docker` command given `gitAuthToken`, which carries
 the token in its environment, and a `git` command given a `login`, which
 carries it there as base64 in a header setting. See git's login below.
+
+## git's folder
+
+`gitCommand` runs in this process's own folder, or in the one given as `cwd`. That is
+the command's own `cwd` and no `-C` argument, so the arguments are the same in every
+folder, and the runner says when the folder cannot be used.
 
 ## git's login
 
@@ -170,9 +179,9 @@ number. Without a token, or with an empty one, the command is the plain one.
 ## Tests
 
 `src/commands.test.ts` compares each command whole, removed variables included,
-and git's login with and without settings of the operator's own, one that
-follows redirects among them. What git does with these settings is tried in
-`src/checks/local.test.ts`.
+git's folder and time limit, and git's login with and without settings of the
+operator's own, one that follows redirects among them. What git does with these
+settings is tried in `src/checks/local.test.ts`.
 It compares the texts for ssh with ones written out in the test, and holds every
 word to the plain characters.
 
