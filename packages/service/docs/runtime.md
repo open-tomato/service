@@ -39,6 +39,17 @@ The runtime's `state` is `idle`, `starting`, `running`, `stopping` or
   settled and been closed, a new `ensureStarted()` rejects and starts
   nothing, since the same dependency cannot start twice. A rollback in
   progress is waited for, each of its stops with its own `stopTimeoutMs`.
+- While a `stop()` waits, `ensureStarted()` joins the start in progress but
+  begins no other: it rejects as it does while `stopping`. So code that
+  retries at once when a start fails cannot start the service behind the
+  stop. Once the stop has resolved, a call starts the runtime again.
+- A `stop()` while running or after a failed start also stops a dependency
+  whose own restart, by a control operation or by a health poll, is still in
+  its `start()`. What that start opens later is closed (see
+  `docs/dependency.md`). A control restart that is still in its `stop()` at
+  that moment is not held back: its `start()` follows, and the dependency
+  runs on in a stopped runtime. So refuse control calls once the shutdown
+  begins.
 
 A key that JavaScript reads as an array index, such as `"1"`, is refused,
 since it would start before every other key.
@@ -153,9 +164,11 @@ can carry the connection's address.
 
 `src/runtime.test.ts` covers the start and stop order, the typed records,
 `ensureStarted()` sharing a start and rolling back a failed one, a
-dependency restarted before a start and after a failed one, `stop()` with a
-slow and a failing dependency, a `stop()` that gives up on a start that
-hangs, with that start succeeding or failing later, and the option checks.
+dependency restarted before a start, during it, after a failed one and
+during its rollback or a stop, `stop()` with a slow and a failing dependency, a start retried or
+joined while a `stop()` waits, a `stop()` during a health poll's restart, a
+`stop()` that gives up on a start that hangs, with that start succeeding or
+failing later, and the option checks.
 For health, `health()` counts a client in `error` only when it is required,
 a dependency unless `required` is `false`, and is not ready while stopping
 or stopped though every entry reads `running`. `checkHealth()` runs on fake

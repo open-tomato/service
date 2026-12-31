@@ -21,6 +21,36 @@ The status starts `stopped` and changes only through the lifecycle:
 
 `healthDetail()` is carried when given, and stays synchronous.
 
+### A start and a stop that overlap
+
+A `stop()` can come while `onStart` still runs, for example when a restart
+overlaps the rollback of a failed start. `onStop` then runs before the
+resource is open, so on its own it would leave open what `onStart` opens
+later. Once the overtaken `onStart` resolves, the last call decides:
+
+- **The last call was a stop.** The dependency stays `stopped`, and `onStop`
+  runs once more to close what was opened. A hook such as `() => pool.end()`
+  can therefore be called twice. The overtaken `start()` rejects with "was
+  stopped while it was starting"; when that second `onStop` rejects within 10
+  seconds, its error is the `cause`.
+- **The last call was a newer start.** Nothing is closed, the overtaken
+  `start()` resolves, and the newer one sets the status. So a restart of a
+  dependency that is starting does not fail the start that began it. When
+  the newer one has failed by then, the dependency reads `running` on what
+  the older one opened. When it fails later, the status is `error`, as after
+  any failed start.
+
+An overtaken `onStart` that rejects leaves the status alone, and its
+`start()` rejects with that error.
+
+A `start()` that comes while an `onStop` runs reads `starting` and waits for
+it before it calls `onStart`, so the two hooks do not work on the resource at
+once. A close can hang, so the wait ends after 10 seconds. When that close
+settles later all the same, it may have taken the new resource down, so the
+dependency reads `error` and a health poll starts it again. Two restarts that
+overlap in their stop end with the dependency open, and the second `start()`
+to come rejects with "already starting".
+
 ## check and required
 
 A dependency can carry two more options, both optional, and both left for a
@@ -80,4 +110,9 @@ hooks that record their calls or reject. For `check` it covers its absence,
 the signal reaching the given check, a rejecting check leaving `running`
 as it was, the lifecycle never calling it, and a typed dependency carrying
 it. For `required` it covers unset, `true` and `false`, and an assignment
-that throws.
+that throws. For a stop during a start, gates hold the hooks open: the late
+close and its order after the stop, a start that fails late, a close that
+rejects, two overtaken starts with one close, a newer start that runs, is in
+progress or has failed, a start that comes during a stop or a late close, a
+stop that comes while it waits, two overlapping restarts, and a close that
+hangs, on fake timers.

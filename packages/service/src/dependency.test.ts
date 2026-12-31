@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createDependency } from './dependency.js';
 
@@ -205,6 +205,404 @@ describe('createDependency — invalid transitions', () => {
     await dep.start();
     await expect(dep.stop()).rejects.toThrow('cleanup failed');
     expect(dep.status).toBe('stopped');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A stop that overtakes a start
+// ---------------------------------------------------------------------------
+
+/** A promise with its settlers, for holding a hook open. */
+function deferred(): { promise: Promise<void>; resolve: () => void; reject: (err: Error) => void } {
+  let resolve!: () => void;
+  let reject!: (err: Error) => void;
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('createDependency — a stop during a start', () => {
+  /** A dependency whose nth `onStart` and nth `onStop` wait for the nth gate, when there is one. */
+  function gated(gates: { starts?: readonly Promise<void>[]; stops?: readonly Promise<void>[] }) {
+    for (const gate of [...gates.starts ?? [], ...gates.stops ?? []]) gate.catch(() => undefined);
+    const log: string[] = [];
+    let starts = 0;
+    let stops = 0;
+    const dep = createDependency({
+      name: 'db',
+      async onStart() {
+        const nth = ++starts;
+        log.push(`start ${nth}`);
+        await gates.starts?.[nth - 1];
+        log.push(`opened ${nth}`);
+      },
+      async onStop() {
+        const nth = ++stops;
+        log.push(`stop ${nth}`);
+        await gates.stops?.[nth - 1];
+        log.push(`closed ${nth}`);
+      },
+    });
+    return { dep, log };
+  }
+
+  it('closes what the start opens late, stays stopped, and rejects the start', async () => {
+    const opening = deferred();
+    const { dep, log } = gated({ starts: [opening.promise] });
+    const starting = dep.start();
+    await dep.stop();
+    log.length = 0;
+
+    opening.resolve();
+
+    await expect(starting).rejects.toThrow('[db] The dependency was stopped while it was starting');
+    expect(log).toEqual(['opened 1', 'stop 2', 'closed 2']);
+    expect(dep.status).toBe('stopped');
+  });
+
+  it('closes it only once the stop in progress has settled', async () => {
+    const opening = deferred();
+    const closing = deferred();
+    const { dep, log } = gated({ starts: [opening.promise], stops: [closing.promise] });
+    const starting = dep.start();
+    const stopping = dep.stop();
+    opening.resolve();
+    await vi.waitFor(() => expect(log).toContain('opened 1'));
+    expect(log).toEqual(['start 1', 'stop 1', 'opened 1']);
+
+    closing.resolve();
+    await stopping;
+    await expect(starting).rejects.toThrow('stopped while it was starting');
+
+    expect(log.slice(3)).toEqual(['closed 1', 'stop 2', 'closed 2']);
+    expect(dep.status).toBe('stopped');
+  });
+
+  it('stays stopped when the start fails late, with that error and no second close', async () => {
+    const opening = deferred();
+    const { dep, log } = gated({ starts: [opening.promise] });
+    const starting = dep.start();
+    await dep.stop();
+
+    opening.reject(new Error('db is down'));
+
+    await expect(starting).rejects.toThrow('db is down');
+    expect(log).toEqual(['start 1', 'stop 1', 'closed 1']);
+    expect(dep.status).toBe('stopped');
+  });
+
+  it('gives a failed close as the cause of the rejection', async () => {
+    const opening = deferred();
+    const closeError = new Error('already closed');
+    const { dep } = gated({ starts: [opening.promise], stops: [Promise.resolve(), Promise.reject(closeError)] });
+    const starting = dep.start();
+    await dep.stop();
+
+    opening.resolve();
+
+    await expect(starting).rejects.toMatchObject({ message: expect.stringContaining('stopped while it was starting'), cause: closeError });
+    expect(dep.status).toBe('stopped');
+  });
+
+  it('resolves when a newer start is running, and leaves that one alone', async () => {
+    const opening = deferred();
+    const { dep, log } = gated({ starts: [opening.promise] });
+    const overtaken = dep.start();
+    await dep.stop();
+    await dep.start();
+    await dep.pause?.();
+
+    opening.resolve();
+    await overtaken;
+
+    expect(log).not.toContain('stop 2');
+    expect(dep.status).toBe('paused');
+  });
+
+  it('resolves while a newer start is in progress, whose outcome sets the status', async () => {
+    const first = deferred();
+    const second = deferred();
+    const { dep, log } = gated({ starts: [first.promise, second.promise] });
+    const overtaken = dep.start();
+    await dep.stop();
+    const newer = dep.start();
+
+    first.resolve();
+    await overtaken;
+    expect(dep.status).toBe('starting');
+
+    second.resolve();
+    await newer;
+    expect(log).not.toContain('stop 2');
+    expect(dep.status).toBe('running');
+  });
+
+  it('rejects with its own error when it fails, and leaves a newer start running', async () => {
+    const opening = deferred();
+    const { dep } = gated({ starts: [opening.promise] });
+    const overtaken = dep.start();
+    await dep.stop();
+    await dep.start();
+
+    opening.reject(new Error('db is down'));
+
+    await expect(overtaken).rejects.toThrow('db is down');
+    expect(dep.status).toBe('running');
+  });
+
+  it('runs on what it opens after a newer start has failed', async () => {
+    const first = deferred();
+    const { dep, log } = gated({ starts: [first.promise, Promise.reject(new Error('db is down'))] });
+    const overtaken = dep.start();
+    await dep.stop();
+    await expect(dep.start()).rejects.toThrow('db is down');
+    expect(dep.status).toBe('error');
+
+    first.resolve();
+    await overtaken;
+
+    expect(log).not.toContain('stop 2');
+    expect(dep.status).toBe('running');
+  });
+
+  it('leaves the close to a stop that came after it had opened', async () => {
+    const opening = deferred();
+    const closing = deferred();
+    const { dep, log } = gated({ starts: [opening.promise], stops: [closing.promise] });
+    const overtaken = expect(dep.start()).rejects.toThrow('stopped while it was starting');
+    const stopping = dep.stop();
+    opening.resolve();
+    await vi.waitFor(() => expect(log).toContain('opened 1'));
+    const waiting = expect(dep.start()).rejects.toThrow('stopped while it was starting');
+    await dep.stop();
+
+    closing.resolve();
+    await Promise.all([stopping, overtaken, waiting]);
+
+    expect(log).not.toContain('start 2');
+    expect(log).not.toContain('stop 3');
+    expect(dep.status).toBe('stopped');
+  });
+
+  it('closes nothing when a newer start comes while the close waits for the stop', async () => {
+    const opening = deferred();
+    const closing = deferred();
+    const { dep, log } = gated({ starts: [opening.promise], stops: [closing.promise] });
+    const overtaken = dep.start();
+    const stopping = dep.stop();
+    opening.resolve();
+    await vi.waitFor(() => expect(log).toContain('opened 1'));
+    await Promise.resolve();
+    const newer = dep.start();
+
+    closing.resolve();
+    await Promise.all([stopping, overtaken, newer]);
+
+    expect(log).toEqual(['start 1', 'stop 1', 'opened 1', 'closed 1', 'start 2', 'opened 2']);
+    expect(dep.status).toBe('running');
+  });
+
+  it('closes what two overtaken starts opened with one close', async () => {
+    const opening = deferred();
+    const closing = deferred();
+    const { dep, log } = gated({ starts: [opening.promise, opening.promise], stops: [Promise.resolve(), closing.promise] });
+    const first = expect(dep.start()).rejects.toThrow('stopped while it was starting');
+    await dep.stop();
+    const second = expect(dep.start()).rejects.toThrow('stopped while it was starting');
+    await vi.waitFor(() => expect(log).toContain('start 2'));
+    const stopping = dep.stop();
+    opening.resolve();
+    await vi.waitFor(() => expect(log).toContain('opened 2'));
+
+    closing.resolve();
+    await Promise.all([stopping, first, second]);
+
+    expect(log.slice(-3)).toEqual(['closed 2', 'stop 3', 'closed 3']);
+  });
+
+  it('stays open after two restarts that overlap in their stop', async () => {
+    const flushing = deferred();
+    let handle = { isOpen: false };
+    const dep = createDependency({
+      name: 'db',
+      onStart: () => { handle = { isOpen: true }; },
+      async onStop() {
+        await flushing.promise;
+        handle.isOpen = false;
+      },
+    });
+    await dep.start();
+    const restart = async (): Promise<void> => {
+      await dep.stop();
+      await dep.start();
+    };
+
+    const restarts = Promise.allSettled([restart(), restart()]);
+    await vi.waitFor(() => expect(dep.status).toBe('starting'));
+    flushing.resolve();
+    const outcomes = await restarts;
+
+    expect(outcomes).toContainEqual({ status: 'fulfilled', value: undefined });
+    expect(dep.status).toBe('running');
+    expect(handle.isOpen).toBe(true);
+  });
+
+  it('lets a start that comes during a stop wait for it', async () => {
+    const closing = deferred();
+    const { dep, log } = gated({ stops: [closing.promise] });
+    await dep.start();
+    const stopping = dep.stop();
+
+    const next = dep.start();
+    await Promise.resolve();
+    expect(log).not.toContain('start 2');
+    expect(dep.status).toBe('starting');
+    closing.resolve();
+    await Promise.all([stopping, next]);
+
+    expect(log.slice(-3)).toEqual(['closed 1', 'start 2', 'opened 2']);
+    expect(dep.status).toBe('running');
+  });
+
+  it('rejects a start that opened nothing when the newer one has failed', async () => {
+    const closing = deferred();
+    const { dep, log } = gated({ starts: [Promise.resolve(), Promise.reject(new Error('db is down'))], stops: [closing.promise] });
+    await dep.start();
+    const stopping = dep.stop();
+    const waiting = expect(dep.start()).rejects.toThrow('stopped while it was starting');
+    await dep.stop();
+    await expect(dep.start()).rejects.toThrow('db is down');
+
+    closing.resolve();
+    await Promise.all([stopping, waiting]);
+
+    expect(log).not.toContain('start 3');
+    expect(dep.status).toBe('error');
+  });
+
+  it('lets a start that comes during the late close wait for it', async () => {
+    const opening = deferred();
+    const lateClose = deferred();
+    const { dep, log } = gated({ starts: [opening.promise], stops: [Promise.resolve(), lateClose.promise] });
+    const overtaken = dep.start();
+    overtaken.catch(() => undefined);
+    await dep.stop();
+    opening.resolve();
+    await vi.waitFor(() => expect(log).toContain('stop 2'));
+
+    const next = dep.start();
+    expect(dep.status).toBe('starting');
+    lateClose.resolve();
+    await next;
+
+    expect(log.slice(-4)).toEqual(['stop 2', 'closed 2', 'start 2', 'opened 2']);
+    expect(dep.status).toBe('running');
+  });
+
+  it('opens nothing when a stop comes while a start waits for the late close', async () => {
+    const opening = deferred();
+    const lateClose = deferred();
+    const { dep, log } = gated({ starts: [opening.promise], stops: [Promise.resolve(), lateClose.promise] });
+    const overtaken = dep.start();
+    overtaken.catch(() => undefined);
+    await dep.stop();
+    opening.resolve();
+    await vi.waitFor(() => expect(log).toContain('stop 2'));
+    const next = dep.start();
+    next.catch(() => undefined);
+
+    await dep.stop();
+    lateClose.resolve();
+
+    await expect(next).rejects.toThrow('stopped while it was starting');
+    expect(log).not.toContain('start 2');
+    expect(log).not.toContain('stop 4');
+    expect(dep.status).toBe('stopped');
+  });
+
+  describe('when a close hangs', () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('starts after 10 seconds, though the late close has not settled', async () => {
+      const { dep, log } = gated({ stops: [Promise.resolve(), deferred().promise], starts: [Promise.resolve()] });
+      const overtaken = dep.start();
+      overtaken.catch(() => undefined);
+      await dep.stop();
+      await vi.waitFor(() => expect(log).toContain('stop 2'));
+
+      const next = dep.start();
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(log).not.toContain('start 2');
+      await vi.advanceTimersByTimeAsync(1);
+      await next;
+
+      expect(dep.status).toBe('running');
+    });
+
+    it('closes what opened late after 10 seconds, though the stop has not settled', async () => {
+      const opening = deferred();
+      const { dep, log } = gated({ starts: [opening.promise], stops: [deferred().promise] });
+      const overtaken = dep.start();
+      const outcome = expect(overtaken).rejects.toThrow('stopped while it was starting');
+      void dep.stop();
+      opening.resolve();
+
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(log).not.toContain('stop 2');
+      await vi.advanceTimersByTimeAsync(1);
+      await outcome;
+
+      expect(log.slice(-2)).toEqual(['stop 2', 'closed 2']);
+    });
+
+    it('rejects the overtaken start after 10 seconds, though its own close has not settled', async () => {
+      const { dep, log } = gated({ stops: [Promise.resolve(), deferred().promise] });
+      const outcome = expect(dep.start()).rejects.toThrow('stopped while it was starting');
+      await dep.stop();
+      await vi.waitFor(() => expect(log).toContain('stop 2'));
+
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      await outcome;
+      expect(dep.status).toBe('stopped');
+    });
+
+    it('reads error once a close that a start gave up on settles, and can start again', async () => {
+      const closing = deferred();
+      const { dep } = gated({ stops: [closing.promise] });
+      await dep.start();
+      const stopping = dep.stop();
+      const next = dep.start();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await next;
+      expect(dep.status).toBe('running');
+
+      closing.resolve();
+      await stopping;
+      expect(dep.status).toBe('error');
+
+      await dep.start();
+      expect(dep.status).toBe('running');
+    });
+
+    it('reads error too once a late close that a start gave up on settles', async () => {
+      const lateClose = deferred();
+      const { dep, log } = gated({ stops: [Promise.resolve(), lateClose.promise] });
+      dep.start().catch(() => undefined);
+      await dep.stop();
+      await vi.waitFor(() => expect(log).toContain('stop 2'));
+      const next = dep.start();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await next;
+
+      lateClose.resolve();
+      await vi.waitFor(() => expect(log).toContain('closed 2'));
+
+      expect(dep.status).toBe('error');
+    });
   });
 });
 
