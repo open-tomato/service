@@ -1,4 +1,7 @@
-import type { FakeHost, Step } from './fake-host.js';
+import type { FakeHost, FakeHostOptions, Step } from './fake-host.js';
+import type { CommandList } from '../src/checks/reply.js';
+import type { FolderCommand } from '../src/commands.js';
+import type { HostAlias } from '../src/host-commands.js';
 import type { Slot } from '../src/host-file.js';
 import type { Command } from '../src/runner.js';
 
@@ -9,17 +12,19 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { parseListing } from '../src/checks/app-folder.js';
+import { askInOrder } from '../src/checks/reply.js';
+import { dockerCommand, sftpListCommand, sshCommand, sshFolderCommand } from '../src/commands.js';
 import {
-  dockerCommand,
-  sftpListCommand,
-  sftpListHooksCommand,
-  sftpRemoveNextCommand,
-  sftpRenameCommand,
-  sftpUploadCommand,
-  sftpUploadLogCommand,
-  sshCommand,
-  sshFolderCommand,
-} from '../src/commands.js';
+  hostCommand,
+  hostDockerCommand,
+  hostFolderCommand,
+  listFolderCommands,
+  listHooksCommands,
+  removeNextCommands,
+  renameCommands,
+  uploadCommands,
+  uploadLogCommands,
+} from '../src/host-commands.js';
 import { fillTemplate } from '../src/host-file.js';
 import {
   inspectContainers,
@@ -29,6 +34,7 @@ import {
   stopContainers,
 } from '../src/switch/containers.js';
 
+import { LS_LINE, MODES, onThisDocker, parseLs } from './fake-host-modes.js';
 import { createFakeHost, FAKE_FOLDER, FAKE_SSH_HOST, healthySlots, LOG_SECRET } from './fake-host.js';
 import { createFakeRunner } from './fake-runner.js';
 
@@ -65,24 +71,28 @@ function localFile(text: string, name = 'upload'): string {
   return path;
 }
 
-function folderCommand(host: FakeHost, name: Parameters<typeof sshFolderCommand>[2]) {
-  return host.run(sshFolderCommand(FAKE_SSH_HOST, FAKE_FOLDER, name));
-}
+/** The hosts of one mode, and the commands of `src/host-commands.ts` a test sends them. */
+function inMode(sshHost: HostAlias) {
+  function create(options: FakeHostOptions = {}): FakeHost {
+    const host = createFakeHost({ ...options, onHost: sshHost === undefined });
+    return sshHost === undefined
+      ? { ...host, run: (command, how) => host.run(onThisDocker(command), how) }
+      : host;
+  }
+  const send = async (host: FakeHost, commands: CommandList) => (await askInOrder(host.run, commands)).result;
+  const folderCommand = (host: FakeHost, name: FolderCommand) => host.run(hostFolderCommand(sshHost, FAKE_FOLDER, name));
+  const upload = (host: FakeHost, text: string, name = NEXT) => send(host, uploadCommands(sshHost, FAKE_FOLDER, localFile(text), name));
+  const rename = (host: FakeHost, keepCurrent = true) => send(host, renameCommands(sshHost, FAKE_FOLDER, { keepCurrent }));
 
-function upload(host: FakeHost, text: string, name = NEXT) {
-  return host.run(sftpUploadCommand(FAKE_SSH_HOST, FAKE_FOLDER, localFile(text), name));
-}
+  /** A host with the old version in slot a and slot b uploaded and started. */
+  async function startedHost(options: FakeHostOptions = {}): Promise<FakeHost> {
+    const host = create({ containers: OLD, ...options });
+    await upload(host, composeFor('b'));
+    await folderCommand(host, 'up');
+    return host;
+  }
 
-function rename(host: FakeHost, keepCurrent = true) {
-  return host.run(sftpRenameCommand(FAKE_SSH_HOST, FAKE_FOLDER, { keepCurrent }));
-}
-
-/** A host with the old version in slot a and slot b uploaded and started. */
-async function startedHost(options: Parameters<typeof createFakeHost>[0] = {}): Promise<FakeHost> {
-  const host = createFakeHost({ containers: OLD, ...options });
-  await upload(host, composeFor('b'));
-  await folderCommand(host, 'up');
-  return host;
+  return { create, send, folderCommand, upload, rename, startedHost };
 }
 
 /** The containers of the new slot, as the host holds them. */
@@ -100,14 +110,16 @@ function ids(containers: readonly { readonly id: string }[]): string[] {
   return containers.map(({ id }) => id);
 }
 
-describe('the app\'s folder', () => {
+describe.each(MODES)('the app\'s folder, %s', (_mode, sshHost) => {
+  const { create, send, folderCommand, rename } = inMode(sshHost);
+
   const HEADER = '# service-deploy app=orders tag=v1.4.0 slot=a deploy=orders-20261115-090000\n';
 
   it.each([
     ['composeFile', 'compose.yaml'],
     ['previousComposeFile', 'compose.previous.yaml'],
   ] as const)('answers %s with the text of %s, and fails without the file', async (name, file) => {
-    const host = createFakeHost();
+    const host = create();
     const missing = await folderCommand(host, name);
     host.files.set(file, HEADER);
 
@@ -115,52 +127,58 @@ describe('the app\'s folder', () => {
     expect(missing).toEqual({ exitCode: 1, stdout: '', stderr: `cat: ${file}: No such file or directory\n` });
   });
 
-  async function listed(host: FakeHost, command: Command, folder: string) {
-    const { exitCode, stdout } = await host.run(command);
+  async function listed(host: FakeHost, commands: CommandList, folder: string) {
+    const { exitCode, stdout } = await send(host, commands);
     expect(exitCode).toBe(0);
-    return parseListing(stdout, folder);
+    return sshHost === undefined
+      ? parseLs(stdout)
+      : parseListing(stdout, folder);
   }
 
-  const listFolder = (host: FakeHost) => listed(host, sftpListCommand(FAKE_SSH_HOST, FAKE_FOLDER), FAKE_FOLDER);
+  const listFolder = (host: FakeHost) => listed(host, listFolderCommands(sshHost, FAKE_FOLDER), FAKE_FOLDER);
 
   it('lists its files, dot files included, and a data folder that uid 1000 owns', async () => {
-    const host = createFakeHost({ files: { 'compose.yaml': HEADER } });
+    const host = create({ files: { 'compose.yaml': HEADER } });
     const listing = await listFolder(host);
 
-    expect([...listing.keys()]).toEqual(['.', '..', 'data', '.env', 'compose.override.yaml', 'compose.yaml']);
+    // `ls` sorts the names; the sftp of this host does not.
+    expect([...listing.keys()]).toEqual(sshHost === undefined
+      ? ['.', '..', '.env', 'compose.override.yaml', 'compose.yaml', 'data']
+      : ['.', '..', 'data', '.env', 'compose.override.yaml', 'compose.yaml']);
     expect(listing.get('data')).toEqual({ mode: 'drwxr-xr-x', owner: '1000' });
     expect(listing.get('compose.yaml')?.mode).toMatch(/^-/);
   });
 
   it('lists the hooks, and has no folder for them unless it is given one', async () => {
     const hooks = `${FAKE_FOLDER}/hooks`;
-    const host = createFakeHost({ hooks: ['pre-switch', 'start'] });
+    const host = create({ hooks: ['pre-switch', 'start'] });
 
     expect((await listFolder(host)).get('hooks')?.mode).toMatch(/^d/);
-    expect([...(await listed(host, sftpListHooksCommand(FAKE_SSH_HOST, FAKE_FOLDER), hooks)).keys()])
+    expect([...(await listed(host, listHooksCommands(sshHost, FAKE_FOLDER), hooks)).keys()])
       .toEqual(['.', '..', 'pre-switch', 'start']);
 
-    const bare = createFakeHost();
+    const bare = create();
     expect((await listFolder(bare)).has('hooks')).toBe(false);
-    expect(await bare.run(sftpListHooksCommand(FAKE_SSH_HOST, FAKE_FOLDER)))
-      .toMatchObject({ exitCode: 1, stderr: `Can't ls: "${hooks}" not found\n` });
+    expect(await send(bare, listHooksCommands(sshHost, FAKE_FOLDER))).toMatchObject(sshHost === undefined
+      ? { exitCode: 2, stderr: `ls: cannot access '${hooks}/': No such file or directory\n` }
+      : { exitCode: 1, stderr: `Can't ls: "${hooks}" not found\n` });
   });
 
   it('takes an upload from the local file, whatever its path holds', async () => {
-    const host = createFakeHost();
+    const host = create();
     const path = localFile('name: orders-b\n', 'a "quoted" \\ name.yaml');
 
-    expect((await host.run(sftpUploadCommand(FAKE_SSH_HOST, FAKE_FOLDER, path, NEXT))).exitCode).toBe(0);
+    expect((await send(host, uploadCommands(sshHost, FAKE_FOLDER, path, NEXT))).exitCode).toBe(0);
     expect(host.files.get(NEXT)).toBe('name: orders-b\n');
     expect((await listFolder(host)).has(NEXT)).toBe(true);
   });
 
   it('puts a log in deploy-logs, which the listing then holds', async () => {
-    const host = createFakeHost();
+    const host = create();
     expect((await listFolder(host)).has('deploy-logs')).toBe(false);
 
-    const command = sftpUploadLogCommand(FAKE_SSH_HOST, FAKE_FOLDER, localFile('a line\n'), `${DEPLOY}.json`);
-    expect((await host.run(command)).exitCode).toBe(0);
+    const commands = uploadLogCommands(sshHost, FAKE_FOLDER, localFile('a line\n'), `${DEPLOY}.json`);
+    expect((await send(host, commands)).exitCode).toBe(0);
 
     expect(host.files.get(`deploy-logs/${DEPLOY}.json`)).toBe('a line\n');
     const listing = await listFolder(host);
@@ -169,15 +187,15 @@ describe('the app\'s folder', () => {
   });
 
   it('fails an upload whose local file is not there', async () => {
-    const host = createFakeHost();
+    const host = create();
     const gone = join(scratch, 'no-such-file');
 
-    expect((await host.run(sftpUploadCommand(FAKE_SSH_HOST, FAKE_FOLDER, gone, NEXT))).exitCode).toBe(1);
+    expect((await send(host, uploadCommands(sshHost, FAKE_FOLDER, gone, NEXT))).exitCode).toBe(1);
     expect(host.files.has(NEXT)).toBe(false);
   });
 
   it('renames over the files that are there', async () => {
-    const host = createFakeHost({ files: { 'compose.yaml': 'old', 'compose.previous.yaml': 'older', [NEXT]: 'new' } });
+    const host = create({ files: { 'compose.yaml': 'old', 'compose.previous.yaml': 'older', [NEXT]: 'new' } });
 
     expect((await rename(host)).exitCode).toBe(0);
     expect(host.files.get('compose.yaml')).toBe('new');
@@ -186,7 +204,7 @@ describe('the app\'s folder', () => {
   });
 
   it('stops a batch at the rename that fails', async () => {
-    const host = createFakeHost({ files: { [NEXT]: 'new' } });
+    const host = create({ files: { [NEXT]: 'new' } });
 
     expect((await rename(host)).exitCode).toBe(1);
     expect(host.files.has('compose.yaml')).toBe(false);
@@ -197,8 +215,8 @@ describe('the app\'s folder', () => {
   });
 
   it('removes compose.next.yaml, and fails when there is none', async () => {
-    const host = createFakeHost({ files: { [NEXT]: 'new' } });
-    const remove = () => host.run(sftpRemoveNextCommand(FAKE_SSH_HOST, FAKE_FOLDER));
+    const host = create({ files: { [NEXT]: 'new' } });
+    const remove = () => send(host, removeNextCommands(sshHost, FAKE_FOLDER));
 
     expect((await remove()).exitCode).toBe(0);
     expect(host.files.has(NEXT)).toBe(false);
@@ -206,12 +224,12 @@ describe('the app\'s folder', () => {
   });
 
   it('runs the pre-switch hook it has, and no other', async () => {
-    expect((await folderCommand(createFakeHost({ hooks: ['pre-switch'] }), 'preSwitchHook')).exitCode).toBe(0);
-    expect((await folderCommand(createFakeHost({ hooks: ['start'] }), 'preSwitchHook')).exitCode).toBe(127);
+    expect((await folderCommand(create({ hooks: ['pre-switch'] }), 'preSwitchHook')).exitCode).toBe(0);
+    expect((await folderCommand(create({ hooks: ['start'] }), 'preSwitchHook')).exitCode).toBe(127);
   });
 
   it.each([NEXT, 'compose.override.yaml'])('pulls and starts nothing without %s', async (file) => {
-    const host = createFakeHost({ files: { [NEXT]: composeFor('b') } });
+    const host = create({ files: { [NEXT]: composeFor('b') } });
     host.files.delete(file);
 
     expect((await folderCommand(host, 'pull')).exitCode).toBe(1);
@@ -220,9 +238,11 @@ describe('the app\'s folder', () => {
   });
 });
 
-describe('starting a slot', () => {
+describe.each(MODES)('starting a slot, %s', (_mode, sshHost) => {
+  const { create, folderCommand, upload, startedHost } = inMode(sshHost);
+
   it('leaves everything as it is on a pull', async () => {
-    const host = createFakeHost({ containers: OLD, files: { [NEXT]: composeFor('b') } });
+    const host = create({ containers: OLD, files: { [NEXT]: composeFor('b') } });
     const before = host.containers();
 
     expect((await folderCommand(host, 'pull')).exitCode).toBe(0);
@@ -230,7 +250,7 @@ describe('starting a slot', () => {
   });
 
   it.each(['up', 'startHook'] as const)('starts the containers compose.next.yaml names, on %s', async (command) => {
-    const host = createFakeHost({ containers: OLD, hooks: ['start'] });
+    const host = create({ containers: OLD, hooks: ['start'] });
     await upload(host, composeFor('b'));
 
     expect((await folderCommand(host, command)).exitCode).toBe(0);
@@ -246,7 +266,7 @@ describe('starting a slot', () => {
   });
 
   it('runs no start hook that the folder does not have', async () => {
-    const host = createFakeHost({ files: { [NEXT]: composeFor('b') } });
+    const host = create({ files: { [NEXT]: composeFor('b') } });
 
     expect((await folderCommand(host, 'startHook')).exitCode).toBe(127);
     expect(host.containers()).toEqual([]);
@@ -273,7 +293,9 @@ describe('starting a slot', () => {
   });
 });
 
-describe('starting a slot whose override scales a service', () => {
+describe.each(MODES)('starting a slot whose override scales a service, %s', (_mode, sshHost) => {
+  const { folderCommand, startedHost } = inMode(sshHost);
+
   const SCALED = 'services:\n  serve:\n    scale: 2\n';
 
   it('starts as many containers as the scale, under one instance name, and keeps them when it runs again', async () => {
@@ -304,9 +326,11 @@ describe('starting a slot whose override scales a service', () => {
   });
 });
 
-describe('starting a slot that ran an earlier version', () => {
+describe.each(MODES)('starting a slot that ran an earlier version, %s', (_mode, sshHost) => {
+  const { create, folderCommand } = inMode(sshHost);
+
   it('puts new containers in the place of those the file no longer describes, as Compose does', async () => {
-    const host = createFakeHost({ containers: OLD, files: { [NEXT]: composeFor('a') } });
+    const host = create({ containers: OLD, files: { [NEXT]: composeFor('a') } });
     const old = host.containers();
     await folderCommand(host, 'up');
 
@@ -316,7 +340,9 @@ describe('starting a slot that ran an earlier version', () => {
   });
 });
 
-describe('how a new container behaves over time', () => {
+describe.each(MODES)('how a new container behaves over time, %s', (_mode, sshHost) => {
+  const { create, folderCommand, startedHost } = inMode(sshHost);
+
   async function inspected(host: FakeHost, role: string) {
     const answer = await inspectContainers(host.run, FAKE_SSH_HOST, [one(host, role).id]);
     if (!answer.ok) throw new Error(answer.reason);
@@ -339,7 +365,7 @@ describe('how a new container behaves over time', () => {
     ['starting for good', { staysStarting: true }, { health: 'starting', restarts: 0 }],
     ['exiting again and again', { exitsEvery: 10 }, { health: 'starting', restarts: 3 }],
   ])('can be %s', async (_case, behaviour, after) => {
-    const host = createFakeHost();
+    const host = create();
     host.behave('serve', behaviour);
     host.files.set(NEXT, composeFor('b'));
     await folderCommand(host, 'up');
@@ -353,7 +379,7 @@ describe('how a new container behaves over time', () => {
   });
 
   it('takes the behaviours of a role one container at a time, and keeps the last', async () => {
-    const host = createFakeHost();
+    const host = create();
     host.behave('serve', { staysStarting: true }, { healthyAfter: 0 });
     host.files.set(NEXT, composeFor('b'));
     const health: string[] = [];
@@ -368,7 +394,7 @@ describe('how a new container behaves over time', () => {
   });
 
   it('stands still once the container is stopped', async () => {
-    const host = createFakeHost();
+    const host = create();
     host.behave('serve', { exitsEvery: 10 });
     host.files.set(NEXT, composeFor('b'));
     await folderCommand(host, 'up');
@@ -381,9 +407,11 @@ describe('how a new container behaves over time', () => {
   });
 });
 
-describe('up, where Compose waits for serve', () => {
+describe.each(MODES)('up, where Compose waits for serve, %s', (_mode, sshHost) => {
+  const { create, folderCommand, startedHost } = inMode(sshHost);
+
   it.each(['up', 'startHook'] as const)('fails %s when serve does not get healthy, and leaves mcp created', async (command) => {
-    const host = createFakeHost({ upNeedsHealthyServe: true, hooks: ['start'], files: { [NEXT]: composeFor('b') } });
+    const host = create({ upNeedsHealthyServe: true, hooks: ['start'], files: { [NEXT]: composeFor('b') } });
     host.behave('serve', { unhealthyAfter: 0 });
 
     const result = await folderCommand(host, command);
@@ -395,7 +423,7 @@ describe('up, where Compose waits for serve', () => {
   });
 
   it('starts the mcp it left once a serve that gets healthy takes the place of the other', async () => {
-    const host = createFakeHost({ upNeedsHealthyServe: true, files: { [NEXT]: composeFor('b') } });
+    const host = create({ upNeedsHealthyServe: true, files: { [NEXT]: composeFor('b') } });
     host.behave('serve', { exitsEvery: 1 }, { healthyAfter: 5 });
     await folderCommand(host, 'up');
     const mcp = one(host, 'mcp').id;
@@ -413,9 +441,11 @@ describe('up, where Compose waits for serve', () => {
   });
 });
 
-describe('the containers of the host', () => {
+describe.each(MODES)('the containers of the host, %s', (_mode, sshHost) => {
+  const { create, folderCommand, startedHost } = inMode(sshHost);
+
   it('starts with those it is given, healthy and running unless said otherwise', async () => {
-    const host = createFakeHost({
+    const host = create({
       containers: [
         { role: 'serve', slot: 'a' },
         { role: 'mcp', slot: 'a', state: 'exited', health: 'unhealthy', restarts: 2 },
@@ -466,7 +496,7 @@ describe('the containers of the host', () => {
   });
 
   it('print a log on both outputs, with a secret a finding must not hold', async () => {
-    const host = createFakeHost({ files: { [NEXT]: composeFor('b') } });
+    const host = create({ files: { [NEXT]: composeFor('b') } });
     host.behave('serve', { exitsEvery: 10 });
     await folderCommand(host, 'up');
     await host.wait(25_000);
@@ -489,10 +519,12 @@ describe('the containers of the host', () => {
   });
 });
 
-describe('a step that a test makes fail', () => {
+describe.each(MODES)('a step that a test makes fail, %s', (_mode, sshHost) => {
+  const { create, send, folderCommand, upload, rename } = inMode(sshHost);
+
   /** A host on which each step would go through. */
   async function readyHost(): Promise<FakeHost> {
-    const host = createFakeHost({ containers: OLD, hooks: ['pre-switch', 'start'], files: { 'compose.yaml': 'old' } });
+    const host = create({ containers: OLD, hooks: ['pre-switch', 'start'], files: { 'compose.yaml': 'old' } });
     await upload(host, composeFor('b'));
     return host;
   }
@@ -501,17 +533,17 @@ describe('a step that a test makes fail', () => {
   const STEPS: readonly (readonly [Step, (host: FakeHost) => Command])[] = [
     ...(['composeFile', 'preSwitchHook', 'pull', 'up', 'startHook'] as const).map((name) => [
       name,
-      () => sshFolderCommand(FAKE_SSH_HOST, FAKE_FOLDER, name),
+      () => hostFolderCommand(sshHost, FAKE_FOLDER, name),
     ] as const),
-    ['list', () => sftpListCommand(FAKE_SSH_HOST, FAKE_FOLDER)],
-    ['upload', () => sftpUploadCommand(FAKE_SSH_HOST, FAKE_FOLDER, localFile('other'), NEXT)],
-    ['rename', () => sftpRenameCommand(FAKE_SSH_HOST, FAKE_FOLDER, { keepCurrent: true })],
-    ['remove', () => sftpRemoveNextCommand(FAKE_SSH_HOST, FAKE_FOLDER)],
-    ['ps', () => dockerCommand(['ps', '--all', '--no-trunc', '--filter', 'label=open-tomato.app=orders', '--format', '{{.ID}}'], { sshHost: FAKE_SSH_HOST })],
-    ['inspect', (host) => dockerCommand(['inspect', '--type', 'container', '--format', '{{.ID}}', ...old(host)], { sshHost: FAKE_SSH_HOST })],
-    ['logs', (host) => dockerCommand(['logs', '--timestamps', old(host)[0]!], { sshHost: FAKE_SSH_HOST })],
-    ['rm', (host) => dockerCommand(['rm', '--force', ...old(host)], { sshHost: FAKE_SSH_HOST })],
-    ['stop', (host) => dockerCommand(['stop', ...old(host)], { sshHost: FAKE_SSH_HOST })],
+    ['list', () => listFolderCommands(sshHost, FAKE_FOLDER)[0]],
+    ['upload', () => uploadCommands(sshHost, FAKE_FOLDER, localFile('other'), NEXT)[0]],
+    ['rename', () => renameCommands(sshHost, FAKE_FOLDER, { keepCurrent: true })[0]],
+    ['remove', () => removeNextCommands(sshHost, FAKE_FOLDER)[0]],
+    ['ps', () => hostDockerCommand(sshHost, ['ps', '--all', '--no-trunc', '--filter', 'label=open-tomato.app=orders', '--format', '{{.ID}}'])],
+    ['inspect', (host) => hostDockerCommand(sshHost, ['inspect', '--type', 'container', '--format', '{{.ID}}', ...old(host)])],
+    ['logs', (host) => hostDockerCommand(sshHost, ['logs', '--timestamps', old(host)[0]!])],
+    ['rm', (host) => hostDockerCommand(sshHost, ['rm', '--force', ...old(host)])],
+    ['stop', (host) => hostDockerCommand(sshHost, ['stop', ...old(host)])],
   ];
 
   it.each(STEPS)('%s ends with 1 and changes nothing', async (step, command) => {
@@ -524,15 +556,15 @@ describe('a step that a test makes fail', () => {
     expect(host.containers()).toEqual(containers);
   });
 
-  it('answers with what the test gives, such as a lost connection', async () => {
-    const host = createFakeHost();
+  it.skipIf(sshHost === undefined)('answers with what the test gives, such as a lost connection', async () => {
+    const host = create();
     host.fail({ step: 'ps', answer: { exitCode: 255, stderr: 'ssh: connect to host failed\n' } });
 
     expect(await listContainers(host.run, FAKE_SSH_HOST, { app: 'orders' })).toMatchObject({ ok: false, kind: 'unreachable' });
   });
 
   it('fails only as often as asked', async () => {
-    const host = createFakeHost();
+    const host = create();
     host.fail({ step: 'pull', times: 2 });
     host.files.set(NEXT, composeFor('b'));
 
@@ -543,7 +575,7 @@ describe('a step that a test makes fail', () => {
   });
 
   it('can fail at one name alone, which leaves a rename halfway', async () => {
-    const host = createFakeHost({ files: { 'compose.yaml': 'old', [NEXT]: 'new' } });
+    const host = create({ files: { 'compose.yaml': 'old', [NEXT]: 'new' } });
     host.fail({ step: 'rename', name: NEXT });
 
     expect((await rename(host)).exitCode).toBe(1);
@@ -551,18 +583,20 @@ describe('a step that a test makes fail', () => {
   });
 
   it('can fail the upload of a log by its pattern and let the others through', async () => {
-    const host = createFakeHost();
+    const host = create();
     host.fail({ step: 'upload', name: /^deploy-logs\// });
 
     expect((await upload(host, 'new')).exitCode).toBe(0);
-    const log = sftpUploadLogCommand(FAKE_SSH_HOST, FAKE_FOLDER, localFile('a line\n'), 'x.log');
-    expect((await host.run(log)).exitCode).toBe(1);
+    const log = uploadLogCommands(sshHost, FAKE_FOLDER, localFile('a line\n'), 'x.log');
+    expect((await send(host, log)).exitCode).toBe(1);
   });
 });
 
-describe('the running containers at every command', () => {
+describe.each(MODES)('the running containers at every command, %s', (_mode, sshHost) => {
+  const { create, folderCommand, startedHost } = inMode(sshHost);
+
   it('are recorded as each command leaves them, with the time', async () => {
-    const host = createFakeHost({ containers: OLD, files: { [NEXT]: composeFor('b') } });
+    const host = create({ containers: OLD, files: { [NEXT]: composeFor('b') } });
 
     await folderCommand(host, 'pull');
     await host.wait(2000);
@@ -640,5 +674,126 @@ describe('a command the host does not know', () => {
     expect(fake.unscripted).toEqual([build]);
     expect(host.unscripted).toEqual([]);
     expect(host.moments).toHaveLength(1);
+  });
+});
+
+/** The commands of the on-host mode, one or more of each kind, as `src/host-commands.ts` builds them. */
+function onHostCommands(folder: string): readonly (readonly [string, Command])[] {
+  const [makeLogs, copyLog] = uploadLogCommands(undefined, folder, '/tmp/upload', 'x.log');
+  return [
+    ...(['composeFile', 'up', 'preSwitchHook'] as const).map((name) => [name, hostFolderCommand(undefined, folder, name)] as const),
+    ['a listing', listFolderCommands(undefined, folder)[0]],
+    ['a listing of the hooks', listHooksCommands(undefined, folder)[0]],
+    ['an upload', uploadCommands(undefined, folder, '/tmp/upload', NEXT)[0]],
+    ['the folder of the logs', makeLogs],
+    ['the upload of a log', copyLog!],
+    ['a rename', renameCommands(undefined, folder, { keepCurrent: false })[0]],
+    ['a removal', removeNextCommands(undefined, folder)[0]],
+  ];
+}
+
+const STOP = ['stop', '0'.repeat(64)];
+/** A host on which the commands a test sends would find something to do. */
+const FULL = { containers: OLD, hooks: ['pre-switch'], files: { 'compose.yaml': 'old', [NEXT]: 'new' } };
+
+async function expectUnscripted(host: FakeHost, command: Command) {
+  const files = [...host.files];
+
+  await expect(host.run(command)).rejects.toThrow(/^unscripted command: /);
+
+  expect(host.unscripted).toEqual([command]);
+  expect(host.moments).toEqual([]);
+  expect([...host.files]).toEqual(files);
+}
+
+describe('a command the host does not know without onHost', () => {
+  it.each<readonly [string, Command]>([
+    ...onHostCommands(FAKE_FOLDER),
+    ['docker on the host', hostDockerCommand(undefined, STOP)],
+  ])('is unscripted: %s', async (_case, command) => {
+    await expectUnscripted(createFakeHost(FULL), command);
+  });
+});
+
+describe('a command the host does not know on the host itself', () => {
+  const inFolder = (name: string) => `${FAKE_FOLDER}/${name}`;
+  const change = (program: string, ...args: readonly string[]): Command => ({
+    ...removeNextCommands(undefined, FAKE_FOLDER)[0],
+    program,
+    args,
+  });
+  const thisDocker = hostDockerCommand(undefined, STOP);
+
+  it.each<readonly [string, Command]>([
+    ['a folder command over ssh', sshFolderCommand(FAKE_SSH_HOST, FAKE_FOLDER, 'up')],
+    ['a constant over ssh', sshCommand(FAKE_SSH_HOST, 'composeVersion')],
+    ['a listing over sftp', sftpListCommand(FAKE_SSH_HOST, FAKE_FOLDER)],
+    ['a removal over sftp', removeNextCommands(FAKE_SSH_HOST, FAKE_FOLDER)[0]],
+    ['docker over ssh', dockerCommand(STOP, { sshHost: FAKE_SSH_HOST })],
+    ['docker with another DOCKER_HOST', { ...thisDocker, env: { ...thisDocker.env, DOCKER_HOST: 'unix:///run/other.sock' } }],
+    ['docker that keeps the environment\'s DOCKER_HOST', dockerCommand(STOP)],
+    ['Compose through docker', hostDockerCommand(undefined, ['compose', 'up', '-d'])],
+    ['a constant of the host itself', hostCommand(undefined, 'daemonConfig')],
+    ...onHostCommands('/srv/apps/events'), // As long as the app's folder: only the path tells them apart.
+    ['a folder command without a cwd', { ...hostFolderCommand(undefined, FAKE_FOLDER, 'up'), cwd: undefined }],
+    ['a removal that climbs out', change('rm', '--', inFolder('../billing/compose.yaml'))],
+    ['a removal in a folder that starts alike', change('rm', '--', `${FAKE_FOLDER}-old/${NEXT}`)],
+    ['a removal of the folder', change('rm', '--', FAKE_FOLDER)],
+    ['a removal with another option', change('rm', '-rf', '--', inFolder(NEXT))],
+    ['a removal of two files', change('rm', '--', inFolder(NEXT), inFolder('compose.yaml'))],
+    ['a rename out of the folder', change('mv', '-f', '-T', '--', inFolder(NEXT), '/tmp/compose.yaml')],
+    ['a rename into the folder', change('mv', '-f', '-T', '--', '/tmp/compose.yaml', inFolder(NEXT))],
+    ['a copy without -T', change('cp', '--', '/tmp/x', inFolder(NEXT))],
+    ['another folder made in the folder', change('mkdir', '-p', '--', inFolder('other'))],
+  ])('is unscripted: %s', async (_case, command) => {
+    await expectUnscripted(createFakeHost({ ...FULL, onHost: true }), command);
+  });
+});
+
+describe('the listing on the host itself', () => {
+  const { create, send } = inMode(undefined);
+  const list = (host: FakeHost) => send(host, listFolderCommands(undefined, FAKE_FOLDER));
+  const hooks = `${FAKE_FOLDER}/hooks`;
+
+  it('is a total line, then one line for each bare name, as ls prints it', async () => {
+    const host = create({ hooks: ['start'], files: { 'deploy-logs/x.log': 'a line\n' } });
+
+    const { stdout } = await list(host);
+    const [total, ...lines] = stdout.split('\n').slice(0, -1);
+
+    expect(total).toMatch(/^total \d+$/);
+    expect(lines.filter((line) => !LS_LINE.test(line))).toEqual([]);
+    expect([...parseLs(stdout).keys()]).toEqual(['.', '..', '.env', 'compose.override.yaml', 'data', 'deploy-logs', 'hooks']);
+    expect(stdout).not.toContain('/');
+    expect(stdout.endsWith('\n')).toBe(true);
+  });
+
+  it('can be made to fail for the hooks alone, by the folder\'s path', async () => {
+    const host = create({ hooks: ['start'] });
+    host.fail({ step: 'list', name: hooks });
+
+    expect((await list(host)).exitCode).toBe(0);
+    expect((await send(host, listHooksCommands(undefined, FAKE_FOLDER))).exitCode).toBe(1);
+  });
+
+  it('holds deploy-logs once mkdir made it, and no log goes in before that', async () => {
+    const host = create();
+    const [makeLogs, copyLog] = uploadLogCommands(undefined, FAKE_FOLDER, localFile('a line\n'), 'x.log');
+    const names = async () => [...parseLs((await list(host)).stdout).keys()];
+
+    expect((await host.run(copyLog!)).exitCode).toBe(1);
+    expect(host.files.has('deploy-logs/x.log')).toBe(false);
+    expect((await host.run(makeLogs)).exitCode).toBe(0);
+    expect(await names()).toContain('deploy-logs');
+    expect((await host.run(makeLogs)).exitCode).toBe(0);
+  });
+});
+
+describe('a hook the host itself does not have', () => {
+  it.each([
+    ['preSwitchHook', './hooks/pre-switch: could not be started (ENOENT)\n'],
+    ['startHook', 'env: \'./hooks/start\': No such file or directory\n'],
+  ] as const)('ends %s with 127, as on a real host', async (name, stderr) => {
+    expect(await inMode(undefined).folderCommand(createFakeHost({ onHost: true }), name)).toEqual({ exitCode: 127, stdout: '', stderr });
   });
 });
