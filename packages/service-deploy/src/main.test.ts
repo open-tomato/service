@@ -1,11 +1,15 @@
-import type { CommandResult } from './runner.js';
+import type { MainDependencies } from './main.js';
+import type { Command, CommandResult } from './runner.js';
 import type { FakeHost } from '../tests/fake-host.js';
+import type { ScriptedAnswer } from '../tests/fake-runner.js';
+import type { FileHandle } from 'node:fs/promises';
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFakeHost, FAKE_FOLDER, FAKE_SSH_HOST, healthySlots } from '../tests/fake-host.js';
 import { createFakeRunner } from '../tests/fake-runner.js';
@@ -38,6 +42,10 @@ interface World {
   readonly pull?: Answer;
   /** The host the command works on. Defaults to one that never had a deploy. */
   readonly host?: FakeHost;
+  /** Answers ahead of the others, for commands that no deploy over ssh sends. */
+  readonly script?: readonly ScriptedAnswer[];
+  /** Stands in place of what `main` is given otherwise. */
+  readonly dependencies?: MainDependencies;
 }
 
 const FAILED: Answer = { exitCode: 1, stderr: 'something else\n' };
@@ -67,8 +75,9 @@ beforeAll(() => {
 
 afterAll(() => rmSync(scratch, { recursive: true }));
 
-function fakeWorld({ tag = FOUND, manifest = UNKNOWN, baseBuild = {}, appBuild = {}, push = {}, daemon = { stdout: '{}' }, pull = {} }: World, host: FakeHost) {
+function fakeWorld({ tag = FOUND, manifest = UNKNOWN, baseBuild = {}, appBuild = {}, push = {}, daemon = { stdout: '{}' }, pull = {}, script = [] }: World, host: FakeHost) {
   return createFakeRunner([
+    ...script,
     { when: /^docker buildx build .*:images\/service-base$/, answer: baseBuild },
     { when: 'docker buildx build', answer: appBuild },
     { when: 'docker push', answer: push },
@@ -104,6 +113,18 @@ function createSink() {
   };
 }
 
+/** The operator's settings; the Docker login is the one in `scratch`. */
+function settings() {
+  return {
+    DEPLOY_SSH_HOST: FAKE_SSH_HOST,
+    DEPLOY_REGISTRY: REGISTRY,
+    DEPLOY_ROOT: '/srv/apps',
+    DEPLOY_PROXY_NETWORK: 'proxy-net',
+    DOCKER_CONFIG: scratch,
+    GIT_AUTH_TOKEN: SECRET,
+  };
+}
+
 /** Runs the command in `cwd`, over a fake machine, host and registry. */
 async function run(argv: readonly string[], world: World = {}, cwd = app, stdout = createSink()) {
   const { host = createFakeHost() } = world;
@@ -112,20 +133,14 @@ async function run(argv: readonly string[], world: World = {}, cwd = app, stdout
   const exitCode = await main(argv, {
     run: fake.run,
     cwd,
-    env: {
-      DEPLOY_SSH_HOST: FAKE_SSH_HOST,
-      DEPLOY_REGISTRY: REGISTRY,
-      DEPLOY_ROOT: '/srv/apps',
-      DEPLOY_PROXY_NETWORK: 'proxy-net',
-      DOCKER_CONFIG: scratch,
-      GIT_AUTH_TOKEN: SECRET,
-    },
+    env: settings(),
     stdout,
     stderr,
     now: () => new Date('2026-11-16T14:35:52.900Z'),
     wait: host.wait,
     random: () => 0,
     actor: 'casey',
+    ...world.dependencies,
   });
   expect([...fake.unscripted, ...host.unscripted]).toEqual([]);
   return { exitCode, stdout: stdout.read(), stderr: stderr.read(), calls: fake.calls, host };
@@ -333,6 +348,222 @@ describe('a deploy in progress', () => {
   });
 });
 
+describe('a deploy on the host', () => {
+  const REPO = 'https://git.example.com/acme/orders.git';
+  /** Stands in refused values and refused files, and in no output. */
+  const MARKER = 'fake-marker-abcd';
+
+  /** The folder this machine's temporary files go to in a case. */
+  let temporary: string;
+  /** A folder without a `package.json`. */
+  let elsewhere: string;
+  let appsFile: string;
+  const { TMPDIR } = process.env;
+
+  beforeEach(() => {
+    const folder = mkdtempSync(join(scratch, 'on-host-'));
+    [temporary, elsewhere] = [join(folder, 'tmp'), join(folder, 'elsewhere')];
+    mkdirSync(temporary);
+    mkdirSync(elsewhere);
+    appsFile = join(folder, 'apps.json');
+    writeFileSync(appsFile, JSON.stringify({ orders: { repository: REPO } }), { mode: 0o644 });
+    process.env['TMPDIR'] = temporary;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (TMPDIR === undefined) delete process.env['TMPDIR'];
+    else process.env['TMPDIR'] = TMPDIR;
+  });
+
+  const line = (flags = [`--apps-file=${appsFile}`, '--actor=octo']) => ['deploy', 'orders', TAG, ...flags];
+  const words = ({ program, args }: Command) => [program, ...args].join(' ');
+
+  /** Runs the command on a host that is this machine, from a folder without a `package.json`. */
+  async function runOnHost(argv: readonly string[], { script = [], ...world }: World = {}) {
+    return await run(argv, {
+      host: createFakeHost({ onHost: true }),
+      script: [
+        ...script,
+        { when: 'git init' },
+        { when: 'git fetch' },
+        { when: 'docker compose version' },
+        { when: 'getent passwd 1000' },
+        { when: 'cat /etc/docker/daemon.json', answer: { stdout: '{}' } },
+      ],
+      ...world,
+    }, elsewhere);
+  }
+
+  /** Counts the files that are opened and looked at, as the apps file is. */
+  async function watchOpenings() {
+    const handle = await open(elsewhere);
+    await handle.close();
+    return vi.spyOn(Object.getPrototypeOf(handle) as FileHandle, 'stat');
+  }
+
+  it('runs the five steps from a folder without a package.json, and exits 0', async () => {
+    const openings = await watchOpenings();
+    const { exitCode, stdout, stderr, calls, host } = await runOnHost(line());
+
+    expect(headings(stdout).map((text) => text.split(': ')[0])).toEqual([
+      'check done',
+      'build-base done',
+      'build done',
+      'publish done',
+      'switch done',
+      `deploy ${ID}`,
+    ]);
+    expect(stderr).toBe('');
+    expect(exitCode).toBe(0);
+    expect(healthySlots(host.containers())).toEqual(['a']);
+    expect(calls.filter(({ program }) => program === 'ssh' || program === 'sftp')).toEqual([]);
+    // The control of the cases that expect no opening.
+    expect(openings).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes the repo from the apps file and the app from the line, with a package.json in the folder too', async () => {
+    writeFileSync(join(elsewhere, 'package.json'), JSON.stringify({ name: 'billing', repository: `https://git.example.com/${MARKER}/billing.git` }));
+    const { exitCode, stdout, calls } = await runOnHost(line());
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain(`orders at ${TAG}`);
+    const lines = calls.map(words);
+    expect(lines.filter((text) => text.startsWith('git fetch '))).toEqual([`git fetch --depth 1 ${REPO} refs/tags/${TAG}:refs/tags/${TAG}`]);
+    expect(lines.find((text) => text.includes('ls-remote'))).toContain(REPO);
+    expect(lines.join('\n')).not.toContain(MARKER);
+  });
+
+  it('starts with the fetch, and keeps the clone until the last step has ended', async () => {
+    const present: boolean[] = [];
+    let clone = '';
+    const { calls } = await runOnHost(line(), {
+      script: [{
+        when: 'git fetch',
+        answer: ({ cwd = '' }) => {
+          clone = cwd;
+          return {};
+        },
+      }],
+      push: () => {
+        present.push(existsSync(clone));
+        return {};
+      },
+    });
+
+    expect(calls.slice(0, 2).map(words)
+      .map((text) => text.split(' ', 2).join(' '))).toEqual(['git init', 'git fetch']);
+    const shown = calls.filter((command) => words(command).startsWith('git show'));
+    expect(shown.length).toBeGreaterThan(1);
+    expect(new Set(shown.map(({ cwd }) => cwd))).toEqual(new Set([clone]));
+    expect(present).toEqual([true, true]);
+    expect(readdirSync(temporary)).toEqual([]);
+  });
+
+  it.each([
+    ['the one in MainDependencies', 'casey'],
+    ['the login name', undefined],
+  ])('writes --actor into the log ahead of %s', async (_case, actor) => {
+    const { host } = await runOnHost(line(), { dependencies: { actor } });
+    expect(JSON.parse(host.files.get(`deploy-logs/${ID}.json`) ?? 'null')).toMatchObject({ deploy: ID, actor: 'octo' });
+  });
+
+  it('whose fetch is refused fails in check with the reason, and exits 1', async () => {
+    const { exitCode, stdout, stderr, calls } = await runOnHost(line(), { script: [{ when: 'git fetch', answer: { exitCode: 128, stderr: MARKER } }] });
+    expect(headings(stdout)).toEqual([expect.stringMatching(/^check failed: /), `deploy ${ID}: failed`]);
+    expect(stdout).toMatch(/\n {2}gap {6}compose-template: [^\n]*the tag could not be fetched/);
+    expect(`${stdout}${stderr}`).not.toContain(MARKER);
+    expect(calls.map(words).filter((text) => /^docker (?:buildx build|push)/.test(text))).toEqual([]);
+    expect(exitCode).toBe(1);
+    expect(readdirSync(temporary)).toEqual([]);
+  });
+
+  it.each(['DEPLOY_REGISTRY', 'DEPLOY_ROOT', 'DEPLOY_PROXY_NETWORK'])('without %s fails in check, fetches nothing and exits 1', async (name) => {
+    const { exitCode, stdout, stderr, calls } = await runOnHost(line(), { dependencies: { env: { ...settings(), [name]: undefined } } });
+    expect(headings(stdout)).toEqual([
+      'check failed: 1 input value cannot be used, so nothing was checked',
+      `deploy ${ID}: failed`,
+    ]);
+    expect(stdout).toContain(`: ${name} is not set\n`);
+    expect(stderr).toMatch(/^service-deploy: check failed: [^\n]+\n$/);
+    expect(calls).toEqual([]);
+    expect(exitCode).toBe(1);
+  });
+
+  // Root can remove what this seals.
+  it.skipIf(process.getuid?.() === 0).each<[string, World, number]>([
+    ['done', {}, 0],
+    ['failed', { push: FAILED }, 1],
+  ])('that is %s keeps its exit code when the clone cannot be removed, and says so in one line', async (_case, world, expected) => {
+    let sealed = '';
+    const fetch = ({ cwd = '' }: Command) => {
+      sealed = join(cwd, 'sealed');
+      mkdirSync(sealed);
+      writeFileSync(join(sealed, 'file'), '');
+      chmodSync(sealed, 0o500);
+      return {};
+    };
+    try {
+      const { exitCode, stdout, stderr } = await runOnHost(line(), { ...world, script: [{ when: 'git fetch', answer: fetch }] });
+      expect(stderr.split('\n').filter((text) => text.includes('could not be removed'))).toEqual([
+        `service-deploy: the temporary clone could not be removed, so remove it by hand: ${join(sealed, '..')}`,
+      ]);
+      expect(stderr.trimEnd().split('\n')).toHaveLength(1 + expected);
+      expect(stdout).not.toContain('could not be removed');
+      expect(exitCode).toBe(expected);
+    } finally {
+      chmodSync(sealed, 0o700);
+    }
+  });
+
+  describe('that is asked for wrongly', () => {
+    it.each<[string, () => readonly string[], string]>([
+      ['an app ID that fails its rule', () => ['deploy', `../${MARKER}`, ...line().slice(2)], 'the app ID has to be '],
+      ['a tag that fails its rule', () => ['deploy', 'orders', `${TAG};${MARKER}`, ...line().slice(3)], 'the tag has to be '],
+      ['an actor that fails its rule', () => line([`--apps-file=${appsFile}`, `--actor=${MARKER} x`]), '--actor has to be '],
+      ['a relative path', () => line([`--apps-file=${relative(process.cwd(), appsFile)}`, '--actor=octo']), '--apps-file has to be '],
+      ['--apps-file without --actor', () => line([`--apps-file=${appsFile}`]), 'come together'],
+      ['--actor without --apps-file', () => line([`--actor=${MARKER}`]), 'come together'],
+      ['one value', () => ['deploy', ...line().slice(2)], 'takes an app ID and a tag'],
+      ['three values', () => [...line(), MARKER], 'takes an app ID and a tag'],
+      ['no flags', () => ['deploy', MARKER, TAG], 'takes one tag'],
+      ['a repeated flag', () => [...line(), `--actor=${MARKER}`], 'more than once'],
+      ['an empty flag', () => line([`--apps-file=${appsFile}`, '--actor=']), 'needs a value'],
+      ['an unknown flag', () => [...line(), `--token=${MARKER}`], 'takes no flag but'],
+      ['another command', () => ['check', ...line().slice(2)], 'only deploy takes'],
+    ])('with %s exits 2, runs no command, opens no apps file and repeats no value', async (_case, argv, message) => {
+      const openings = await watchOpenings();
+      const { exitCode, stdout, stderr, calls } = await runOnHost(argv());
+      expect(stderr.split('\n')[0]).toContain(message);
+      expect(stderr).toMatch(/\nusage: service-deploy [^\n]+\n/);
+      expect(stderr).not.toContain(MARKER);
+      expect(stderr).not.toContain(temporary);
+      expect(stdout).toBe('');
+      expect(calls).toEqual([]);
+      expect(openings).not.toHaveBeenCalled();
+      expect(exitCode).toBe(2);
+    });
+  });
+
+  it.each<[string, () => void, string]>([
+    ['is missing', () => rmSync(appsFile), 'there is no file where the apps file is looked for'],
+    ['can be written by others', () => chmodSync(appsFile, 0o666), 'the apps file can be written by its group or by others'],
+    ['is not JSON', () => writeFileSync(appsFile, `{ ${MARKER} }`), 'the apps file is not valid JSON'],
+    ['lacks the app', () => writeFileSync(appsFile, JSON.stringify({ [MARKER]: { repository: REPO } })), 'the apps file has no entry for this app'],
+    ['holds a URL that cannot be used', () => writeFileSync(appsFile, JSON.stringify({ orders: { repository: `http://git.example.com/${MARKER}.git` } })), 'the "repository" in the apps file is not an https URL'],
+  ])('whose apps file %s exits 2 and runs no command', async (_case, spoil, message) => {
+    spoil();
+    const { exitCode, stdout, stderr, calls } = await runOnHost(line());
+    expect(stderr.startsWith(`service-deploy: ${message}`)).toBe(true);
+    expect(stderr.trimEnd().split('\n')).toHaveLength(2);
+    expect(stderr).not.toContain(MARKER);
+    expect(stdout).toBe('');
+    expect(calls).toEqual([]);
+    expect(readdirSync(temporary)).toEqual([]);
+    expect(exitCode).toBe(2);
+  });
+});
+
 describe('wrong usage', () => {
   it.each<[string, readonly string[], string]>([
     ['no command', [], 'no command was given'],
@@ -383,6 +614,11 @@ describe('the help', () => {
     expect(stderr).toBe('');
     expect(calls).toEqual([]);
     expect(exitCode).toBe(0);
+  });
+
+  it('shows both forms of deploy', async () => {
+    const { stdout } = await run(['deploy', 'orders', TAG, '--actor=octo', '--help']);
+    expect(stdout).toMatch(/\n {2}deploy <tag> {5}[^\n]+\n {2}deploy <app> <tag> --apps-file=<path> --actor=<name>\n/);
   });
 
   it('names the five steps, and no longer says that none starts a container', async () => {
