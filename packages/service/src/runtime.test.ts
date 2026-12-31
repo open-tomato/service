@@ -332,6 +332,89 @@ describe('createRuntime — a dependency restarted while the runtime is not runn
     expect(log).toEqual(['stop db']);
   });
 
+  it('goes on when the dependency it is starting is restarted', async () => {
+    const log: string[] = [];
+    const gate = deferred();
+    let dbStarts = 0;
+    const db = tracked('db', log, {
+      async onStart() {
+        if (++dbStarts === 1) await gate.promise;
+      },
+    });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db, cache: tracked('cache', log) } });
+    const starting = runtime.ensureStarted();
+
+    await expect(restartDependency(runtime, 'db')).resolves.toMatchObject({ status: 200 });
+    gate.resolve();
+    await starting;
+
+    expect(log).toEqual(['start db', 'stop db', 'start db', 'start cache']);
+    expect(runtime.state).toBe('running');
+    expect(db.status).toBe('running');
+  });
+
+  it('stops one whose restart is still running when the stop comes', async () => {
+    const log: string[] = [];
+    const reopening = deferred();
+    let dbStarts = 0;
+    const db = tracked('db', log, {
+      async onStart() {
+        if (++dbStarts === 1) throw new Error('db is down');
+        await reopening.promise;
+      },
+    });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db } });
+    await expect(runtime.ensureStarted()).rejects.toThrow('db is down');
+    const restarting = restartDependency(runtime, 'db');
+    await vi.waitFor(() => expect(dbStarts).toBe(2));
+    log.length = 0;
+
+    await expect(runtime.stop()).resolves.toEqual({ stopped: ['db'], failed: [], timedOut: [] });
+    reopening.resolve();
+
+    await expect(restarting).resolves.toMatchObject({ status: 500 });
+    expect(log).toEqual(['stop db', 'stop db']);
+    expect(db.status).toBe('stopped');
+  });
+
+  it('closes a restart that a rollback overtook, and starts it again on the next try', async () => {
+    const log: string[] = [];
+    const reopening = deferred();
+    const cacheStart = deferred();
+    let dbStarts = 0;
+    let cacheIsDown = true;
+    const db = tracked('db', log, {
+      async onStart() {
+        if (++dbStarts === 2) await reopening.promise;
+      },
+    });
+    const cache = tracked('cache', log, {
+      async onStart() {
+        await cacheStart.promise;
+        if (cacheIsDown) throw new Error('cache is down');
+      },
+    });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db, cache } });
+    const starting = runtime.ensureStarted();
+    await vi.waitFor(() => expect(log).toContain('start cache'));
+    const restarting = restartDependency(runtime, 'db');
+    await vi.waitFor(() => expect(dbStarts).toBe(2));
+    cacheStart.resolve();
+    await expect(starting).rejects.toThrow('cache is down');
+    log.length = 0;
+
+    reopening.resolve();
+
+    await expect(restarting).resolves.toMatchObject({ status: 500 });
+    expect(log).toEqual(['stop db']);
+    expect(db.status).toBe('stopped');
+
+    cacheIsDown = false;
+    await runtime.ensureStarted();
+    expect(log).toEqual(['stop db', 'start db', 'start cache']);
+    expect(runtime.state).toBe('running');
+  });
+
   it('still starts an entry that read running before any start, as a client does', async () => {
     const start = vi.fn(async () => undefined);
     const inventory: Dependency = { name: 'inventory', status: 'running', start, stop: async () => undefined };
@@ -416,6 +499,94 @@ describe('createRuntime — stop', () => {
 
     expect(log).toEqual(['start db', 'stop db']);
     expect(runtime.state).toBe('stopped');
+  });
+
+  it('refuses a start retried from the rejection of the one it waited for', async () => {
+    const log: string[] = [];
+    const gate = deferred();
+    let isDown = true;
+    const db = tracked('db', log, {
+      async onStart() {
+        await gate.promise;
+        if (isDown) throw new Error('db is down');
+      },
+    });
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db } });
+    const retried = runtime.ensureStarted().catch(() => {
+      isDown = false;
+      return runtime.ensureStarted();
+    });
+    const outcome = expect(retried).rejects.toThrow('createRuntime: "orders" is stopping');
+
+    const stopping = runtime.stop();
+    gate.resolve();
+    await stopping;
+
+    await outcome;
+    expect(log).toEqual(['start db']);
+    expect(runtime.state).toBe('stopped');
+
+    await runtime.ensureStarted();
+    expect(runtime.state).toBe('running');
+  });
+
+  it('lets a call join the start it waits for', async () => {
+    const log: string[] = [];
+    const gate = deferred();
+    const runtime = createRuntime({
+      serviceId: 'orders',
+      logger: silent,
+      dependencies: { db: tracked('db', log, { onStart: () => gate.promise }) },
+    });
+    const starting = runtime.ensureStarted();
+    const stopping = runtime.stop();
+
+    const joined = runtime.ensureStarted();
+    gate.resolve();
+
+    await expect(Promise.all([starting, joined])).resolves.toEqual([undefined, undefined]);
+    await stopping;
+    expect(log).toEqual(['start db', 'stop db']);
+  });
+
+  it('does not refuse a start that follows a stop with nothing to stop', async () => {
+    const runtime = createRuntime({ serviceId: 'orders', logger: silent, dependencies: { db: tracked('db', []) } });
+
+    const stopping = runtime.stop();
+    await runtime.ensureStarted();
+
+    await stopping;
+    expect(runtime.state).toBe('running');
+  });
+
+  it('closes a dependency that a health poll was restarting, once its start settles', async () => {
+    const log: string[] = [];
+    const reopening = deferred();
+    let dbStarts = 0;
+    const db = tracked('db', log, {
+      async onStart() {
+        dbStarts++;
+        if (dbStarts === 2) throw new Error('db is down');
+        if (dbStarts === 3) await reopening.promise;
+      },
+    });
+    const runtime = createRuntime({
+      serviceId: 'orders',
+      logger: silent,
+      dependencies: { db },
+      health: { checkTimeoutMs: 5, checkCacheMs: 0 },
+    });
+    await runtime.ensureStarted();
+    await restartDependency(runtime, 'db');
+    await runtime.checkHealth();
+    expect(db.status).toBe('starting');
+    await runtime.stop();
+    log.length = 0;
+
+    reopening.resolve();
+
+    await vi.waitFor(() => expect(log).toEqual(['stop db']));
+    expect(db.status).toBe('stopped');
   });
 
   it('stops once for concurrent calls', async () => {

@@ -1,5 +1,7 @@
 import type { Dependency, DependencyStatus, TypedDependency } from './types.js';
 
+import { within } from './within.js';
+
 /**
  * Base options for `createDependency`.
  *
@@ -22,6 +24,7 @@ export interface CreateDependencyOpts {
   /**
    * Called during `stop()` to release any resources held by the dependency.
    * The status transitions through `"stopping"` and then `"stopped"` once this settles.
+   * Called once more when an `onStart` that a `stop()` overtook resolves after it.
    */
   onStop?(): Promise<void> | void;
 
@@ -84,6 +87,9 @@ export interface CreateTypedDependencyOpts<T> extends CreateDependencyOpts {
   client: T;
 }
 
+/** Milliseconds a start waits for an `onStop`, which may hang. */
+const CLOSE_WAIT_MS = 10_000;
+
 /**
  * Creates a {@link TypedDependency} wrapping the provided `client` and
  * lifecycle hooks.
@@ -120,11 +126,13 @@ export function createDependency<T>(opts: CreateTypedDependencyOpts<T>): TypedDe
  * ```
  * stopped  ──[start()]───► starting ──[onStart resolves]──► running
  *                                    └─[onStart rejects]──► error
+ * starting ──[stop()]────► stopping ──[onStop settles]───► stopped
  * running  ──[stop()]────► stopping ──[onStop settles]───► stopped
  * running  ──[pause()]───► paused
  * paused   ──[resume()]──► running
  * paused   ──[stop()]────► stopping ──[onStop settles]───► stopped
  * error    ──[stop()]────► stopping ──[onStop settles]───► stopped
+ * stopping ──[start()]───► starting   (calls `onStart` once `onStop` settles, or after 10 seconds)
  * error    ──[start()]───► starting   (restart allowed)
  * ```
  *
@@ -137,6 +145,13 @@ export function createDependency<T>(opts: CreateTypedDependencyOpts<T>): TypedDe
  * | `stopping`     | `stop()`   | no-op (idempotent)   |
  * | non-running    | `pause()`  | throws               |
  * | non-paused     | `resume()` | throws               |
+ *
+ * #### A start and a stop that overlap
+ * The last call wins. When a `stop()` overtook a `start()`, the status stays
+ * `stopped`, one more `onStop` closes what `onStart` still opens, and that
+ * `start()` rejects. When a newer `start()` has come since, that one answers for
+ * the status and nothing is closed. A `start()` waits for an `onStop` that still
+ * runs, for at most 10 seconds.
  *
  * @param opts - Lifecycle hooks and metadata for the dependency.
  * @returns A `Dependency`-conformant object.
@@ -163,6 +178,12 @@ export function createDependency<T = void>(
   opts: CreateDependencyOpts & { client?: T },
 ): Dependency | TypedDependency<T> {
   let _status: DependencyStatus = 'stopped';
+  /** Counts the starts and stops, so that each can tell whether a later one came. */
+  let turn = 0;
+  /** Whether the last call was a start. */
+  let isWanted = false;
+  /** Settles with the last `onStop`, and never rejects; `null` before the first. */
+  let lastClose: Promise<void> | null = null;
 
   /**
    * Validates and applies a state transition.
@@ -189,6 +210,43 @@ export function createDependency<T = void>(
     _status = next;
   }
 
+  function overtakenError(options?: ErrorOptions): Error {
+    return new Error(`[${opts.name}] The dependency was stopped while it was starting`, options);
+  }
+
+  /** Runs `onStop`, as the close that later starts wait for. */
+  function close(): Promise<void> {
+    const closing = (async (): Promise<void> => {
+      try {
+        await opts.onStop?.();
+      } finally {
+        // Only a start that gave up waiting reads `running` here, and this close may have taken its resource down.
+        if (_status === 'running') _status = 'error';
+      }
+    })();
+    lastClose = closing.catch(() => undefined);
+    return closing;
+  }
+
+  /** Closes what an overtaken start opened, unless a later close or a newer start takes that over. */
+  async function closeOvertaken(): Promise<void> {
+    const before = lastClose;
+    if (before) await within(before, CLOSE_WAIT_MS);
+    if (isWanted || lastClose !== before) return;
+    try {
+      await within(close(), CLOSE_WAIT_MS);
+    } catch (cause) {
+      throw overtakenError({ cause });
+    }
+  }
+
+  /** Ends a start that a later call overtook: a newer start answers for the status, and a stop closes. */
+  async function endOvertaken({ hasOpened }: { hasOpened: boolean }): Promise<void> {
+    if (hasOpened && isWanted && _status === 'error') _status = 'running';
+    if (hasOpened && !isWanted) await closeOvertaken();
+    if (!isWanted || _status === 'error') throw overtakenError();
+  }
+
   const dep = {
     get name(): string {
       return opts.name;
@@ -208,13 +266,20 @@ export function createDependency<T = void>(
 
     async start(): Promise<void> {
       transition('starting');
+      const own = ++turn;
+      isWanted = true;
+      if (lastClose) {
+        await within(lastClose, CLOSE_WAIT_MS);
+        if (turn !== own) return endOvertaken({ hasOpened: false });
+      }
       try {
         await opts.onStart?.();
-        _status = 'running';
       } catch (err) {
-        _status = 'error';
+        if (turn === own) _status = 'error';
         throw err;
       }
+      if (turn !== own) return endOvertaken({ hasOpened: true });
+      _status = 'running';
     },
 
     async stop(): Promise<void> {
@@ -223,10 +288,12 @@ export function createDependency<T = void>(
         return;
       }
       _status = 'stopping';
+      const own = ++turn;
+      isWanted = false;
       try {
-        await opts.onStop?.();
+        await close();
       } finally {
-        _status = 'stopped';
+        if (turn === own) _status = 'stopped';
       }
     },
 

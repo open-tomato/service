@@ -6,6 +6,7 @@ import type { Dependency, DependencyStatus } from './types.js';
 import { createHealthCheck, DEFAULT_CHECK_CACHE_MS, DEFAULT_CHECK_TIMEOUT_MS } from './health-check.js';
 import { aggregateHealth } from './health.js';
 import { createConsoleLogger } from './logger.js';
+import { TIMED_OUT, within } from './within.js';
 
 /** Per-dependency stop timeout by default: the Express adapter's drain default. */
 const DEFAULT_STOP_TIMEOUT_MS = 10_000;
@@ -90,8 +91,9 @@ export interface Runtime<D extends DependencyRecord, C extends DependencyRecord>
    * A dependency that a control restart brought up meanwhile counts as started.
    *
    * @throws The failing dependency's error; or an `Error` while stopping,
-   *   when a stop gives up on this start, or while the `start()` an earlier
-   *   stop gave up on has not settled and been closed.
+   *   when a stop waits and no start is in progress to join, when a stop
+   *   gives up on this start, or while the `start()` an earlier stop gave up
+   *   on has not settled and been closed.
    */
   ensureStarted(): Promise<void>;
   /**
@@ -157,26 +159,8 @@ const STARTED_STATES: ReadonlySet<RuntimeState> = new Set(['running', 'stopping'
 
 const STOPPING_STATES: ReadonlySet<RuntimeState> = new Set(['stopping', 'stopped']);
 
-/** The statuses in which a dependency holds what its `start()` opened. */
-const OPEN_STATUSES: ReadonlySet<DependencyStatus> = new Set(['running', 'degraded', 'paused']);
-
-const RETRY_TIMED_OUT = Symbol('start retry timed out');
-
-/**
- * Settles with `work` or, after `timeoutMs`, with {@link RETRY_TIMED_OUT};
- * `work` keeps running either way.
- */
-async function within<T>(work: Promise<T>, timeoutMs: number): Promise<T | typeof RETRY_TIMED_OUT> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<typeof RETRY_TIMED_OUT>((resolve) => {
-    timer = setTimeout(() => resolve(RETRY_TIMED_OUT), timeoutMs);
-  });
-  try {
-    return await Promise.race([work, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
+/** The statuses in which a dependency holds what its `start()` opened, or is opening it. */
+const OPEN_STATUSES: ReadonlySet<DependencyStatus> = new Set(['starting', 'running', 'degraded', 'paused']);
 
 /**
  * Runs `entry.stop()` against a timer, so one hung dependency cannot hold
@@ -368,6 +352,8 @@ export function createRuntime<
   let state: RuntimeState = 'idle';
   let starting: Promise<void> | null = null;
   let stopping: Promise<StopResult> | null = null;
+  /** Whether a stop waits for the start in progress, and so for no other after it. */
+  let isStopWaiting = false;
   let polling: Promise<HealthReport> | null = null;
   let startFailed = false;
   let lastStartRetryAt: number | undefined;
@@ -381,7 +367,7 @@ export function createRuntime<
     return entry.status === 'running' && !runningBeforeStart.has(entry);
   }
 
-  /** Whether `entry` was started outside the runtime and still holds what it opened, paused or not. */
+  /** Whether `entry` was started outside the runtime and still holds or opens its resource, paused or not. */
   function isLeftOpen(entry: Dependency): boolean {
     return OPEN_STATUSES.has(entry.status) && !runningBeforeStart.has(entry) && entry !== unsettled;
   }
@@ -421,7 +407,7 @@ export function createRuntime<
 
   function ensureStarted(): Promise<void> {
     if (state === 'running') return Promise.resolve();
-    if (state === 'stopping') {
+    if (state === 'stopping' || (isStopWaiting && !starting)) {
       return Promise.reject(new Error(`createRuntime: "${options.serviceId}" is stopping`));
     }
     if (unsettled) {
@@ -474,7 +460,7 @@ export function createRuntime<
     if (outcome === true) {
       logger.info({ serviceId: options.serviceId }, 'runtime started by health check');
     } else {
-      logger.debug({ serviceId: options.serviceId, timedOut: outcome === RETRY_TIMED_OUT }, 'runtime start retry by health check failed');
+      logger.debug({ serviceId: options.serviceId, timedOut: outcome === TIMED_OUT }, 'runtime start retry by health check failed');
     }
   }
 
@@ -496,9 +482,12 @@ export function createRuntime<
   }
 
   async function halt(): Promise<StopResult> {
-    const given = starting
-      ? await settleStart(starting)
-      : null;
+    let given: AbandonedStart | null = null;
+    if (starting) {
+      isStopWaiting = true;
+      given = await settleStart(starting);
+      isStopWaiting = false;
+    }
     const isRunning = state === 'running';
     // After a failed start, only `stopped` keeps a later poll from retrying it.
     const isAwaitingRetry = state === 'idle' && startFailed;

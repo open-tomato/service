@@ -61,6 +61,11 @@ A dependency moves through `stopped → starting → running → stopping →
 stopped`, can be `paused` and resumed, and lands in `error` when a hook
 throws.
 
+When a start and a stop overlap, the last call wins. After a `stop()` during a
+start, the dependency ends `stopped`, that `start()` rejects, and what it still
+opens is closed with one more `onStop`. A `start()` during a stop waits for it,
+for at most 10 seconds.
+
 ## A typed HTTP client
 
 `createHttpClient` wraps a client object of your own. Each method call
@@ -163,8 +168,8 @@ console.log(await runtime.stop()); // { stopped: ['inventory', 'cache'], failed:
   dependency gets `stopTimeoutMs` (10 000 by default); one that fails or
   outlasts it is reported, and the rest still stop. It waits as long for a
   start in progress: one that hangs is reported too, and closed if it opens
-  later. After a failed start, it also keeps the ready poll from starting
-  the service again.
+  later. No new start begins while it waits. After a failed start, it also
+  keeps the ready poll from starting the service again.
 - **Names.** Health reports and logs use each dependency's own `name`,
   which must be unique across dependencies and clients; `createRuntime`
   throws a `TypeError` otherwise.
