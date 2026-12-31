@@ -2,7 +2,7 @@
 
 The second phase of the switch: it waits until the containers of the new version are
 healthy, and says which one is at fault when they are not. The version that runs is
-not touched.
+not touched. It works over ssh, and on the host itself when there is no alias.
 
 ## What it does
 
@@ -57,6 +57,10 @@ program printed.
 
 A failed phase leaves the containers as they are, so that their logs can be saved.
 
+When Docker on the host did not answer, the fix of remote mode is to log in with ssh. On
+the host itself it is to run the `docker ps` of this deploy there, as the user that
+deploys.
+
 ## How the times fit
 
 The health check of the base image runs every 15 seconds, after a start period of 30
@@ -105,8 +109,10 @@ the start may have replaced its containers, and the fix says to look.
 
 ## Tests
 
-`src/switch/verify.test.ts` runs over the fake host, whose clock only the given `wait`
-moves. The helper that calls the phase keeps a journal of waits and commands, so a case
-compares the whole order, for example 3 polls, a removal, a start and 3 polls. It also
-checks what holds however the phase ends: each wait is 5 seconds, the old containers run
-at every command and none is named by its ID, no file changed, and no output is quoted.
+`src/switch/verify.test.ts` runs over the fake host in both its modes. Only the given
+`wait` moves its clock. The helper that calls the phase keeps a journal of waits and
+commands, so a case compares the whole order, for example 3 polls, a removal, a start
+and 3 polls. It also checks what holds however the phase ends: each wait is 5 seconds,
+the old containers run at every command and none is named by its ID, no file changed,
+and no output is quoted. On the host itself no result may name ssh, sftp or
+`package.json`.

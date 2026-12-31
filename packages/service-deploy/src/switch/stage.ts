@@ -1,17 +1,16 @@
-import type { Reply } from '../checks/reply.js';
+import type { CommandList, Reply } from '../checks/reply.js';
 import type { RandomSource, Slot } from '../host-file.js';
 import type { DeployInput } from '../input.js';
 import type { Finding } from '../records.js';
-import type { Command, Runner } from '../runner.js';
+import type { Runner } from '../runner.js';
 import type { FolderInput, FolderReading, Hook } from './folder.js';
 
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { ask, gap, ok, unanswered, warning } from '../checks/reply.js';
-import { sftpRemoveNextCommand, sftpUploadCommand, sshFolderCommand } from '../commands.js';
-import { aliasOf } from '../host-commands.js';
+import { ask, askInOrder, gap, ok, unanswered, warning } from '../checks/reply.js';
+import { hostFolderCommand, removeNextCommands, uploadCommands } from '../host-commands.js';
 import { appRepo, fillTemplate, instanceSuffix, otherSlot } from '../host-file.js';
 import { appImage } from '../input.js';
 
@@ -85,23 +84,23 @@ export function startSlot(run: Runner, input: FolderInput, hooks: readonly Hook[
   const name = hooks.includes('start')
     ? 'startHook'
     : 'up';
-  return ask(run, sshFolderCommand(aliasOf(input.sshHost), folderOf(input), name, { timeoutMs: START_TIMEOUT_MS }));
+  return ask(run, hostFolderCommand(input.sshHost, folderOf(input), name, { timeoutMs: START_TIMEOUT_MS }));
 }
 
-/** Uploads `text` as `compose.next.yaml`, or gives `undefined` when this machine could not hold it in a file for sftp. */
+/** Uploads `text` as `compose.next.yaml`, or gives `undefined` when this machine could not hold it in a file first. */
 async function upload(run: Runner, input: FolderInput, text: string): Promise<Reply | undefined> {
   let local: string | undefined;
   try {
-    let command: Command;
+    let commands: CommandList;
     try {
       local = await mkdtemp(join(tmpdir(), 'service-deploy-'));
       const path = join(local, NEXT);
       await writeFile(path, text);
-      command = sftpUploadCommand(aliasOf(input.sshHost), folderOf(input), path, NEXT);
+      commands = uploadCommands(input.sshHost, folderOf(input), path, NEXT);
     } catch {
       return undefined;
     }
-    return await ask(run, command);
+    return await askInOrder(run, commands);
   } finally {
     // The file holds no secret, so one that cannot be removed is no reason to stop a deploy.
     if (local !== undefined) await rm(local, { recursive: true, force: true }).catch(() => undefined);
@@ -111,7 +110,7 @@ async function upload(run: Runner, input: FolderInput, text: string): Promise<Re
 /** Removes `compose.next.yaml` again, and gives the gap of what went wrong before. */
 async function takeBack(run: Runner, input: FolderInput, detail: string, fix: string): Promise<Finding> {
   const folder = folderOf(input);
-  const { exitCode } = await run(sftpRemoveNextCommand(aliasOf(input.sshHost), folder));
+  const { result: { exitCode } } = await askInOrder(run, removeNextCommands(input.sshHost, folder));
   return exitCode === 0
     ? gap(NAME, `${detail}; ${NEXT} was removed again`, fix)
     : gap(
@@ -125,7 +124,7 @@ async function takeBack(run: Runner, input: FolderInput, detail: string, fix: st
 async function afterFailedStart(run: Runner, { input, deploy, folder: { hooks } }: StageOptions, reply: Reply): Promise<Finding> {
   const starter = starterOf(hooks);
   const detail = `${starter} failed: ${whyFailed(reply)}`;
-  const answer = await listContainers(run, aliasOf(input.sshHost), { deploy });
+  const answer = await listContainers(run, input.sshHost, { deploy });
 
   // An answer that cannot be read has a line in it, so there is a container.
   const exists = answer.ok
@@ -155,12 +154,11 @@ async function afterFailedStart(run: Runner, { input, deploy, folder: { hooks } 
 
 async function stageSlot(run: Runner, options: StageOptions, slot: Slot, suffix: string): Promise<Finding> {
   const { input, template, deploy, folder: { slot: running, hooks } } = options;
-  const { appId, tag } = input;
-  const sshHost = aliasOf(input.sshHost);
+  const { appId, sshHost, tag } = input;
   const folder = folderOf(input);
 
   if (hooks.includes('pre-switch')) {
-    const command = sshFolderCommand(sshHost, folder, 'preSwitchHook');
+    const command = hostFolderCommand(sshHost, folder, 'preSwitchHook');
     const result = await run(command, { stream: true });
     if (result.exitCode !== 0) {
       return gap(
@@ -178,8 +176,12 @@ async function stageSlot(run: Runner, options: StageOptions, slot: Slot, suffix:
   if (!uploaded) {
     return gap(
       NAME,
-      `${NEXT} could not be uploaded: this machine could not keep it in a temporary file that sftp can read`,
-      'make sure that the folder for temporary files, which TMPDIR names, can be written to and has a short, plain path',
+      sshHost === undefined
+        ? `${NEXT} could not be uploaded: this machine could not keep it in a temporary file`
+        : `${NEXT} could not be uploaded: this machine could not keep it in a temporary file that sftp can read`,
+      sshHost === undefined
+        ? 'make sure that the folder for temporary files, which TMPDIR names, can be written to'
+        : 'make sure that the folder for temporary files, which TMPDIR names, can be written to and has a short, plain path',
     );
   }
   if (uploaded.result.exitCode !== 0) {
@@ -187,11 +189,13 @@ async function stageSlot(run: Runner, options: StageOptions, slot: Slot, suffix:
       run,
       input,
       `${NEXT} could not be uploaded: ${whyFailed(uploaded)}`,
-      `make sure that "sftp ${sshHost}" logs in without a prompt and can write to ${folder}`,
+      sshHost === undefined
+        ? `make sure that the user that deploys can write to ${folder}, and that its disk has room`
+        : `make sure that "sftp ${sshHost}" logs in without a prompt and can write to ${folder}`,
     );
   }
 
-  const command = sshFolderCommand(sshHost, folder, 'pull');
+  const command = hostFolderCommand(sshHost, folder, 'pull');
   const result = await run(command, { stream: true });
   if (result.exitCode !== 0) {
     return takeBack(

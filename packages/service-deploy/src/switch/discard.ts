@@ -1,5 +1,6 @@
+import type { CommandList } from '../checks/reply.js';
 import type { Finding } from '../records.js';
-import type { Command, Runner } from '../runner.js';
+import type { Runner } from '../runner.js';
 import type { DockerAnswer, ListedContainer } from './containers.js';
 import type { FolderInput } from './folder.js';
 
@@ -7,9 +8,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { ask, gap, ok, unanswered, warning } from '../checks/reply.js';
-import { sftpRemoveNextCommand, sftpUploadLogCommand } from '../commands.js';
-import { aliasOf } from '../host-commands.js';
+import { askInOrder, gap, ok, unanswered, warning } from '../checks/reply.js';
+import { removeNextCommands, uploadLogCommands } from '../host-commands.js';
 
 import { listContainers, readContainerLog, removeContainers } from './containers.js';
 
@@ -52,32 +52,38 @@ function instancesOf(containers: readonly ListedContainer[]): readonly string[] 
   return [...new Set(containers.map(({ instance }) => instance))];
 }
 
-/** Uploads `text` as the log of `instance`. It is on this machine only while sftp reads it. */
+/** Uploads `text` as the log of `instance`. The temporary copy is on this machine only while the host takes it. */
 async function upload(run: Runner, { input, deploy }: DiscardOptions, instance: string, text: string): Promise<readonly Problem[]> {
-  const sshHost = aliasOf(input.sshHost);
+  const { sshHost } = input;
   const folder = folderOf(input);
   const detail = `the log of ${instance} could not be saved`;
   const problems: Problem[] = [];
   let local: string | undefined;
   try {
-    let command: Command | undefined;
+    let commands: CommandList | undefined;
     try {
       local = await mkdtemp(join(tmpdir(), 'service-deploy-'));
       const path = join(local, 'container.log');
       await writeFile(path, text, { mode: 0o600, flag: 'wx' });
-      command = sftpUploadLogCommand(sshHost, folder, path, `${deploy}-${instance}.log`);
+      commands = uploadLogCommands(sshHost, folder, path, `${deploy}-${instance}.log`);
     } catch {
       problems.push({
-        detail: `${detail}: this machine could not keep it in a temporary file that sftp can read`,
-        fix: 'make sure that the folder for temporary files, which TMPDIR names, can be written to and has a short, plain path',
+        detail: sshHost === undefined
+          ? `${detail}: this machine could not keep it in a temporary file`
+          : `${detail}: this machine could not keep it in a temporary file that sftp can read`,
+        fix: sshHost === undefined
+          ? 'make sure that the folder for temporary files, which TMPDIR names, can be written to'
+          : 'make sure that the folder for temporary files, which TMPDIR names, can be written to and has a short, plain path',
       });
     }
-    if (command) {
-      const reply = await ask(run, command);
+    if (commands) {
+      const reply = await askInOrder(run, commands);
       if (reply.result.exitCode !== 0) {
         problems.push({
           detail: `${detail}: ${unanswered(reply) ?? 'the upload was refused'}`,
-          fix: `make sure that "sftp ${sshHost}" logs in without a prompt and can write to ${folder}/deploy-logs`,
+          fix: sshHost === undefined
+            ? `make sure that the user that deploys can make ${folder}/deploy-logs and write to it, and that its disk has room`
+            : `make sure that "sftp ${sshHost}" logs in without a prompt and can write to ${folder}/deploy-logs`,
         });
       }
     }
@@ -101,7 +107,7 @@ async function saveLog(run: Runner, options: DiscardOptions, instance: string, c
   const logs: string[] = [];
   try {
     for (const { id } of containers) {
-      const answer = await readContainerLog(run, aliasOf(options.input.sshHost), id);
+      const answer = await readContainerLog(run, options.input.sshHost, id);
       if (answer.ok) logs.push(answer.value);
       else {
         problems.push({
@@ -124,8 +130,11 @@ async function saveLog(run: Runner, options: DiscardOptions, instance: string, c
 /** What the containers are when the host does not list them. */
 function unlisted({ kind, reason }: Extract<DockerAnswer<never>, { readonly ok: false }>, { input, deploy }: DiscardOptions): Problem {
   const file = `${folderOf(input)}/${NEXT}`;
+  const repair = input.sshHost === undefined
+    ? 'run "docker ps" on the host, as the user that deploys, and repair what keeps it from answering'
+    : `run "ssh ${input.sshHost}" on this machine and repair what it reports`;
   const first = kind === 'unreachable'
-    ? `run "ssh ${input.sshHost}" on this machine and repair what it reports; then remove`
+    ? `${repair}; then remove`
     : 'remove';
   return {
     detail: `the containers of this deploy could not be listed: ${reason}; none was removed, and they and ${NEXT} are left on the host`,
@@ -137,7 +146,7 @@ function unlisted({ kind, reason }: Extract<DockerAnswer<never>, { readonly ok: 
 async function leftBehind(run: Runner, { input, deploy }: DiscardOptions, wanted: readonly ListedContainer[], reason: string): Promise<Problem> {
   const detail = `the containers of this deploy could not be removed: ${reason}`;
   const file = `${folderOf(input)}/${NEXT}`;
-  const answer = await listContainers(run, aliasOf(input.sshHost), { deploy });
+  const answer = await listContainers(run, input.sshHost, { deploy });
   if (answer.ok && answer.value.length === 0) {
     return {
       detail: `${detail}; they are gone all the same, and only ${NEXT} is left on the host`,
@@ -162,7 +171,7 @@ function gapOf(problems: readonly Problem[]): Finding {
 
 async function clear(run: Runner, options: DiscardOptions): Promise<Finding> {
   const { input, deploy } = options;
-  const sshHost = aliasOf(input.sshHost);
+  const { sshHost } = input;
   const folder = folderOf(input);
 
   const listed = await listContainers(run, sshHost, { deploy });
@@ -180,7 +189,7 @@ async function clear(run: Runner, options: DiscardOptions): Promise<Finding> {
   const removed = await removeContainers(run, sshHost, containers.map(({ id }) => id));
   if (!removed.ok) return gapOf([await leftBehind(run, options, containers, removed.reason), ...lost]);
 
-  const reply = await ask(run, sftpRemoveNextCommand(sshHost, folder));
+  const reply = await askInOrder(run, removeNextCommands(sshHost, folder));
   if (reply.result.exitCode !== 0) {
     const reason = unanswered(reply) ?? 'the removal was refused';
     return gapOf([
