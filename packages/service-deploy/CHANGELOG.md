@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 — 2027-01-01, Deploy on the host from an apps file
+<!-- rafa:fragments rafa-171-spec-deploy-app-tag-service-deploy -->
+
+- service-deploy: `service-deploy deploy <app> <tag> --apps-file=<path> --actor=<name>` runs a deploy on the deploy host itself, reading the app's repo from the host's apps file without ssh, and records the actor in the deploy's log (#171)
+
 ## 1.1.1 — 2026-12-30, The template check asks for the instance label, and verify gives each container its own fresh start
 <!-- rafa:fragments fix-151-deploy-switch-followups -->
 
