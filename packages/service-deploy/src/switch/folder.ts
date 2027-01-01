@@ -1,13 +1,15 @@
 import type { Listing } from '../checks/app-folder.js';
+import type { HostAlias } from '../host-commands.js';
 import type { Slot } from '../host-file.js';
 import type { DeployInput } from '../input.js';
 import type { Finding } from '../records.js';
 import type { Runner } from '../runner.js';
 import type { ContainerState, DockerAnswer, ListedContainer } from './containers.js';
 
-import { checkAppFolder, checkHostFiles, parseListing } from '../checks/app-folder.js';
-import { ask, gap, ok, unanswered, unreachable } from '../checks/reply.js';
-import { QUICK_TIMEOUT_MS, sftpListCommand, sftpListHooksCommand, sshFolderCommand } from '../commands.js';
+import { checkAppFolder, checkHostFiles, readListing } from '../checks/app-folder.js';
+import { ask, askInOrder, gap, ok, unanswered, unreachable } from '../checks/reply.js';
+import { QUICK_TIMEOUT_MS } from '../commands.js';
+import { hostFolderCommand, listFolderCommands, listHooksCommands, typedOnHost } from '../host-commands.js';
 import { otherSlot, readHeader } from '../host-file.js';
 
 import { listContainers } from './containers.js';
@@ -45,7 +47,7 @@ interface Reading<Value> {
 /** Where the app is on the host. */
 interface Place {
   readonly appId: string;
-  readonly sshHost: string;
+  readonly sshHost: HostAlias;
   readonly folder: string;
 }
 
@@ -55,6 +57,13 @@ const NEXT = 'compose.next.yaml';
 
 /** The states in which Docker holds a container's process, or is about to start it again. */
 const RUNNING: ReadonlySet<ContainerState> = new Set(['running', 'restarting', 'paused']);
+
+/** How a fix goes on once a repair is made. There is no check to run on the host itself: a deploy opens with one. */
+function checkAgain({ sshHost }: Place): string {
+  return sshHost === undefined
+    ? 'start the deploy again'
+    : 'check again';
+}
 
 const NO_OTHER_DEPLOY = 'make sure no deploy of this app is running';
 
@@ -79,12 +88,12 @@ async function readHooks(run: Runner, { sshHost, folder }: Place, listing: Listi
   if (!listing?.has('hooks')) return {};
 
   const name = 'hooks';
-  const reply = await ask(run, sftpListHooksCommand(sshHost, folder));
+  const reply = await askInOrder(run, listHooksCommands(sshHost, folder));
   const reason = unanswered(reply);
-  if (reason) return { gap: unreachable(name, 'the hooks in the app\'s folder', reason, sshHost) };
+  if (reason) return { gap: unreachable(name, 'the hooks in the app\'s folder', reason, sshHost, `ls -lan ${folder}/hooks/`) };
 
   const { exitCode, stdout } = reply.result;
-  const entries = parseListing(stdout, `${folder}/hooks`);
+  const entries = readListing(sshHost, stdout, `${folder}/hooks`);
   // A folder always lists itself, so no entry means that it is none.
   return exitCode === 0 && entries.has('.')
     ? { value: HOOKS.filter((hook) => entries.has(hook)) }
@@ -101,9 +110,9 @@ async function readSlot(run: Runner, { appId, sshHost, folder }: Place, listing:
   if (!listing?.has(COMPOSE)) return {};
 
   const name = 'compose-file';
-  const reply = await ask(run, sshFolderCommand(sshHost, folder, 'composeFile', { timeoutMs: QUICK_TIMEOUT_MS }));
+  const reply = await ask(run, hostFolderCommand(sshHost, folder, 'composeFile', { timeoutMs: QUICK_TIMEOUT_MS }));
   const reason = unanswered(reply);
-  if (reason) return { gap: unreachable(name, `${COMPOSE} in the app's folder`, reason, sshHost) };
+  if (reason) return { gap: unreachable(name, `${COMPOSE} in the app's folder`, reason, sshHost, `cat ${folder}/${COMPOSE}`) };
   if (reply.result.exitCode !== 0) {
     return {
       gap: gap(
@@ -124,12 +133,12 @@ async function readSlot(run: Runner, { appId, sshHost, folder }: Place, listing:
 
 function containersUnread({ appId, sshHost }: Place, { kind, reason }: Extract<DockerAnswer<never>, { ok: false }>): Finding {
   const name = 'containers';
-  if (kind === 'unreachable') return unreachable(name, 'the app\'s containers', reason, sshHost);
+  if (kind === 'unreachable') return unreachable(name, 'the app\'s containers', reason, sshHost, 'docker ps');
   return gap(
     name,
     `the app's containers could not be read: ${reason}`,
     kind === 'failed'
-      ? `let the login use Docker on the host, until "ssh ${sshHost} docker ps" prints a list`
+      ? `let the login use Docker on the host, until "${typedOnHost(sshHost, 'docker ps')}" prints a list`
       : `remove each container that no deploy started, or start it without the label open-tomato.app; ${howToList(appId)}`,
   );
 }
@@ -137,7 +146,8 @@ function containersUnread({ appId, sshHost }: Place, { kind, reason }: Extract<D
 const UNFINISHED = 'unfinished-deploy';
 
 /** The gap of a `compose.next.yaml` that is still there. */
-function unfinished({ appId, folder }: Place, listing: Listing, slot: Slot | undefined, containers: readonly ListedContainer[]): Finding {
+function unfinished(place: Place, listing: Listing, slot: Slot | undefined, containers: readonly ListedContainer[]): Finding {
+  const { appId, folder } = place;
   const name = UNFINISHED;
   const left = `${NEXT} is left in the app's folder`;
   const removeFile = `remove ${folder}/${NEXT} on the host`;
@@ -156,14 +166,14 @@ function unfinished({ appId, folder }: Place, listing: Listing, slot: Slot | und
     return gap(
       name,
       `${left}: a deploy did not finish`,
-      `repair ${COMPOSE} first, since its header says which slot serves; then check again, which names what the deploy left`,
+      `repair ${COMPOSE} first, since its header says which slot serves; then ${checkAgain(place)}, which names what the deploy left`,
     );
   }
   if (listing.has(PREVIOUS)) {
     return gap(
       name,
       `${COMPOSE} is missing beside ${PREVIOUS} and ${NEXT}: a deploy ended halfway through renaming them`,
-      `${NO_OTHER_DEPLOY}, then first rename ${folder}/${PREVIOUS} to ${COMPOSE} on the host; then check again, which names what else the deploy left`,
+      `${NO_OTHER_DEPLOY}, then first rename ${folder}/${PREVIOUS} to ${COMPOSE} on the host; then ${checkAgain(place)}, which names what else the deploy left`,
     );
   }
 
@@ -172,7 +182,7 @@ function unfinished({ appId, folder }: Place, listing: Listing, slot: Slot | und
     ? gap(
       name,
       `${left} with no ${COMPOSE}, and there are containers of the project ${projects}: a first deploy did not finish`,
-      `${NO_OTHER_DEPLOY}; if one of them serves the app, first put the file that started it in place as ${COMPOSE}, then check again; if none does, remove them and after them ${removeFile}; ${howToList(appId)}`,
+      `${NO_OTHER_DEPLOY}; if one of them serves the app, first put the file that started it in place as ${COMPOSE}, then ${checkAgain(place)}; if none does, remove them and after them ${removeFile}; ${howToList(appId)}`,
     )
     : gap(name, `${left} with no ${COMPOSE}: a first deploy did not finish`, `${NO_OTHER_DEPLOY}, then ${removeFile}`);
 }
@@ -212,7 +222,7 @@ export async function readFolder(run: Runner, input: FolderInput): Promise<Folde
   const place: Place = { appId, sshHost, folder: `${root}/${appId}` };
 
   const [reply, answer] = await Promise.all([
-    ask(run, sftpListCommand(sshHost, place.folder)),
+    askInOrder(run, listFolderCommands(sshHost, place.folder)),
     listContainers(run, sshHost, { app: appId }),
   ]);
   const { finding, listing } = checkAppFolder(reply, sshHost, place.folder);

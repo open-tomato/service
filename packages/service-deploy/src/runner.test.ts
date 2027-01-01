@@ -1,10 +1,10 @@
 import type { Command } from './runner.js';
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createRunner } from './runner.js';
 
@@ -157,6 +157,102 @@ describe('a command that does not end by itself', () => {
     process.kill(Number(result.stdout), 'SIGKILL');
     expect(took).toBeLessThan(10_000);
   }, 25_000);
+});
+
+describe('the working folder', () => {
+  const PRINT_CWD = 'process.stdout.write(process.cwd())';
+  let folder: string;
+
+  beforeEach(() => {
+    folder = realpathSync(mkdtempSync(join(tmpdir(), 'service-deploy fake-folder-')));
+  });
+
+  afterEach(() => {
+    rmSync(folder, { recursive: true });
+  });
+
+  /** Writes `hooks/start` in the scratch folder, a program that prints where it runs. */
+  function writeHook(): void {
+    mkdirSync(join(folder, 'hooks'));
+    writeFileSync(join(folder, 'hooks', 'start'), `#!${process.execPath}\n${PRINT_CWD}\n`, { mode: 0o755 });
+  }
+
+  it('is where the program runs', async () => {
+    const result = await createRunner()(node(PRINT_CWD, [], { cwd: folder }));
+
+    expect(result).toEqual({ exitCode: 0, stdout: folder, stderr: '' });
+  });
+
+  it('is this process\'s own without one', async () => {
+    const result = await createRunner()(node(PRINT_CWD));
+
+    expect(result).toEqual({ exitCode: 0, stdout: process.cwd(), stderr: '' });
+  });
+
+  it('is where a relative program is found from', async () => {
+    writeHook();
+    const hook: Command = { program: './hooks/start', args: [] };
+
+    const inside = await createRunner()({ ...hook, cwd: folder });
+    const outside = await createRunner()(hook);
+
+    expect(inside).toEqual({ exitCode: 0, stdout: folder, stderr: '' });
+    expect(outside.exitCode).toBe(127);
+  });
+
+  it.each(['no-such-program-here', './hooks/start'])('keeps 127 for the missing program %s', async (program) => {
+    const result = await createRunner()({ program, args: [], cwd: folder });
+
+    expect(result).toEqual({ exitCode: 127, stdout: '', stderr: `${program}: could not be started (ENOENT)\n` });
+  });
+
+  it('keeps 126 for a program in it that cannot run', async () => {
+    writeHook();
+    chmodSync(join(folder, 'hooks', 'start'), 0o644);
+
+    const result = await createRunner()({ program: './hooks/start', args: [], cwd: folder });
+
+    expect(result).toEqual({ exitCode: 126, stdout: '', stderr: './hooks/start: could not be started (EACCES)\n' });
+  });
+
+  it.each([
+    ['is missing', 'ENOENT', () => join(folder, 'missing')],
+    ['is empty text', 'ENOENT', () => ''],
+    ['is a file', 'ENOTDIR', () => {
+      writeFileSync(join(folder, 'file'), '', { mode: 0o755 });
+      return join(folder, 'file');
+    }],
+    ['holds a byte the system refuses', 'ERR_INVALID_ARG_VALUE', () => `${folder}\0`],
+  ])('answers one that %s with 1, without naming it', async (_what, code, prepare) => {
+    const result = await createRunner()(node(PRINT_CWD, [], { cwd: prepare() }));
+
+    expect(result).toEqual({
+      exitCode: 1,
+      stdout: '',
+      stderr: `${process.execPath}: the working folder could not be used (${code})\n`,
+    });
+  });
+
+  // Root may enter every folder, so there is nothing to refuse it.
+  it.skipIf(process.getuid?.() === 0)('answers one that cannot be entered with 1, without naming it', async () => {
+    const closed = join(folder, 'closed');
+    mkdirSync(closed, { mode: 0o600 });
+
+    const result = await createRunner()(node(PRINT_CWD, [], { cwd: closed }));
+
+    expect(result).toEqual({
+      exitCode: 1,
+      stdout: '',
+      stderr: `${process.execPath}: the working folder could not be used (EACCES)\n`,
+    });
+  });
+
+  it('is what the result blames when the program is missing too', async () => {
+    const result = await createRunner()({ program: 'no-such-program-here', args: [], cwd: join(folder, 'missing') });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toBe('no-such-program-here: the working folder could not be used (ENOENT)\n');
+  });
 });
 
 describe('the terminal', () => {

@@ -8,6 +8,10 @@ the app's parsed `package.json` and the operator's environment. The input is
 checked as strictly as in `check`, before any command, so the step can be run
 alone.
 
+The host's Docker is reached over ssh. When `source` has `onHost`, this machine is the
+host: the build has the same arguments and goes to this machine's own Docker, whatever
+`DOCKER_HOST`, `DOCKER_CONTEXT` and `BUILDX_BUILDER` say. The tag's clone is not used.
+
 ## The record
 
 | Status | When | `images` |
@@ -21,7 +25,7 @@ The one finding is `app-build`, or the input's problems.
 ## What is built
 
 The host's Docker fetches `<repository>.git#refs/tags/<tag>` itself and builds
-the `Dockerfile` at the root of the repo. Nothing is sent from this machine, so
+the `Dockerfile` at the root of the repo. No local folder is sent to it, so
 a local change that was not committed and pushed under the tag is not in the
 image.
 
@@ -73,10 +77,14 @@ BuildKit gives git. Nothing else is removed:
 A lost ssh connection and a missing Docker are named. Any other failure is only
 called a failed build, and the quote says the rest.
 
+On the host itself there is no ssh connection to lose, so an exit status of 255 in the output is
+a failed build, and no fix names ssh. After an unexpected error the fix there is to start
+the deploy again, since the step has no command of its own.
+
 ## Tests
 
-`src/steps/build.test.ts` compares the build command whole, with and without a
-token, removed variables included. A fake token is put in the output in each
-form and across the cut, and no argument or record may hold it. Each input
-value is made unusable in turn, with no command recorded. No test runs a real
-build.
+`src/steps/build.test.ts` runs in both modes. It compares the build command
+whole, with and without a token, removed variables included. A fake token is put
+in the output in each form and across the cut, and no argument or record may
+hold it. Each input value is made unusable in turn, with no command recorded. No
+test runs a real build.

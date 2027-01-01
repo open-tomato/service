@@ -1,6 +1,7 @@
 import type { ChildProcess } from 'node:child_process';
 
 import { spawn } from 'node:child_process';
+import { accessSync, constants as fsConstants, statSync } from 'node:fs';
 import { constants } from 'node:os';
 
 /** One external program to run. Its arguments reach it as given: no shell reads them. */
@@ -8,6 +9,11 @@ export interface Command {
   /** The program, looked up on `PATH` unless it is a path. */
   readonly program: string;
   readonly args: readonly string[];
+  /**
+   * The folder the program runs in, which a relative `program` is found from.
+   * Without it that is this process's own.
+   */
+  readonly cwd?: string;
   /** Written to the program's stdin, which is then closed. Without it stdin is empty. */
   readonly stdin?: string;
   /** Added to this process's environment; a variable set to `undefined` is removed from it. */
@@ -21,7 +27,8 @@ export interface CommandResult {
   /**
    * The program's own exit code, or the one a shell gives: 124 after a timeout,
    * 126 for a program that cannot be started, 127 for a missing one, and 128
-   * and the signal's number after a signal.
+   * and the signal's number after a signal. It is 1 when the working folder
+   * could not be used, so the program never ran.
    */
   readonly exitCode: number;
   /** The end of what the program wrote to stdout. */
@@ -107,9 +114,25 @@ function withReason(stderr: string, { program }: Command, reason: string): strin
   return `${stderr}${gap}${program}: ${reason}\n`;
 }
 
-/** The result of a command that never ran. Reads the error's code only, since its message can hold an argument. */
+/** The code of a system error. Its message is left out, since that can hold an argument or a path. */
+function errorCode(error: unknown): string {
+  return (error as NodeJS.ErrnoException).code ?? 'unknown error';
+}
+
+/** Why no program can run in `folder`, as an error code, or `undefined` when one can. */
+function folderProblem(folder: string): string | undefined {
+  try {
+    if (!statSync(folder).isDirectory()) return 'ENOTDIR';
+    accessSync(folder, fsConstants.X_OK);
+    return undefined;
+  } catch (error) {
+    return errorCode(error);
+  }
+}
+
+/** The result of a command that never ran because its program did not start. */
 function notStarted(command: Command, error: unknown): CommandResult {
-  const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
+  const code = errorCode(error);
   return {
     exitCode: code === 'ENOENT'
       ? 127
@@ -119,8 +142,9 @@ function notStarted(command: Command, error: unknown): CommandResult {
   };
 }
 
-function start({ program, args, stdin, env }: Command): ChildProcess {
+function start({ program, args, cwd, stdin, env }: Command): ChildProcess {
   return spawn(program, [...args], {
+    cwd,
     env: { ...process.env, ...env },
     shell: false,
     windowsHide: true,
@@ -138,8 +162,9 @@ function start({ program, args, stdin, env }: Command): ChildProcess {
  * Makes a {@link Runner} that starts real programs, with no shell.
  *
  * @param options - Where streamed output goes and how much of it a result keeps.
- * @returns The runner. A missing program, a signal and a timeout are results with
- * an exit code other than 0, like a program's own failure.
+ * @returns The runner. A missing program, a working folder that cannot be used, a
+ * signal and a timeout are results with an exit code other than 0, like a program's
+ * own failure.
  *
  * @example
  * ```ts
@@ -151,6 +176,16 @@ export function createRunner(options: CreateRunnerOptions = {}): Runner {
   const { stdout = process.stdout, stderr = process.stderr, tailBytes = TAIL_BYTES } = options;
 
   return (command, { stream = false } = {}) => new Promise((resolve) => {
+    // Asked first: a failed start gives the same code for a missing folder as for a missing program.
+    const problem = command.cwd === undefined
+      ? undefined
+      : folderProblem(command.cwd);
+    if (problem !== undefined) {
+      const reason = `the working folder could not be used (${problem})`;
+      resolve({ exitCode: 1, stdout: '', stderr: withReason('', command, reason) });
+      return;
+    }
+
     let child: ChildProcess;
     try {
       child = start(command);

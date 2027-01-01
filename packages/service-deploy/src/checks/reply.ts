@@ -1,3 +1,4 @@
+import type { HostAlias } from '../host-commands.js';
 import type { Finding } from '../records.js';
 import type { Command, CommandResult, Runner } from '../runner.js';
 
@@ -7,12 +8,22 @@ export interface Reply {
   readonly result: CommandResult;
 }
 
+/** Commands that make one step of work together, in the order they run. */
+export type CommandList = readonly [Command, ...Command[]];
+
 const NOT_STARTED = /: could not be started \([^)]*\)\n$/;
 const STOPPED = /: stopped by \w+\n$/;
 const TIMED_OUT = 124;
 const SSH_FAILED = 255;
 /** How Docker's client reports that the `ssh` it opened has failed. */
 const DOCKER_SSH_FAILED = /exited with exit status 255/;
+
+/** Whether a command reaches the host over ssh, so that its failure can be one of the connection. */
+function usesSsh({ program, env }: Command): boolean {
+  return program === 'ssh'
+    || program === 'sftp'
+    || (program === 'docker' && env?.['DOCKER_HOST']?.startsWith('ssh://') === true);
+}
 
 /** A finding that is as it should be. */
 export function ok(name: string, detail: string): Finding {
@@ -35,6 +46,24 @@ export async function ask(run: Runner, command: Command): Promise<Reply> {
 }
 
 /**
+ * Runs commands one after the other, and stops at the first that does not end
+ * with 0.
+ *
+ * @param run - Runs each command.
+ * @param commands - The commands, at least one.
+ * @returns The last command that ran, beside its result: the one that failed, or
+ * the last of the list.
+ */
+export async function askInOrder(run: Runner, [first, ...rest]: CommandList): Promise<Reply> {
+  let reply = await ask(run, first);
+  for (const command of rest) {
+    if (reply.result.exitCode !== 0) break;
+    reply = await ask(run, command);
+  }
+  return reply;
+}
+
+/**
  * Why a command did not end by itself, or `undefined` when it did and its exit
  * code is an answer. Quotes no output.
  *
@@ -52,12 +81,14 @@ export function cutShort({ command, result: { exitCode, stderr } }: Reply, asked
 
 /**
  * Why a command got no answer from the host, or `undefined` when the host was
- * reached and a failure is its answer. Quotes no output: it can name the host.
+ * reached and a failure is its answer. Only a command that goes over ssh can fail
+ * to reach it. Quotes no output: it can name the host.
  */
 export function unanswered(reply: Reply): string | undefined {
   const { exitCode, stderr } = reply.result;
   if (exitCode === 0) return undefined;
-  return cutShort(reply, 'the host') ?? (exitCode === SSH_FAILED || DOCKER_SSH_FAILED.test(stderr)
+  const lost = usesSsh(reply.command) && (exitCode === SSH_FAILED || DOCKER_SSH_FAILED.test(stderr));
+  return cutShort(reply, 'the host') ?? (lost
     ? 'the ssh connection to the host failed'
     : undefined);
 }
@@ -68,12 +99,18 @@ export function unanswered(reply: Reply): string | undefined {
  * @param name - The finding's name.
  * @param unchecked - What could not be checked.
  * @param reason - Why, from {@link unanswered}.
- * @param sshHost - The host's ssh alias.
+ * @param sshHost - The host's ssh alias, or `undefined` on the host.
+ * @param command - What the reader runs to see the trouble when there is no
+ * alias, as a shell reads it. With an alias it is not named: logging in is.
  */
-export function unreachable(name: string, unchecked: string, reason: string, sshHost: string): Finding {
+export function unreachable(name: string, unchecked: string, reason: string, sshHost: string): Finding;
+export function unreachable(name: string, unchecked: string, reason: string, sshHost: HostAlias, command: string): Finding;
+export function unreachable(name: string, unchecked: string, reason: string, sshHost: HostAlias, command = ''): Finding {
   return gap(
     name,
     `${unchecked} could not be checked: ${reason}`,
-    `run "ssh ${sshHost}" on this machine and repair what it reports: it has to log in without a prompt`,
+    sshHost === undefined
+      ? `run "${command}" on the host, as the user that deploys, and repair what keeps it from answering`
+      : `run "ssh ${sshHost}" on this machine and repair what it reports: it has to log in without a prompt`,
   );
 }

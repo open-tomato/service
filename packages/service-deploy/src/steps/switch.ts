@@ -1,6 +1,6 @@
 import type { StepContext } from './context.js';
 import type { Slot } from '../host-file.js';
-import type { DeployInput, InputSource } from '../input.js';
+import type { DeployInput, InputSource, TagClone } from '../input.js';
 import type { Finding, StepRecord } from '../records.js';
 import type { Runner } from '../runner.js';
 import type { FolderReading } from '../switch/folder.js';
@@ -90,8 +90,8 @@ async function runPhases(run: Runner, { input, context, folder, template }: Work
 }
 
 /** Reads the folder and the template, and gives the refusal when one of them has a gap. */
-async function prepare(run: Runner, input: DeployInput, context: StepContext): Promise<Work | StepRecord> {
-  const [folder, { finding, text }] = await Promise.all([readFolder(run, input), readTemplate(run, input)]);
+async function prepare(run: Runner, input: DeployInput, clone: TagClone | undefined, context: StepContext): Promise<Work | StepRecord> {
+  const [folder, { finding, text }] = await Promise.all([readFolder(run, input), readTemplate(run, input, clone)]);
   if (folder.gaps.length === 0 && text !== undefined) return { input, context, folder, template: text };
 
   const gaps = [...folder.gaps, ...(text === undefined
@@ -101,21 +101,25 @@ async function prepare(run: Runner, input: DeployInput, context: StepContext): P
 }
 
 /** Notes an unexpected error. It is not quoted: its message can hold an argument or an output. */
-function unexpected({ appId, tag }: DeployInput, { others }: Progress): Outcome {
+function unexpected({ appId, sshHost, tag }: DeployInput, { others }: Progress): Outcome {
   const reason = 'the step ended in an unexpected error';
+  // There is no check to run on the host itself: a deploy opens with one.
+  const look = sshHost === undefined
+    ? 'start the deploy again, which first names what a deploy left on the host'
+    : `run "service-deploy check ${tag}", which names what a deploy left on the host`;
   others.push(gap(
     'switch',
     reason,
-    `run "service-deploy check ${tag}", which names what a deploy left on the host, and report it at https://github.com/open-tomato/service/issues when it stays`,
+    `${look}, and report it at https://github.com/open-tomato/service/issues when it stays`,
   ));
   return failed(`${appId} could not be switched to ${tag}: ${reason}`);
 }
 
-async function switchChecked(run: Runner, input: DeployInput, context: StepContext): Promise<StepRecord> {
+async function switchChecked(run: Runner, input: DeployInput, clone: TagClone | undefined, context: StepContext): Promise<StepRecord> {
   const progress: Progress = { begun: false, slot: null, instances: [], phases: [], others: [] };
   let outcome: Outcome;
   try {
-    const work = await prepare(run, input, context);
+    const work = await prepare(run, input, clone, context);
     if ('step' in work) return work;
     outcome = await runPhases(run, work, progress);
   } catch {
@@ -150,10 +154,10 @@ async function switchChecked(run: Runner, input: DeployInput, context: StepConte
  * healthy, makes its file the app's `compose.yaml` and only then stops the old
  * one. A new version that does not get healthy is removed, and its logs are kept.
  *
- * @param run - Runs the commands, in the app's folder. The output of
- * `hooks/pre-switch` and of the pull is streamed.
- * @param source - The tag, the app's parsed `package.json` and the operator's
- * environment.
+ * @param run - Runs the commands, in the app's folder unless this machine is the
+ * host. The output of `hooks/pre-switch` and of the pull is streamed.
+ * @param source - The tag, the app's parsed `package.json`, the operator's
+ * environment, and on the host the clone the template is read from.
  * @param context - The deploy's ID, who deploys and how to wait.
  * @returns The step's record, with one finding for each phase that ran. It is
  * `failed` when an input value or the ID cannot be used, and then no command has
@@ -173,5 +177,5 @@ export async function switchVersion(run: Runner, source: InputSource, context: S
       'pass the ID that deployId gives for the app',
     )]);
   }
-  return switchChecked(run, input, context);
+  return switchChecked(run, input, source.onHost, context);
 }

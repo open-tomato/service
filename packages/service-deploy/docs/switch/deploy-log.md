@@ -2,7 +2,8 @@
 
 Writes what one deploy did as `deploy-logs/<deploy id>.json` in the app's folder on the
 host, beside the container logs of deploys that failed. It is how someone on the host finds
-out who put a version there, and when.
+out who put a version there, and when. It works over ssh, and on the host itself when there
+is no alias.
 
 ## The file
 
@@ -44,7 +45,11 @@ written as it is given.
 not fail for its log. It never rejects.
 
 The file is uploaded from a temporary folder on this machine, which is removed on every
-path. It has the mode of any new file, and sftp gives the host's copy the same.
+path. It has the mode of any new file, and sftp and `cp` give the host's copy the same.
+
+`deploy-logs` is made when it is missing. Over ssh that is a line of the sftp batch. On the
+host itself it is an `mkdir -p` before the `cp`: when it fails, nothing is copied, and the
+two count as one upload that failed. No warning there names ssh or sftp.
 
 ## Weaker than it looks
 
@@ -53,6 +58,7 @@ path. It has the mode of any new file, and sftp gives the host's copy the same.
 
 ## Tests
 
-`src/switch/deploy-log.test.ts` runs over the fake host and reads the file back from it.
-`TMPDIR` points to a folder of the test's own, which holds the file while the command runs
-and is empty afterwards.
+`src/switch/deploy-log.test.ts` runs over the fake host in both its modes and reads the file
+back from it. `TMPDIR` points to a folder of the test's own, which holds the file while the
+command runs and is empty afterwards. On the host itself no warning may name ssh, sftp or
+`package.json`.

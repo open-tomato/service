@@ -1,8 +1,10 @@
 # commands
 
-Builds the commands a deploy runs. It is the one place that names `docker`,
-`ssh`, `sftp` and `git`, so what holds for every call of a program is set once.
-The functions are pure: they return a `Command` and start nothing.
+Builds the commands a deploy runs from another machine than the host. It is the
+one place that builds a call of `docker`, `ssh`, `sftp` or `git`, so what holds
+for every call of a program is set once. `host-commands` picks between these and
+what runs on the host itself. The functions are pure: they return a `Command` and
+start nothing.
 
 They do not check their values, but for one. The alias, the folders and the
 image names come from the checked input, and a file's name on the host is one the
@@ -25,7 +27,16 @@ free text:
   runs a command on this machine, and a newline starts another command. A step
   passes a path or a name, never a line.
 
-A new command for the host is a new constant or a new function here.
+A new command for the host is a new constant or a new function here, with its
+on-host shape in `host-commands`.
+
+**Each constant is made from a list of words.** `REMOTE_WORDS` and `FOLDER_WORDS`
+hold a program and its arguments for each command, and the text for ssh is those
+words with a space between them. On the host the same words run as they are, so
+the two modes cannot drift apart. A word is therefore plain: letters, digits, `_`,
+`.`, `/`, `=` and `-`, which a shell reads as one word and leaves alone.
+`dockerConfigKeys` is the one text without words, since its quotes and its `~` are
+there for a shell. It has no on-host shape.
 
 | Remote command | What it is for |
 |---|---|
@@ -110,6 +121,9 @@ folder command. That one and a Docker command have no limit unless given one,
 since a build, a push, a pull or a hook can take long. A folder command that only
 prints a file should get `QUICK_TIMEOUT_MS`.
 
+`gitCommand` takes another limit as `timeoutMs`, for a fetch, which can take longer
+than a question. It always has one.
+
 A folder command without a limit could wait forever on a connection that died, so
 these get `ServerAliveInterval=15`: ssh asks a silent host every 15 seconds
 whether it is there. It gives up after 3 questions without an answer, unless the
@@ -126,6 +140,12 @@ not apply to the deploy. Without a host, this machine's Docker settings hold.
 never in an argument: a `docker` command given `gitAuthToken`, which carries
 the token in its environment, and a `git` command given a `login`, which
 carries it there as base64 in a header setting. See git's login below.
+
+## git's folder
+
+`gitCommand` runs in this process's own folder, or in the one given as `cwd`. That is
+the command's own `cwd` and no `-C` argument, so the arguments are the same in every
+folder, and the runner says when the folder cannot be used.
 
 ## git's login
 
@@ -159,9 +179,12 @@ number. Without a token, or with an empty one, the command is the plain one.
 ## Tests
 
 `src/commands.test.ts` compares each command whole, removed variables included,
-and git's login with and without settings of the operator's own, one that
-follows redirects among them. What git does with these settings is tried in
-`src/checks/local.test.ts`.
+git's folder and time limit, and git's login with and without settings of the
+operator's own, one that follows redirects among them. What git does with these
+settings is tried in `src/checks/local.test.ts`.
+It compares the texts for ssh with ones written out in the test, and holds every
+word to the plain characters.
+
 It runs one constant, `dockerConfigKeys`, in `/bin/sh` over a scratch home, and
 expects the key names and none of the values, some of which hold quotes and
 colons made to look like a key.

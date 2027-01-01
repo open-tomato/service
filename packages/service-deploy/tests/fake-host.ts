@@ -1,3 +1,4 @@
+import type { BatchLine, Service } from './fake-host-reading.js';
 import type { FakeRunner, ScriptedAnswer } from './fake-runner.js';
 import type { FolderCommand } from '../src/commands.js';
 import type { Slot } from '../src/host-file.js';
@@ -7,7 +8,9 @@ import type { ContainerHealth, ContainerState } from '../src/switch/containers.j
 import { readFileSync } from 'node:fs';
 
 import { dockerCommand, FOLDER_COMMANDS, sftpListCommand, sshFolderCommand } from '../src/commands.js';
+import { hostFolderCommand } from '../src/host-commands.js';
 
+import { readBatch, readCompose, readFileCommand, readScales, variablesOf } from './fake-host-reading.js';
 import { createFakeRunner } from './fake-runner.js';
 
 /** The ssh alias of the fake host. */
@@ -36,7 +39,8 @@ const DEFAULT_BEHAVIOUR: Behaviour = { healthyAfter: 5 };
 
 /**
  * What a test can make fail: a folder command, a line of an sftp batch, or a
- * `docker` command.
+ * `docker` command. On the host itself a line of a batch is the command that does
+ * the same, and `mkdir` is none of them, as `-mkdir` is none.
  */
 export type Step = FolderCommand | 'list' | 'upload' | 'rename' | 'remove' | 'ps' | 'inspect' | 'logs' | 'rm' | 'stop';
 
@@ -44,8 +48,9 @@ export type Step = FolderCommand | 'list' | 'upload' | 'rename' | 'remove' | 'ps
 export interface Failure {
   readonly step: Step;
   /**
-   * For a line of a batch, the one it holds for: the path `list` lists, the name
-   * `upload` gives, the name `rename` renames or `remove` removes.
+   * For a line of a batch, the one it holds for: the path `list` lists, without
+   * the slash `ls` is given after it, the name `upload` gives, the name `rename`
+   * renames or `remove` removes.
    */
   readonly name?: string | RegExp;
   /** What the command answers. Defaults to exit code 1. */
@@ -89,6 +94,12 @@ export interface Moment {
 
 /** What the host holds before the test begins. */
 export interface FakeHostOptions {
+  /**
+   * Has the host answer as the machine that runs the deploy: the on-host commands
+   * of `src/host-commands.ts`, and none that goes over ssh. Without it the host
+   * is reached by {@link FAKE_SSH_HOST} and answers none of those.
+   */
+  readonly onHost?: boolean;
   /** Added to the app's folder, over its `.env` and `compose.override.yaml`. */
   readonly files?: Readonly<Record<string, string>>;
   /** The names in `hooks`. Without them the folder has no `hooks`. */
@@ -206,94 +217,6 @@ function seededLife({ state = 'running', health = 'healthy', restarts = 0 }: See
   };
 }
 
-/** The variables of a `.env` file, which Compose reads from the project's folder. */
-function variablesOf(env: string): Readonly<Record<string, string>> {
-  return Object.fromEntries(Array.from(env.matchAll(/^([A-Za-z_]\w*)=(.*)$/gm), ([, name, value]) => [name, value]));
-}
-
-interface Service {
-  readonly name: string;
-  readonly labels: Record<string, string>;
-}
-
-/** Reads the project's name and each service's labels from a filled template. */
-function readCompose(text: string, variables: Readonly<Record<string, string>>) {
-  const value = (raw: string) => raw
-    .replace(/^(["'])(.*)\1$/, '$2')
-    .replace(/\$\{(\w+)\}/g, (_, name: string) => variables[name] ?? '');
-  const services: Service[] = [];
-  let project = '';
-  let inServices = false;
-
-  for (const line of text.split('\n')) {
-    if (/^\S/.test(line)) inServices = /^services:\s*$/.test(line);
-    project = value(/^name:\s*(\S+)/.exec(line)?.[1] ?? project);
-    if (!inServices) continue;
-
-    const service = /^ {2}([\w-]+):\s*$/.exec(line)?.[1];
-    if (service) services.push({ name: service, labels: {} });
-    const [, label, raw = ''] = /^\s+(open-tomato\.\w+):\s*(.*?)\s*$/.exec(line) ?? [];
-    const current = services.at(-1);
-    if (label && current) current.labels[label] = value(raw);
-  }
-  return { project, services };
-}
-
-/** How many containers the override asks of each service, as in `serve:` with `scale: 2` under it. */
-function readScales(text: string): Readonly<Record<string, number>> {
-  const scales: Record<string, number> = {};
-  let service: string | undefined;
-  for (const line of text.split('\n')) {
-    service = /^ {2}([\w-]+):\s*$/.exec(line)?.[1] ?? service;
-    const scale = /^ {4}scale:\s*(\d+)\s*$/.exec(line)?.[1];
-    if (service && scale) scales[service] = Number(scale);
-  }
-  return scales;
-}
-
-/** A line of an sftp batch the host can carry out. */
-type BatchLine =
-  | { readonly step: 'list'; readonly name: string }
-  | { readonly step: 'upload'; readonly name: string; readonly localPath: string }
-  | { readonly step: 'rename'; readonly name: string; readonly to: string }
-  | { readonly step: 'remove'; readonly name: string };
-
-/** A name in the app's folder or in its `deploy-logs`. */
-const FILE_NAME = /^(?:deploy-logs\/)?(?!\.\.?$)[\w.-]+$/;
-
-function readLine(line: string): BatchLine | undefined {
-  const listed = /^ls -lan (\S+)$/.exec(line)?.[1];
-  if (listed === FAKE_FOLDER || listed === `${FAKE_FOLDER}/hooks`) return { step: 'list', name: listed };
-
-  const [, quoted, target = ''] = /^put "((?:[^"\\]|\\.)*)" (\S+)$/.exec(line) ?? [];
-  if (quoted !== undefined && FILE_NAME.test(target)) {
-    return { step: 'upload', name: target, localPath: quoted.replace(/\\(.)/g, '$1') };
-  }
-  const [, from = '', to = ''] = /^rename (\S+) (\S+)$/.exec(line) ?? [];
-  if (FILE_NAME.test(from) && FILE_NAME.test(to)) return { step: 'rename', name: from, to };
-
-  const removed = /^rm (\S+)$/.exec(line)?.[1] ?? '';
-  return FILE_NAME.test(removed)
-    ? { step: 'remove', name: removed }
-    : undefined;
-}
-
-/** The lines of a batch, or `undefined` when the host does not know one of them. */
-function readBatch(stdin: string): readonly BatchLine[] | undefined {
-  const lines: BatchLine[] = [];
-  let inFolder = false;
-  for (const text of stdin.split('\n').filter((each) => each !== '')) {
-    if (text === `cd ${FAKE_FOLDER}`) inFolder = true;
-    else if (text !== '-mkdir deploy-logs' || !inFolder) {
-      const line = readLine(text);
-      // A line that changes something names it from the app's folder.
-      if (!line || (line.step !== 'list' && !inFolder)) return undefined;
-      lines.push(line);
-    }
-  }
-  return lines;
-}
-
 const PS_PARTS = /\{\{\.(?:ID|State|Label "[^"]*")\}\}/g;
 const INSPECT_PARTS = /\{\{(?:\.ID|\.State\.Status|\.RestartCount)\}\}|\{\{if \.State\.Health\}\}\{\{\.State\.Health\.Status\}\}\{\{else\}\}none\{\{end\}\}/g;
 const CONTAINER_ID = /^[0-9a-f]{64}$/;
@@ -326,9 +249,10 @@ function error(stderr: string, exitCode = 1): Partial<CommandResult> {
 
 /**
  * Makes a host that holds an app's folder and its containers, and answers the
- * commands of a switch: the folder commands over ssh, the sftp batches, and
- * `docker ps`, `inspect`, `logs`, `rm` and `stop`. It starts nothing and
- * sleeps for no time.
+ * commands of a switch: the folder commands, the listing and the changes of the
+ * folder's files, and `docker ps`, `inspect`, `logs`, `rm` and `stop`, over ssh
+ * and sftp or, with `onHost`, on the host itself. It starts nothing and sleeps
+ * for no time.
  *
  * @param options - What is on the host before the test begins.
  * @returns The host. A command it does not know is rejected and listed in
@@ -346,8 +270,11 @@ export function createFakeHost(options: FakeHostOptions = {}): FakeHost {
   const failures: (Failure & { times: number })[] = [];
   const moments: Moment[] = [];
   const unscripted: Command[] = [];
+  const onHost = options.onHost === true;
   let now = 0;
   let created = 0;
+  /** Whether `mkdir` made `deploy-logs`, which is there with a file in it too. */
+  let madeLogs = false;
 
   function create(project: string, labels: Held['labels'], life: Life): Held {
     created += 1;
@@ -460,10 +387,17 @@ export function createFakeHost(options: FakeHostOptions = {}): FakeHost {
       : { stdout: text };
   }
 
-  function hook(name: string, work: () => Partial<CommandResult> = () => ({})): Partial<CommandResult> {
-    return hooks.has(name)
-      ? work()
-      : error(`sh: ./hooks/${name}: not found`, 127);
+  /** What a hook that is not there gets on the host itself: from the runner, and from the `env` that starts one. */
+  const notFound = {
+    'pre-switch': './hooks/pre-switch: could not be started (ENOENT)',
+    start: 'env: \'./hooks/start\': No such file or directory',
+  } as const;
+
+  function hook(name: keyof typeof notFound, work: () => Partial<CommandResult> = () => ({})): Partial<CommandResult> {
+    if (hooks.has(name)) return work();
+    return error(onHost
+      ? notFound[name]
+      : `sh: ./hooks/${name}: not found`, 127);
   }
 
   const folderCommands: Readonly<Record<FolderCommand, () => Partial<CommandResult>>> = {
@@ -475,12 +409,14 @@ export function createFakeHost(options: FakeHostOptions = {}): FakeHost {
     startHook: () => hook('start', up),
   };
 
-  function listing(path: string): Partial<CommandResult> {
+  const hasLogs = () => madeLogs || [...files.keys()].some((name) => name.startsWith('deploy-logs/'));
+
+  /** The mode and the name of each entry of the app's folder or of its `hooks`, `.` and `..` first. */
+  function entriesOf(path: string): readonly (readonly [string, string])[] | undefined {
     const inHooks = path !== FAKE_FOLDER;
     const hasHooks = options.hooks !== undefined || hooks.size > 0;
-    if (inHooks && !hasHooks) return error(`Can't ls: "${path}" not found`);
+    if (inHooks && !hasHooks) return undefined;
 
-    const names = [...files.keys()];
     const folders = inHooks
       ? []
       : [
@@ -488,36 +424,76 @@ export function createFakeHost(options: FakeHostOptions = {}): FakeHost {
         ...(hasHooks
           ? ['hooks']
           : []),
-        ...(names.some((name) => name.startsWith('deploy-logs/'))
+        ...(hasLogs()
           ? ['deploy-logs']
           : []),
       ];
     const plain = inHooks
       ? [...hooks]
-      : names.filter((name) => !name.includes('/'));
+      : [...files.keys()].filter((name) => !name.includes('/'));
     const mode = inHooks
       ? '-rwxr-xr-x'
       : '-rw-------';
-    const entries = [
-      ...['.', '..', ...folders].map((name) => ['drwxr-xr-x', name]),
-      ...plain.map((name) => [mode, name]),
+    return [
+      ...['.', '..', ...folders].map((name) => ['drwxr-xr-x', name] as const),
+      ...plain.map((name) => [mode, name] as const),
     ];
-    const lines = entries.map(([permissions, name]) => `${permissions}    ? 1000     1000         4096 Nov 16 14:35 ${path}/${name}`);
+  }
+
+  /** What sftp prints: its command, then each entry with its whole path. */
+  function sftpListing(path: string): Partial<CommandResult> {
+    const entries = entriesOf(path);
+    if (!entries) return error(`Can't ls: "${path}" not found`);
+    const lines = entries.map(([mode, name]) => `${mode}    ? 1000     1000         4096 Nov 16 14:35 ${path}/${name}`);
     return { stdout: [`sftp> ls -lan ${path}`, ...lines, ''].join('\n') };
   }
 
-  function carryOut(line: BatchLine): Partial<CommandResult> {
-    if (line.step === 'list') return listing(line.name);
+  /** What `ls` prints in the C locale: the total, then each entry with its bare name, sorted by it. */
+  function lsListing(path: string): Partial<CommandResult> {
+    const entries = entriesOf(path);
+    if (!entries) return error(`ls: cannot access '${path}/': No such file or directory`, 2);
+    const lines = [...entries]
+      .sort(([, one], [, other]) => (one < other
+        ? -1
+        : 1))
+      .map(([mode, name]) => `${mode} 1 1000 1000 4096 Nov 16 14:35 ${name}`);
+    return { stdout: [`total ${entries.length * 4}`, ...lines, ''].join('\n') };
+  }
+
+  /** What `cp`, `mv` or `rm` says about a file that is not there, and sftp about its line. */
+  function missingFile(line: Exclude<BatchLine, { step: 'list' }>): Partial<CommandResult> {
+    const inFolder = `${FAKE_FOLDER}/${line.name}`;
     if (line.step === 'upload') {
+      return error(onHost
+        ? `cp: cannot stat '${line.localPath}': No such file or directory`
+        : 'stat of the local file: No such file or directory');
+    }
+    if (!onHost) return error(`${line.step} "${line.name}": No such file or directory`);
+    return error(line.step === 'rename'
+      ? `mv: cannot stat '${inFolder}': No such file or directory`
+      : `rm: cannot remove '${inFolder}': No such file or directory`);
+  }
+
+  function carryOut(line: BatchLine): Partial<CommandResult> {
+    if (line.step === 'list') {
+      return onHost
+        ? lsListing(line.name)
+        : sftpListing(line.name);
+    }
+    if (line.step === 'upload') {
+      // sftp has made the folder of the logs on the way; `cp` has not.
+      if (onHost && line.name.startsWith('deploy-logs/') && !hasLogs()) {
+        return error(`cp: cannot create regular file '${FAKE_FOLDER}/${line.name}': No such file or directory`);
+      }
       try {
         files.set(line.name, readFileSync(line.localPath, 'utf8'));
         return {};
       } catch {
-        return error('stat of the local file: No such file or directory');
+        return missingFile(line);
       }
     }
     const text = files.get(line.name);
-    if (text === undefined) return error(`${line.step} "${line.name}": No such file or directory`);
+    if (text === undefined) return missingFile(line);
     files.delete(line.name);
     if (line.step === 'rename') files.set(line.to, text);
     return {};
@@ -525,7 +501,7 @@ export function createFakeHost(options: FakeHostOptions = {}): FakeHost {
 
   /** Carries out a batch up to the first line that fails. */
   function sftp(command: Command): Partial<CommandResult> {
-    const lines = readBatch(command.stdin ?? '') ?? refuse(command);
+    const lines = readBatch(command.stdin ?? '', FAKE_FOLDER) ?? refuse(command);
     let stdout = '';
     for (const line of lines) {
       const result = failed(line.step, line.name) ?? carryOut(line);
@@ -533,6 +509,14 @@ export function createFakeHost(options: FakeHostOptions = {}): FakeHost {
       if (result.exitCode) return { ...result, stdout };
     }
     return { stdout };
+  }
+
+  /** `ls`, `cp`, `mkdir`, `mv` and `rm` on the host itself, each the work of one line of a batch. */
+  function onFiles(command: Command): Partial<CommandResult> {
+    const work = readFileCommand(command, FAKE_FOLDER) ?? refuse(command);
+    if (work.step !== 'makeLogs') return failed(work.step, work.name) ?? carryOut(work);
+    madeLogs = true;
+    return {};
   }
 
   const gone = (id: string) => `Error response from daemon: No such container: ${id}`;
@@ -623,10 +607,19 @@ export function createFakeHost(options: FakeHostOptions = {}): FakeHost {
   }
 
   const { DOCKER_HOST } = dockerCommand([], { sshHost: FAKE_SSH_HOST }).env ?? {};
+  /** The variables a `docker` command on the host removes, so that no other daemon or builder answers it. */
+  const REMOVED = ['DOCKER_HOST', 'DOCKER_CONTEXT', 'BUILDX_BUILDER'];
+
+  /** Whether a `docker` command is for the Docker of this host, in the shape of its mode. */
+  function forThisHost({ env = {} }: Command): boolean {
+    return onHost
+      ? REMOVED.every((name) => name in env && env[name] === undefined)
+      : env['DOCKER_HOST'] === DOCKER_HOST;
+  }
 
   function docker(command: Command): Partial<CommandResult> {
     const [subcommand, ...args] = command.args;
-    if (command.env?.['DOCKER_HOST'] !== DOCKER_HOST) refuse(command);
+    if (!forThisHost(command)) refuse(command);
     if (subcommand === 'ps') return ps(command, args);
     if (subcommand === 'inspect') return inspect(command, args);
     return subcommand === 'logs' || subcommand === 'rm' || subcommand === 'stop'
@@ -643,12 +636,27 @@ export function createFakeHost(options: FakeHostOptions = {}): FakeHost {
     };
   }
 
+  const names = Object.keys(FOLDER_COMMANDS) as FolderCommand[];
+
+  /** Answers a folder command, which on the host itself has to run in the app's folder. */
+  function inFolder(name: FolderCommand): (command: Command) => Partial<CommandResult> {
+    return recorded((command) => {
+      if (onHost && command.cwd !== FAKE_FOLDER) refuse(command);
+      return failed(name) ?? folderCommands[name]();
+    });
+  }
+
+  const folderAndFiles: readonly ScriptedAnswer[] = onHost
+    ? [
+      ...names.map((name) => ({ when: exactly(hostFolderCommand(undefined, FAKE_FOLDER, name)), answer: inFolder(name) })),
+      { when: /^(?:ls|cp|mkdir|mv|rm) /, answer: recorded(onFiles) },
+    ]
+    : [
+      ...names.map((name) => ({ when: exactly(sshFolderCommand(FAKE_SSH_HOST, FAKE_FOLDER, name)), answer: inFolder(name) })),
+      { when: exactly(sftpListCommand(FAKE_SSH_HOST, FAKE_FOLDER)), answer: recorded(sftp) },
+    ];
   const script: readonly ScriptedAnswer[] = [
-    ...(Object.keys(FOLDER_COMMANDS) as FolderCommand[]).map((name) => ({
-      when: exactly(sshFolderCommand(FAKE_SSH_HOST, FAKE_FOLDER, name)),
-      answer: recorded(() => failed(name) ?? folderCommands[name]()),
-    })),
-    { when: exactly(sftpListCommand(FAKE_SSH_HOST, FAKE_FOLDER)), answer: recorded(sftp) },
+    ...folderAndFiles,
     { when: /^docker (?:ps|inspect|logs|rm|stop)(?: |$)/, answer: recorded(docker) },
   ];
   const { run, calls, streamed } = createFakeRunner([...script, { when: /(?:)/, answer: refuse }]);

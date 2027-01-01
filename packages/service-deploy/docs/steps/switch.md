@@ -8,6 +8,10 @@ runs it alone, for a tag whose image is in the registry.
 `StepContext`. The input is checked as strictly as in `check`, before any command, so the
 step can be run alone.
 
+The host is reached over ssh. When `source` has `onHost`, this machine is the host, and the
+same phases run there with no ssh or sftp, and the template is read in the clone that
+`onHost` holds. The record is the same in both modes.
+
 ## The context
 
 | Field | What it is |
@@ -66,6 +70,10 @@ be left on the host.
 A failed `drain` makes the step `failed` although the new version serves. The old slot has
 to be stopped before the next deploy, so the operator has to act.
 
+After an unexpected error the fix is to run `service-deploy check <tag>`. On the host itself
+it is to start the deploy again, since a deploy opens with the same check. No finding there
+names ssh or sftp.
+
 No finding quotes what a program printed, nor an error. `hooks/pre-switch` and the pull are
 streamed to the terminal.
 
@@ -76,8 +84,8 @@ streamed to the terminal.
   second.
 - **A process that is killed writes no log** and clears nothing. The next `check` finds the
   `compose.next.yaml` it left.
-- The template is the one of this clone. A tag that was moved on the remote and not fetched
-  again gives the older file.
+- Over ssh the template is the one of the operator's clone. A tag that was moved on the
+  remote and not fetched again gives the older file.
 
 ## The live run
 
@@ -175,8 +183,10 @@ the tags, the deploy IDs and `example.com` names are enough.
 
 ## Tests
 
-`src/steps/switch.test.ts` runs the real phases over the fake host. The helper that calls
-the step also checks what holds however it ends: one healthy slot runs at every command, no
-command names an old container before the renames, `.env` and `compose.override.yaml` keep
-their text, and neither the record nor the log quotes an output. The cases on a refusal look
-at the commands that were sent, and those on a failed phase at the ones that were not.
+`src/steps/switch.test.ts` runs the real phases over the fake host in both its modes. The
+helper that calls the step also checks what holds however it ends: one healthy slot runs at
+every command, no command names an old container before the renames, `.env` and
+`compose.override.yaml` keep their text, and neither the record nor the log quotes an
+output. On the host itself neither may name ssh, sftp or `package.json`. The cases on a
+refusal look at the commands that were sent, and those on a failed phase at the ones that
+were not.

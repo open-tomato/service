@@ -1,3 +1,4 @@
+import type { HostAlias } from '../host-commands.js';
 import type { Finding } from '../records.js';
 import type { Runner } from '../runner.js';
 import type { ContainerCondition, ContainerHealth, ContainerState, DockerAnswer, ListedContainer } from './containers.js';
@@ -89,7 +90,7 @@ function isHealthy({ state, health }: Seen): boolean {
 }
 
 /** Lists the containers of this deploy and reads how they are doing. */
-async function look(run: Runner, sshHost: string, deploy: string): Promise<DockerAnswer<readonly Seen[]>> {
+async function look(run: Runner, sshHost: HostAlias, deploy: string): Promise<DockerAnswer<readonly Seen[]>> {
   const listed = await listContainers(run, sshHost, { deploy });
   if (!listed.ok) return listed;
 
@@ -132,10 +133,12 @@ function judge(container: Seen, options: VerifyOptions): Failure {
 
 /** What the operator does when Docker on the host gave no answer to use. */
 function unansweredFix({ kind }: Unanswered, { input, deploy }: VerifyOptions): string {
-  if (kind === 'unreachable') {
-    return `run "ssh ${input.sshHost}" on this machine and repair what it reports: it has to log in without a prompt`;
-  }
   const list = `"docker ps --all --filter label=open-tomato.deploy=${deploy}"`;
+  if (kind === 'unreachable') {
+    return input.sshHost === undefined
+      ? `run ${list} on the host, as the user that deploys, and repair what keeps it from answering`
+      : `run "ssh ${input.sshHost}" on this machine and repair what it reports: it has to log in without a prompt`;
+  }
   return kind === 'failed'
     ? `run ${list} on the host and repair what it reports`
     : `look at the labels of what ${list} lists on the host, and make sure that ${folderOf(input)}/.env sets APP_ID=${input.appId}`;

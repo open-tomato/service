@@ -241,6 +241,16 @@ describe('a rollback that cannot start', () => {
     expect(calls).toEqual([]);
   });
 
+  it('since it is asked for on the host, which its options leave out, runs no command', async () => {
+    const { rollBack } = await deployedTwice();
+    // @ts-expect-error -- a rollback runs from a clone of the app and reaches the host over ssh
+    const changes: Partial<RollbackOptions> = { onHost: { folder: '/tmp/clone-of-the-tag' } };
+    const { record, calls } = await rollBack(changes);
+
+    expect(record).toMatchObject({ tag: '', status: 'failed', failedStep: 'switch' });
+    expect(calls).toEqual([]);
+  });
+
   it('since the runner throws is a failed switch without the error\'s text', async () => {
     const { rollBack } = createApp();
     const { record } = await rollBack({ run: () => Promise.reject(new Error(SECRET)) });

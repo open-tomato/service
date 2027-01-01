@@ -17,18 +17,50 @@ so one run names all there is to fix. A problem is a `Finding` with the status
 It is for `build-base`, which can be run alone and has no tag to ask for, and for
 a rollback, which reads its tag from the host.
 
+## On the host
+
+A source with `onHost` says that the machine that runs the deploy is the host. It
+holds the clone of the tag, as a `TagClone`: the clone's `folder`, or the `reason`
+there is none. Neither is looked at here. A deploy without a clone is still checked,
+so that every other problem is named in the same run.
+
+Three things differ from a source without it, which is remote mode:
+
+- `DEPLOY_SSH_HOST` is not read, so a value that remote mode refuses is no problem.
+- `sshHost` is `undefined` in the checked input. That is how the rest of the package
+  tells the two modes apart.
+- `manifest` holds the app's ID as `name` and the `repository` of its entry in the
+  host's apps file. A problem of either names the apps file, since there is no
+  `package.json` to repair.
+
+The rules for the values are the same. Without `onHost`, or with one that is
+`undefined`, a missing `DEPLOY_SSH_HOST` stays a problem: it never turns a deploy
+into one on the host.
+
+## The names alone
+
 `readNames` gives the app's ID and the tag alone, by the same rules, and
 `undefined` for one that cannot be used. A deploy that fails on another value
 is still recorded under its app and its tag.
 
+## The repository alone
+
+`readRepoUrl` checks one `repository` value and names the file it is told it came
+from. `validateInput` uses it for both files, and so does the module that reads the
+host's apps file, which refuses an entry before the environment is looked at. A URL
+that it gave passes it again unchanged.
+
 ## What is accepted
+
+The manifest is the app's `package.json`, or on the host what the apps file says of
+the app.
 
 | Value | Read from | Accepted |
 |---|---|---|
 | `tag` | the command line | Docker's tag grammar, at most 128 characters |
-| `appId` | `name` in `package.json`, without its npm scope | lowercase letters, digits and `-`, at most 63, opening and closing with a letter or a digit |
-| `repoUrl` | `repository` in `package.json`, a string or its `url` | an `https:` URL with a plain path |
-| `sshHost` | `DEPLOY_SSH_HOST` | an alias of letters, digits, `_`, `.` and `-`, at most 253, opening with a letter, a digit or `_` |
+| `appId` | the manifest's `name`, without its npm scope | lowercase letters, digits and `-`, at most 63, opening and closing with a letter or a digit |
+| `repoUrl` | the manifest's `repository`, a string or its `url` | an `https:` URL with a plain path |
+| `sshHost` | `DEPLOY_SSH_HOST`, and not read on the host | an alias of letters, digits, `_`, `.` and `-`, at most 253, opening with a letter, a digit or `_` |
 | `registry` | `DEPLOY_REGISTRY` | a lowercase `host[:port]` |
 | `root` | `DEPLOY_ROOT` | plain segments between single slashes, at most 1024 characters |
 | `proxyNetwork` | `DEPLOY_PROXY_NETWORK` | Docker's name grammar, at least two characters |
@@ -78,3 +110,7 @@ that field's name, that does not hold the value. The rest covers each limit at
 its last accepted length and one past it, each missing setting, the refused URL
 schemes and the credentials a URL can hold. `readNames` is read without
 the environment, and with one bad name at a time.
+
+The cases on the host run with a folder and with a reason. They set
+`DEPLOY_SSH_HOST` to nothing, to a good and to an unusable value, and compare each
+problem with the one that remote mode gives for the same value.

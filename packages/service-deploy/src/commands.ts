@@ -3,8 +3,35 @@ import type { Command } from './runner.js';
 /** The time limit of a command that only asks something: 30 seconds. */
 export const QUICK_TIMEOUT_MS = 30_000;
 
+/** A program and its arguments. Each word is plain, so a shell reads it as it is. */
+export type Words = readonly [program: string, ...args: string[]];
+
+/** Joins each command's words into the text that ssh hands to the host's shell. */
+function shellTexts<Name extends string>(commands: Readonly<Record<Name, Words>>): Readonly<Record<Name, string>> {
+  const texts = Object.entries<Words>(commands).map(([name, words]) => [name, words.join(' ')]);
+  return Object.fromEntries(texts) as Record<Name, string>;
+}
+
+/** Freezes the words, so that no caller changes what runs on the host. */
+function words(...all: Words): Words {
+  return Object.freeze(all);
+}
+
 /** The name of a command in {@link REMOTE_COMMANDS}. */
 export type RemoteCommand = 'composeVersion' | 'appAccount' | 'daemonConfig' | 'dockerConfigKeys';
+
+/** The name of a command in {@link REMOTE_WORDS}: one that needs no shell. */
+export type PlainRemoteCommand = Exclude<RemoteCommand, 'dockerConfigKeys'>;
+
+/** The words of each command in {@link REMOTE_COMMANDS} that needs no shell. */
+export const REMOTE_WORDS: Readonly<Record<PlainRemoteCommand, Words>> = Object.freeze({
+  /** Prints the version of Docker Compose, and fails when Compose is missing. */
+  composeVersion: words('docker', 'compose', 'version'),
+  /** Prints the account with uid 1000, and fails when there is none. */
+  appAccount: words('getent', 'passwd', '1000'),
+  /** Prints the settings of the Docker daemon. */
+  daemonConfig: words('cat', '/etc/docker/daemon.json'),
+});
 
 /**
  * The commands that ask something of the host itself, in a shell there. None
@@ -12,38 +39,39 @@ export type RemoteCommand = 'composeVersion' | 'appAccount' | 'daemonConfig' | '
  * and there are no others: the rest goes through Docker or sftp.
  */
 export const REMOTE_COMMANDS: Readonly<Record<RemoteCommand, string>> = Object.freeze({
-  /** Prints the version of Docker Compose, and fails when Compose is missing. */
-  composeVersion: 'docker compose version',
-  /** Prints the account with uid 1000, and fails when there is none. */
-  appAccount: 'getent passwd 1000',
-  /** Prints the settings of the Docker daemon. */
-  daemonConfig: 'cat /etc/docker/daemon.json',
-  /** Prints the key names in the login's Docker config, each as `"<key>":`, and no value. */
+  ...shellTexts(REMOTE_WORDS),
+  /**
+   * Prints the key names in the login's Docker config, each as `"<key>":`, and
+   * no value. Its quotes and its `~` are for a shell, so it has no words.
+   */
   dockerConfigKeys: 'grep -o \'"[^"\\\\]*"[[:space:]]*:\' ~/.docker/config.json',
 });
 
 /** The name of a command in {@link FOLDER_COMMANDS}. */
 export type FolderCommand = 'composeFile' | 'previousComposeFile' | 'preSwitchHook' | 'pull' | 'up' | 'startHook';
 
+/** The words of each command in {@link FOLDER_COMMANDS}. */
+export const FOLDER_WORDS: Readonly<Record<FolderCommand, Words>> = Object.freeze({
+  /** Prints the file of the running slot. */
+  composeFile: words('cat', 'compose.yaml'),
+  /** Prints the file of the slot that ran before. */
+  previousComposeFile: words('cat', 'compose.previous.yaml'),
+  /** Runs the host's own hook, such as a database dump. */
+  preSwitchHook: words('./hooks/pre-switch'),
+  /** Pulls the images of the new slot. */
+  pull: words('env', 'COMPOSE_PROJECT_NAME=', 'docker', 'compose', '-f', 'compose.next.yaml', '-f', 'compose.override.yaml', 'pull'),
+  /** Starts the new slot. */
+  up: words('env', 'COMPOSE_PROJECT_NAME=', 'docker', 'compose', '-f', 'compose.next.yaml', '-f', 'compose.override.yaml', 'up', '-d'),
+  /** Starts the new slot through the host's own hook. */
+  startHook: words('env', 'COMPOSE_PROJECT_NAME=', './hooks/start', 'compose.next.yaml'),
+});
+
 /**
  * Every command this package runs in a shell on the host in an app's folder.
  * {@link sshFolderCommand} puts `cd <folder> &&` before it, and the folder is
  * the only value it takes.
  */
-export const FOLDER_COMMANDS: Readonly<Record<FolderCommand, string>> = Object.freeze({
-  /** Prints the file of the running slot. */
-  composeFile: 'cat compose.yaml',
-  /** Prints the file of the slot that ran before. */
-  previousComposeFile: 'cat compose.previous.yaml',
-  /** Runs the host's own hook, such as a database dump. */
-  preSwitchHook: './hooks/pre-switch',
-  /** Pulls the images of the new slot. */
-  pull: 'env COMPOSE_PROJECT_NAME= docker compose -f compose.next.yaml -f compose.override.yaml pull',
-  /** Starts the new slot. */
-  up: 'env COMPOSE_PROJECT_NAME= docker compose -f compose.next.yaml -f compose.override.yaml up -d',
-  /** Starts the new slot through the host's own hook. */
-  startHook: 'env COMPOSE_PROJECT_NAME= ./hooks/start compose.next.yaml',
-});
+export const FOLDER_COMMANDS: Readonly<Record<FolderCommand, string>> = Object.freeze(shellTexts(FOLDER_WORDS));
 
 /** Options for {@link dockerCommand}. */
 export interface DockerCommandOptions {
@@ -56,7 +84,7 @@ export interface DockerCommandOptions {
 }
 
 /** Keeps the operator's token from a program that was not given it. */
-const NO_TOKEN = { GIT_AUTH_TOKEN: undefined } as const;
+export const NO_TOKEN = { GIT_AUTH_TOKEN: undefined } as const;
 const NO_PROMPT = ['-o', 'BatchMode=yes'] as const;
 /** Has ssh ask a silent host every 15 seconds whether it is still there, and end when it is not. */
 const KEEP_ALIVE = ['-o', 'ServerAliveInterval=15'] as const;
@@ -277,6 +305,10 @@ export interface GitLogin {
 export interface GitCommandOptions {
   /** Logs in with `GIT_AUTH_TOKEN` instead of what git has stored, and refuses redirects. Changes nothing when the token is unset or empty. */
   readonly login?: GitLogin;
+  /** The folder git runs in. Without it that is this process's own. */
+  readonly cwd?: string | undefined;
+  /** Milliseconds before it is stopped. Defaults to {@link QUICK_TIMEOUT_MS}. */
+  readonly timeoutMs?: number | undefined;
 }
 
 /** The settings that log git in to one repo with the token, as variables, or none without a token. */
@@ -312,14 +344,18 @@ function loginSettings({ repoUrl, env }: GitLogin): Readonly<Record<string, stri
  * Builds a `git` command that never asks for a user name or a password.
  *
  * @param args - The arguments after `git`. Never put the token in them.
- * @param options - The login, if any.
+ * @param options - The login, the folder and the time limit, if any.
  * @returns The command. A login is in its environment only, as git settings.
  */
-export function gitCommand(args: readonly string[], { login }: GitCommandOptions = {}): Command {
+export function gitCommand(
+  args: readonly string[],
+  { login, cwd, timeoutMs = QUICK_TIMEOUT_MS }: GitCommandOptions = {},
+): Command {
   return {
     program: 'git',
     args,
+    ...(cwd !== undefined && { cwd }),
     env: { ...NO_TOKEN, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', ...(login && loginSettings(login)) },
-    timeoutMs: QUICK_TIMEOUT_MS,
+    timeoutMs,
   };
 }

@@ -8,6 +8,10 @@ the app's parsed `package.json` and the operator's environment. The input is
 checked as strictly as in `check`, before any command, so the step can be run
 alone.
 
+The host's Docker is reached over ssh. When `source` has `onHost`, this machine is the
+host: a push has the same arguments and goes to this machine's own Docker, whatever
+`DOCKER_HOST`, `DOCKER_CONTEXT` and `BUILDX_BUILDER` say.
+
 ## The record
 
 | Status | When | `images` |
@@ -61,6 +65,10 @@ A proxy that refuses a large body can answer `413` or just close the connection,
 so a cut upload names the limit as the likely cause and not as a fact. The same
 cut in any other request says nothing about size.
 
+On the host itself no fix names ssh. After a lost connection it names Docker and whether it
+was restarted during the push, then the proxy's size limit. Every "publish again" is "start
+the deploy again" there, since the step has no command of its own.
+
 An `unexpected EOF` alone is what the client prints when it loses the host's
 Docker in the middle of a push, so it is kept apart from a cut upload.
 
@@ -72,8 +80,8 @@ record, since the URL of an upload can hold a token of the registry.
 
 ## Tests
 
-`src/steps/publish.test.ts` compares each push command whole, removed variables
-included, and changes one answer per case. The failure texts copy what Docker
-29.1.3 printed for a scratch registry that refused, reset or closed an upload.
-Those marked as unseen are written after known texts, and no push gave them.
-No test runs a real push.
+`src/steps/publish.test.ts` runs in both modes. It compares each push command
+whole, removed variables included, and changes one answer per case. The failure
+texts copy what Docker 29.1.3 printed for a scratch registry that refused, reset
+or closed an upload. Those marked as unseen are written after known texts, and
+no push gave them. No test runs a real push.

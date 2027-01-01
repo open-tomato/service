@@ -5,9 +5,10 @@ import type { Runner } from '../runner.js';
 
 import { askRegistry, readRegistry, whyUnasked } from '../checks/registry.js';
 import { gap, ok, unanswered, warning } from '../checks/reply.js';
-import { dockerCommand } from '../commands.js';
+import { hostDockerCommand } from '../host-commands.js';
 import { appImage, BASE_VERSION, baseImage, validateInput } from '../input.js';
 
+import { runAgain } from './fixes.js';
 import { refusedInput } from './refused-input.js';
 
 /** What the step has done so far. */
@@ -37,39 +38,56 @@ function record(status: StepRecord['status'], summary: string, { findings, pushe
 /** Reads why a push failed. Quotes no output: an upload's URL can hold a token. */
 function readFailure(reply: Reply, image: string, { registry, sshHost }: DeployInput): Failure {
   const { stderr } = reply.result;
+  const onHost = sshHost === undefined;
   const logsIn = `that "ssh ${sshHost}" logs in without a prompt`;
+  const dockerAnswers = 'that "docker version" answers on this machine';
+  // There is no publish to run on the host itself, only a whole deploy.
+  const again = onHost
+    ? 'start the deploy again'
+    : 'publish again';
   const raiseLimit = `raise the upload size limit of the proxy in front of ${registry} above the size of the largest layer, which can be several hundred megabytes (in nginx: client_max_body_size)`;
 
   const reason = unanswered(reply);
-  if (reason) return { reason, fix: `make sure that "docker version" answers on this machine and ${logsIn}, and publish again` };
-  if (TOO_LARGE.test(stderr)) return { reason: 'a layer is too large for the registry or the proxy in front of it', fix: `${raiseLimit}, and publish again` };
+  if (reason) {
+    return {
+      reason,
+      fix: onHost
+        ? `make sure ${dockerAnswers}, and ${again}`
+        : `make sure ${dockerAnswers} and ${logsIn}, and ${again}`,
+    };
+  }
+  if (TOO_LARGE.test(stderr)) return { reason: 'a layer is too large for the registry or the proxy in front of it', fix: `${raiseLimit}, and ${again}` };
   if (UPLOAD_CUT.test(stderr)) {
     return {
       reason: 'the upload of a layer was cut off, as a proxy with a size limit does',
-      fix: `${raiseLimit}, and publish again; if the limit is high enough, look at that proxy's time limits and at the network between the host and the registry`,
+      fix: `${raiseLimit}, and ${again}; if the limit is high enough, look at that proxy's time limits and at the network between the host and the registry`,
     };
   }
   if (DENIED.test(stderr)) {
     return {
       reason: 'the registry refused the login',
-      fix: `run "docker login ${registry}" on this machine, with an account that can push ${image}, and publish again`,
+      fix: `run "docker login ${registry}" on this machine, with an account that can push ${image}, and ${again}`,
     };
   }
   if (ANSWER_CUT.test(stderr)) {
     return {
       reason: 'the connection was lost before the push ended',
-      fix: `make sure ${logsIn} and stays connected, and publish again; if it does, ${raiseLimit}`,
+      fix: onHost
+        ? `make sure ${dockerAnswers} and that Docker was not restarted during the push, and ${again}; if it was not, ${raiseLimit}`
+        : `make sure ${logsIn} and stays connected, and ${again}; if it does, ${raiseLimit}`,
     };
   }
   return {
     reason: 'the push failed',
-    fix: `repair what the push printed, and make sure that the host holds the image, which the build steps put there, that the host reaches ${registry} and ${logsIn}`,
+    fix: `repair what the push printed, and make sure that the host holds the image, which the build steps put there${onHost
+      ? ` and that the host reaches ${registry}`
+      : `, that the host reaches ${registry} and ${logsIn}`}`,
   };
 }
 
 /** Pushes one image from the host and notes how it went. Gives the failed step's record, or `undefined` when it was pushed. */
 async function push(run: Runner, input: DeployInput, name: string, image: string, progress: Progress): Promise<StepRecord | undefined> {
-  const command = dockerCommand(['push', image], { sshHost: input.sshHost });
+  const command = hostDockerCommand(input.sshHost, ['push', image]);
   const result = await run(command, { stream: true });
   if (result.exitCode === 0) {
     progress.findings.push(ok(name, `${image} was pushed`));
@@ -146,7 +164,7 @@ export async function publish(run: Runner, source: InputSource): Promise<StepRec
     progress.findings.push(gap(
       'publish',
       reason,
-      'run the step again, and report it at https://github.com/open-tomato/service/issues when it stays',
+      runAgain(input.sshHost),
     ));
     return record('failed', `${input.appId} could not be published at ${input.tag}: ${reason}`, progress);
   }

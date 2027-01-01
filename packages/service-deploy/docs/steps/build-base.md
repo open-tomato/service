@@ -8,6 +8,10 @@ the operator's environment. It needs no tag, since the base does not depend on
 the app's version, so the step can be run alone. A tag in `source` is not read.
 Everything else is checked as strictly as in `check`, before any command.
 
+The host's Docker is reached over ssh. When `source` has `onHost`, this machine is the
+host: the build has the same arguments and goes to this machine's own Docker, whatever
+`DOCKER_HOST`, `DOCKER_CONTEXT` and `BUILDX_BUILDER` say.
+
 ## The record
 
 | Status | When | `images` |
@@ -34,8 +38,8 @@ The tag goes in as its full ref, `refs/tags/@open-tomato/service-base@<version>`
 Given the bare tag, BuildKit builds a branch of the same name when the repo has
 one.
 
-The host's Docker fetches that from GitHub itself. Nothing is sent from this
-machine, so the app's folder and its local changes cannot end up in the base.
+The host's Docker fetches that from GitHub itself. No local folder is sent to it,
+so the app's folder and its local changes cannot end up in the base.
 The image gets its registry name at once, which `build` then names as its base.
 It is not pushed here: that is for `publish`.
 
@@ -64,9 +68,13 @@ fails here. The output goes to the terminal while the build runs and is not
 quoted in the record. A lost ssh connection and a missing Docker are named; any
 other failure is only called a failed build, and the fix lists what to look at.
 
+On the host itself there is no ssh connection to lose, so an exit status of 255 in the output is
+a failed build, and no fix names ssh. After an unexpected error the fix there is to start
+the deploy again, since the step has no command of its own.
+
 ## Tests
 
-`src/steps/build-base.test.ts` compares the build command whole, removed
-variables included, and changes the registry's answer per case. A fake token is
-in the environment and in the failed build's output, and no command or record
-may hold it. No test runs a real build.
+`src/steps/build-base.test.ts` runs in both modes. It compares the build command
+whole, removed variables included, and changes the registry's answer per case. A
+fake token is in the environment and in the failed build's output, and no
+command or record may hold it. No test runs a real build.

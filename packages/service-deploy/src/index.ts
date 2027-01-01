@@ -9,7 +9,7 @@ export { publish } from './steps/publish.js';
 export { switchVersion } from './steps/switch.js';
 export type { DeployOptions, DeployStep } from './deploy.js';
 export type { RandomSource } from './host-file.js';
-export type { InputSource } from './input.js';
+export type { InputSource, TagClone } from './input.js';
 export type { DeployRecord, Finding, StepName, StepRecord } from './records.js';
 export type { RollbackOptions } from './rollback.js';
 export type { Command, CommandResult, CreateRunnerOptions, OutputSink, Runner, RunOptions } from './runner.js';

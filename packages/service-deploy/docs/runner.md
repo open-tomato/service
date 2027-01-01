@@ -13,13 +13,14 @@ keeps those to constants, with an app's checked folder as the only value.
 
 A runner never rejects. Whatever happens, the caller reads one
 `CommandResult`, and 0 is the only `exitCode` that means success. When the
-program did not end by itself, the code is the one a shell would give and the
-last line of `stderr` says why:
+program did not end by itself, the code is the one a shell would give, or 1 for
+the working folder, and the last line of `stderr` says why:
 
 | What happened | `exitCode` | Last line of `stderr` |
 |---|---|---|
 | the program is missing | 127 | `<program>: could not be started (ENOENT)` |
 | it could not be started for another reason | 126 | `<program>: could not be started (<code>)` |
+| its working folder could not be used | 1 | `<program>: the working folder could not be used (<code>)` |
 | a signal stopped it | 128 and the signal's number | `<program>: stopped by <signal>` |
 | it ran past `timeoutMs` | 124 | `<program>: stopped after <n> ms without an end` |
 
@@ -27,8 +28,21 @@ A program can end with one of these codes itself. `ssh` gives 127 when the
 command is missing on the host, and only the last line tells that from a
 missing `ssh`.
 
-The line names the program and an error code, never an argument. Node's own
-message is left out because it can repeat one.
+The line names the program and an error code, never an argument or the working
+folder. Node's own message is left out because it can repeat one.
+
+## The working folder
+
+With `cwd` the program runs in that folder, and a relative program such as
+`./hooks/start` is found from it. Without it both are this process's own
+folder. A relative `cwd` counts from there too.
+
+The runner looks at the folder before it starts the program: one that is
+missing, is a file or cannot be entered is a result with 1, and the program
+never runs. Node by itself reports a missing folder with the `ENOENT` of a
+missing program, and takes an empty `cwd` for none, which would run the program
+in the wrong place. A program can end with 1 itself, so only the last line
+tells the two apart.
 
 ## Time limits
 
@@ -62,8 +76,10 @@ itself, as `ssh` does for a password.
 ## Tests
 
 `src/runner.test.ts` starts real Node processes through `process.execPath` and
-no other program. It covers each row of the table, the arguments with shell
-characters, a program that ignores `SIGTERM`, a process left behind, and the
+no other program. The working folder's cases do so in scratch folders, where
+`hooks/start` is a Node script that names its folder. The case of a folder that
+cannot be entered is skipped for root, who may enter every one. The suite
+covers each row of the table, the arguments with shell characters, a program that ignores `SIGTERM`, a process left behind, and the
 cut at and past the limit. The streaming test's program ends only after its
 first line has reached the sink, so output held back until the end fails it.
 

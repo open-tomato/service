@@ -1,14 +1,19 @@
 import type { DeployOptions, DeployStep } from './deploy.js';
 import type { InputSource } from './input.js';
-import type { DeployRecord, Finding, StepName, StepRecord } from './records.js';
+import type { DeployRecord, Finding, StepRecord } from './records.js';
+import type { Attempt, Request } from './request.js';
 import type { Runner } from './runner.js';
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { readAppEntry } from './apps-file.js';
 import { deploy, DEPLOY_STEPS } from './deploy.js';
+import { validateInput } from './input.js';
+import { help, printable, readRequest } from './request.js';
 import { rollback } from './rollback.js';
 import { createRunner } from './runner.js';
+import { withTagClone } from './tag-clone.js';
 
 /** Where the command prints, such as `process.stdout`. */
 export interface Output {
@@ -19,7 +24,7 @@ export interface Output {
 export interface MainDependencies {
   /** Runs every command. The default one streams to `stdout` and `stderr`. */
   readonly run?: Runner;
-  /** The folder whose `package.json` is read. A given `run` has to run its commands there too. */
+  /** The folder whose `package.json` is read, but for a deploy on the host. A given `run` has to run its commands there too. */
   readonly cwd?: string;
   /** The operator's whole environment. */
   readonly env?: InputSource['env'];
@@ -33,91 +38,12 @@ export interface MainDependencies {
   readonly wait?: DeployOptions['wait'];
   /** Where the end of the instance names comes from. */
   readonly random?: DeployOptions['random'];
-  /** Who deploys. Defaults to the login name of this machine's user, or `unknown`. */
+  /** Who deploys, unless the line has `--actor`. Defaults to the login name of this machine's user, or `unknown`. */
   readonly actor?: DeployOptions['actor'];
 }
 
 /** What the command ends with. */
 const EXIT = { done: 0, failed: 1, usage: 2 } as const;
-
-type CommandName = StepName | 'deploy' | 'deploy:rollback';
-
-/** How each command is used. */
-const COMMANDS: Readonly<Record<CommandName, { readonly takesTag: boolean; readonly about: string }>> = {
-  'check': { takesTag: true, about: 'name everything in the way of a deploy, and change nothing' },
-  'build-base': { takesTag: false, about: 'build the base image on the host, unless the registry holds it' },
-  'build': { takesTag: true, about: 'build the app\'s image on the host, from its repo at the tag' },
-  'publish': { takesTag: true, about: 'push both images from the host to the registry' },
-  'switch': { takesTag: true, about: 'start the new version beside the running one, and stop that one once the new is healthy' },
-  'deploy': { takesTag: true, about: 'run the five above in order, up to the first that fails' },
-  'deploy:rollback': { takesTag: false, about: 'go back to the version before the one that serves, by a switch' },
-};
-
-/** A value, or what is wrong, in lines that are safe to print. */
-type Attempt<Value> = { readonly value: Value } | { readonly problem: string };
-
-/** What the command line asks for. */
-interface Request {
-  readonly command: CommandName;
-  readonly tag: string | undefined;
-}
-
-const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
-const SHORT_ESCAPES: ReadonlyMap<string, string> = new Map([['\n', '\\n'], ['\r', '\\r'], ['\t', '\\t']]);
-
-/** `text` on one line, with each character that a terminal acts on or hides written as an escape. */
-function printable(text: string): string {
-  return text.replace(UNPRINTABLE, (character) => {
-    const code = (character.codePointAt(0) ?? 0).toString(16);
-    return SHORT_ESCAPES.get(character) ?? (code.length <= 2
-      ? `\\x${code.padStart(2, '0')}`
-      : `\\u${code.padStart(4, '0')}`);
-  });
-}
-
-function usageOf(command: CommandName): string {
-  return COMMANDS[command].takesTag
-    ? `${command} <tag>`
-    : command;
-}
-
-function help(): string {
-  const commands = (Object.keys(COMMANDS) as CommandName[])
-    .map((command) => `  ${usageOf(command).padEnd(17)}${COMMANDS[command].about}`);
-  return [
-    'usage: service-deploy <command> [<tag>]',
-    '',
-    'Run it in the app\'s folder, which holds its package.json.',
-    '',
-    ...commands,
-    '',
-    '  --help, -h     print this and do nothing',
-    '',
-    'It exits with 0 when done, 1 when a step failed and 2 when no step could start.',
-    '',
-  ].join('\n');
-}
-
-function isCommand(name: string): name is CommandName {
-  return Object.hasOwn(COMMANDS, name);
-}
-
-function readRequest([command, ...rest]: readonly string[]): Attempt<Request> {
-  const refuse = (problem: string, usage = '<command> [<tag>]') => ({ problem: `${problem}\nusage: service-deploy ${usage}\nrun "service-deploy --help" for the commands` });
-  if (command === undefined) return refuse('no command was given');
-  if (!isCommand(command)) return refuse(`unknown command "${printable(command)}"`);
-
-  const usage = usageOf(command);
-  if (!COMMANDS[command].takesTag) {
-    return rest.length > 0
-      ? refuse(`${command} takes no argument`, usage)
-      : { value: { command, tag: undefined } };
-  }
-  if (rest.length === 0) return refuse(`${command} needs a tag`, usage);
-  return rest.length > 1
-    ? refuse(`${command} takes one tag and nothing else`, usage)
-    : { value: { command, tag: rest[0] } };
-}
 
 /** Reads the app's `package.json`. A problem quotes neither the file nor the error, which can quote it. */
 async function readManifest(cwd: string): Promise<Attempt<object>> {
@@ -182,8 +108,11 @@ function printing({ name, run: runStep }: DeployStep, stdout: Output): DeploySte
   };
 }
 
+/** What every way to carry out a request needs. */
+type CarryOutOptions = Omit<DeployOptions, 'tag' | 'steps'>;
+
 /** Runs what `command` stands for, and prints each record as its step ends. */
-async function carryOut({ command, tag }: Request, options: Omit<DeployOptions, 'tag' | 'steps'>, stdout: Output): Promise<DeployRecord> {
+async function carryOut({ command, tag }: Request, options: CarryOutOptions, stdout: Output): Promise<DeployRecord> {
   if (command === 'deploy:rollback') {
     const record = await rollback({ ...options, onTag: (previous) => stdout.write(`going back to ${previous}\n`) });
     // Its only step is the last thing it runs.
@@ -196,6 +125,19 @@ async function carryOut({ command, tag }: Request, options: Omit<DeployOptions, 
   return deploy({ ...options, tag, steps });
 }
 
+/** {@link carryOut} for a deploy on the host: with the clone of its tag, which is gone when this ends. */
+async function carryOutOnHost(request: Request, options: CarryOutOptions, stdout: Output, stderr: Output): Promise<DeployRecord> {
+  const { run, manifest, env } = options;
+  const onHost = { reason: 'the input was refused, so nothing was fetched' };
+  const checked = validateInput({ tag: request.tag, manifest, env, onHost });
+  // `check` refuses the same input, and names each problem.
+  if (!checked.ok) return carryOut(request, { ...options, onHost }, stdout);
+
+  const { tag, repoUrl } = checked.input;
+  const onLeftover = (folder: string) => stderr.write(`service-deploy: the temporary clone could not be removed, so remove it by hand: ${printable(folder)}\n`);
+  return withTagClone(run, { tag, repoUrl, env, onLeftover }, (clone) => carryOut(request, { ...options, onHost: clone }, stdout));
+}
+
 /**
  * Runs the `service-deploy` command: one step, a whole deploy or a rollback.
  *
@@ -203,8 +145,8 @@ async function carryOut({ command, tag }: Request, options: Omit<DeployOptions, 
  * @param dependencies - What to use in place of this process's own folder,
  * environment, outputs, clock, programs, randomness and user.
  * @returns The exit code: 0 when the command is done or printed its help, 1
- * when a step failed, and 2 when none could start, for wrong usage or a
- * `package.json` that cannot be read.
+ * when a step failed, and 2 when none could start, for wrong usage, or for a
+ * `package.json` or an apps file that cannot be used.
  *
  * @example
  * ```ts
@@ -235,11 +177,16 @@ export async function main(argv: readonly string[], dependencies: MainDependenci
 
   const request = readRequest(argv);
   if ('problem' in request) return stop(request.problem);
-  const manifest = await readManifest(cwd);
+  const { command, onHost } = request.value;
+  const manifest = onHost
+    ? await readAppEntry(onHost.appsFile, onHost.app)
+    : await readManifest(cwd);
   if ('problem' in manifest) return stop(manifest.problem);
 
-  const { command } = request.value;
-  const record = await carryOut(request.value, { run, now, wait, random, actor, manifest: manifest.value, env }, stdout);
+  const options: CarryOutOptions = { run, now, wait, random, actor: onHost?.actor ?? actor, manifest: manifest.value, env };
+  const record = onHost
+    ? await carryOutOnHost(request.value, options, stdout, stderr)
+    : await carryOut(request.value, options, stdout);
 
   // A step on its own is no deploy, so its ID is not printed.
   if (command === 'deploy' || command === 'deploy:rollback') stdout.write(`deploy ${record.id}: ${record.status}\n`);

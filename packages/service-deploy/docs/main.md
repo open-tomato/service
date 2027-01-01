@@ -1,8 +1,9 @@
 # main
 
-The `service-deploy` command: it reads the command line and the app's
-`package.json`, runs one step, a whole deploy or a rollback, and prints what came of it.
-The steps decide everything else.
+The `service-deploy` command: it runs one step, a whole deploy or a rollback, and prints
+what came of it. What the line asks for is read by the `request` module, and the app
+comes from its `package.json` or from the host's apps file. The steps decide everything
+else.
 
 `src/cli.ts` is the program itself. It passes the arguments of the process to
 `main` and exits with the code that `main` answers.
@@ -17,6 +18,7 @@ The steps decide everything else.
 | `service-deploy publish <tag>` | `publish` |
 | `service-deploy switch <tag>` | `switch` |
 | `service-deploy deploy <tag>` | the five in order, up to the first that fails |
+| `service-deploy deploy <app> <tag> --apps-file=<path> --actor=<name>` | the same five, on the deploy host itself |
 | `service-deploy deploy:rollback` | `switch` alone, at the tag of the version before the one that serves. It refuses an argument |
 
 `--help` or `-h`, anywhere on the line, prints the commands and does nothing
@@ -24,7 +26,28 @@ else.
 
 Run it in the app's folder. `package.json` is read from the working directory
 and from nowhere above it. The rest comes from the environment, which the steps
-check themselves.
+check themselves. A deploy on the host runs from any folder.
+
+## A deploy on the host
+
+With `--apps-file` and `--actor` this machine is the deploy host. No `package.json` is
+read, not even one in the working directory. The parts run in this order, and a line that
+fails in one of the first two ends there with exit code 2:
+
+1. The arguments fit their rules.
+2. The apps file can be used and holds the app. Its key is the app ID, and its
+   `repository` is the repo's URL.
+3. The settings can be used, by `validateInput`. When one cannot, `check` runs with no
+   clone, names each problem and fails.
+4. The tag is fetched into a temporary clone, by `withTagClone`. A fetch that fails does
+   not end the command: `check` reports the reason as `compose-template`, beside its
+   other gaps.
+5. The deploy runs, with the clone as `onHost` and `--actor` as its `actor`. The flag wins
+   over the login name and over the `actor` of `MainDependencies`.
+6. The clone is removed, whether the deploy is done or failed.
+
+No command runs before the fetch. A clone that could not be removed is one line on
+stderr with its path. The exit code stays what the deploy made it.
 
 ## Exit codes
 
@@ -34,13 +57,16 @@ check themselves.
 | 1 | a step failed |
 | 2 | no step could start |
 
-2 stands for wrong usage: no command, an unknown one, a missing tag or an extra
-argument. It also stands for a `package.json` that is missing, cannot be read,
-is not valid JSON or does not hold an object. No external program has run then.
+2 stands for wrong usage: no command, an unknown one, a missing tag, an extra
+argument, or flags or values that a deploy on the host cannot take. It also stands for a
+`package.json` that is missing, cannot be read, is not valid JSON or does not hold an
+object, and for an apps file that cannot be used, a `repository` that breaks the rules
+included. No external program has run then.
 
-A tag, a field of `package.json` or a setting that cannot be used gives 1: the
-step refuses it and says how to repair it. An option that does not exist, such
-as `check --force`, is read as a tag and refused in the same way.
+A setting that cannot be used gives 1, in both forms of `deploy`: the step refuses it and
+says how to repair it. So does the tag of `deploy <tag>` or of a step, and a field of
+`package.json`. An option that does not exist, such as `check --force`, is read as a tag
+and refused in the same way. On `deploy` it is wrong usage.
 
 ## What it prints
 
@@ -62,8 +88,8 @@ A step run alone is no deploy, so no ID is
 printed. `switch` alone still has one: it labels the containers, and names the log
 in `deploy-logs` on the host.
 
-stderr gets one line for a failed step, with its name and summary, or what is
-wrong with the usage. The output of a build, a push, the pull on the host and
+stderr gets one line for a failed step, with its name and summary, one for a clone that
+could not be removed, or what is wrong with the usage or the apps file. The output of a build, a push, the pull on the host and
 `hooks/pre-switch` goes to both streams while it runs, as the program writes it.
 
 ## Escapes
@@ -82,15 +108,15 @@ This holds for the records, not for the output that a program streams.
 ## What is never printed
 
 An error about `package.json` names the problem and quotes neither the file nor
-the parser, whose message can hold a part of it. A tag that is refused is not
-repeated.
+the parser, whose message can hold a part of it. The same holds for the apps file. A
+tag that is refused is not repeated, and neither is any other value or flag of a deploy.
 
 ## In a test
 
 `main(argv, dependencies)` takes the runner, the folder, the environment, both
 outputs, the clock, and the `wait`, `random` and `actor` of a deploy. Each one left
 out is the process's own; the actor is then the login name of this machine's user,
-or `unknown`. `cwd` only says
+or `unknown`. `--actor` on the line wins over a given `actor`. `cwd` only says
 where `package.json` is read: the runner does not get it, so a caller that sets
 it passes a runner that works in the same folder.
 
@@ -100,7 +126,16 @@ it passes a runner that works in the same folder.
 host, and reads the exit code and both outputs of every command, done and failed.
 The builds, the pushes and the pull of one deploy look at what was printed so far,
 which shows that a record is not held back until the end. The pull of a rollback does the
-same for the line with the tag. `src/cli.test.ts` imports the program
+same for the line with the tag.
+
+The cases of a deploy on the host run in a folder without a `package.json`, with a real
+apps file and `TMPDIR` at a scratch folder, where a clone that stays is seen. A spy on the
+`stat` of an open file counts how often the apps file is opened: once on a good line,
+which is the control, and never on a refused one. A clone that cannot be removed holds a
+folder without the right to write. Root can remove that too, so these cases are skipped
+for root.
+
+`src/cli.test.ts` imports the program
 with an unknown command and reads the exit code of the process.
 
 `tests/deploy.integration.test.ts` drives `main` over one fake host, registry

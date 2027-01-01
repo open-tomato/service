@@ -1,14 +1,15 @@
+import type { CommandList } from '../checks/reply.js';
 import type { Slot } from '../host-file.js';
 import type { Finding } from '../records.js';
-import type { Command, Runner } from '../runner.js';
+import type { Runner } from '../runner.js';
 import type { FolderInput } from './folder.js';
 
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { ask, unanswered, warning } from '../checks/reply.js';
-import { sftpUploadLogCommand } from '../commands.js';
+import { askInOrder, unanswered, warning } from '../checks/reply.js';
+import { uploadLogCommands } from '../host-commands.js';
 
 /** What the host keeps of one deploy. */
 export interface DeployLog {
@@ -39,27 +40,33 @@ async function upload(run: Runner, { root, appId, sshHost }: FolderInput, log: D
   const detail = 'the log of this deploy could not be saved on the host';
   let local: string | undefined;
   try {
-    let command: Command;
+    let commands: CommandList;
     try {
       local = await mkdtemp(join(tmpdir(), 'service-deploy-'));
       const path = join(local, 'deploy.json');
       await writeFile(path, textOf(log));
-      command = sftpUploadLogCommand(sshHost, folder, path, `${log.deploy}.json`);
+      commands = uploadLogCommands(sshHost, folder, path, `${log.deploy}.json`);
     } catch {
       return warning(
         NAME,
-        `${detail}: this machine could not keep it in a temporary file that sftp can read`,
-        'make sure that the folder for temporary files, which TMPDIR names, can be written to and has a short, plain path',
+        sshHost === undefined
+          ? `${detail}: this machine could not keep it in a temporary file`
+          : `${detail}: this machine could not keep it in a temporary file that sftp can read`,
+        sshHost === undefined
+          ? 'make sure that the folder for temporary files, which TMPDIR names, can be written to'
+          : 'make sure that the folder for temporary files, which TMPDIR names, can be written to and has a short, plain path',
       );
     }
 
-    const reply = await ask(run, command);
+    const reply = await askInOrder(run, commands);
     return reply.result.exitCode === 0
       ? undefined
       : warning(
         NAME,
         `${detail}: ${unanswered(reply) ?? 'the upload was refused'}`,
-        `make sure that "sftp ${sshHost}" logs in without a prompt and can write to ${folder}/deploy-logs`,
+        sshHost === undefined
+          ? `make sure that the user that deploys can make ${folder}/deploy-logs and write to it, and that its disk has room`
+          : `make sure that "sftp ${sshHost}" logs in without a prompt and can write to ${folder}/deploy-logs`,
       );
   } finally {
     // The file holds no secret, so one that cannot be removed is no reason for a warning.
@@ -71,7 +78,7 @@ async function upload(run: Runner, { root, appId, sshHost }: FolderInput, log: D
  * Saves the log of a deploy as `deploy-logs/<deploy id>.json` in the app's folder
  * on the host.
  *
- * @param run - Runs the one command. Nothing is streamed.
+ * @param run - Runs the commands, one after the other. Nothing is streamed.
  * @param input - Where the app is. It is not checked again.
  * @param log - What to save.
  * @returns A warning named `deploy-log` when it could not be saved, otherwise
